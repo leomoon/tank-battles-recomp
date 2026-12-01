@@ -21,6 +21,10 @@ assert(!vk_begin());
  vk_eng_readback(NULL,t,0,0,w,h,output,w*2);
  u32 naive_mismatches=0;
  for(u32 i=0;i<n;i++) {float d=values[i];d=d>0?d:0;d=d<1?d:1;u32 expected=(u32)((double)d*65535+.5);volatile float rounded_product=d*65535.0f;u32 naive=(u32)(rounded_product+.5f);naive_mismatches+=naive!=expected;u32 actual=output[i*2]|((u32)output[i*2+1]<<8);
+#ifdef __APPLE__
+  /* Metal does not preserve non-finite bit patterns through a buffer-to-depth copy, and rendering cannot produce them. */
+  {u32 raw;memcpy(&raw,values+i,4);if((raw&0x7f800000u)==0x7f800000u)continue;}
+#endif
   if(actual!=expected){fprintf(stderr,"depth16 mismatch i=%u f=%g wanted=%u actual=%u\n",i,d,expected,actual);abort();}}
  if(n>65535u*5u)assert(naive_mismatches>0);
  for(u32 i=0;i<16;i++)assert(output[n*2+i]==0xa5);

@@ -292,7 +292,7 @@ s32 tb_trophy_abort_handle(SceNpTrophyHandle handle)
  ('    vk_eng_pipe* P = &s_epipe[s_e2.pipeline - 1];\n    if (!P->used || stride != P->stride) return;',
   '    vk_eng_pipe* P = &s_epipe[s_e2.pipeline - 1];\n    if (!P->used || stride != P->stride) return;\n    { static unsigned n; static const char* dir=(const char*)-1; if (dir == (const char*)-1) dir=getenv("TB_RSX_TEXTURE_CAPTURE"); static int ready; if (dir && s_e2.tex[0] && s_eobj[s_e2.tex[0]].w == 1920 && s_eobj[s_e2.tex[0]].h == 1080) ready=1; if (dir && ready && n < 96) { char path[4096]; snprintf(path,sizeof(path),"%s/draw-%03u.bin",dir,n); FILE* f=fopen(path,"wb"); if(f){fwrite(vertices,stride,vertex_count,f);fclose(f);} snprintf(path,sizeof(path),"%s/draws.txt",dir); f=fopen(path,"a"); if(f){ fprintf(f,"%u pipe=%u vertices=%u stride=%u index=%u texture=%u mask=%x viewport=%f,%f,%f,%f scissor=%u,%u,%u,%u\\n",n,s_e2.pipeline,vertex_count,stride,index_count,s_e2.tex[0],s_e2.tex_mask,s_e2.vp[0],s_e2.vp[1],s_e2.vp[2],s_e2.vp[3],s_e2.sc[0],s_e2.sc[1],s_e2.sc[2],s_e2.sc[3]);fclose(f);} ++n; } }'),
  ('int rsx_vulkan_backend_pump_messages(void)\n{', '#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/friends_input.inc')+'"\nint rsx_vulkan_backend_pump_messages(void)\n{\n    tb_vulkan_event(7,0,0,0);\n    tb_friends_sdl_sync_text();'),
- ('    while (SDL_PollEvent(&e)) {', '    while (SDL_PollEvent(&e)) {\n        if (tb_friends_sdl_event(&e)) continue;\n        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym==SDLK_F3) tb_fps_toggle();\n        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym==SDLK_F4 && !(e.key.keysym.mod & (KMOD_ALT | KMOD_CTRL | KMOD_GUI))) {\n            const int enabled = !tb_settings_antialiasing();\n            tb_settings_note_antialiasing(enabled);\n            tb_antialiasing_toast(enabled);\n            VK_LOG("antialiasing %s (F4)\\n", enabled ? "FXAA" : "off");\n        }\n        if (e.type == SDL_KEYDOWN && !e.key.repeat) tb_keyboard_down((uint32_t)e.key.keysym.scancode);\n        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) (void)tb_keyboard_take();\n        if (e.type == SDL_WINDOWEVENT) tb_vulkan_event(8,e.window.event,e.window.windowID,0);'),
+ ('    while (SDL_PollEvent(&e)) {', '    while (SDL_PollEvent(&e)) {\n#ifdef __APPLE__\n        /* Mac keyboards have no physical F-keys by default: Cmd+2/3/4 act as F2/F3/F4 (friends, FPS, FXAA) and Cmd+F as F11 (fullscreen). */\n        if ((e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) && (e.key.keysym.mod & KMOD_GUI)) {\n            SDL_Keycode tb_to = e.key.keysym.sym==SDLK_2 ? SDLK_F2 : e.key.keysym.sym==SDLK_3 ? SDLK_F3 : e.key.keysym.sym==SDLK_4 ? SDLK_F4 : e.key.keysym.sym==SDLK_f ? SDLK_F11 : 0;\n            if (tb_to) { e.key.keysym.sym = tb_to; e.key.keysym.scancode = SDL_GetScancodeFromKey(tb_to); e.key.keysym.mod &= ~KMOD_GUI; }\n        }\n#endif\n        if (tb_friends_sdl_event(&e)) continue;\n        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym==SDLK_F3) tb_fps_toggle();\n        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym==SDLK_F4 && !(e.key.keysym.mod & (KMOD_ALT | KMOD_CTRL | KMOD_GUI))) {\n            const int enabled = !tb_settings_antialiasing();\n            tb_settings_note_antialiasing(enabled);\n            tb_antialiasing_toast(enabled);\n            VK_LOG("antialiasing %s (F4)\\n", enabled ? "FXAA" : "off");\n        }\n        if (e.type == SDL_KEYDOWN && !e.key.repeat) tb_keyboard_down((uint32_t)e.key.keysym.scancode);\n        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) (void)tb_keyboard_take();\n        if (e.type == SDL_WINDOWEVENT) tb_vulkan_event(8,e.window.event,e.window.windowID,0);'),
  ('    return quit ? -1 : 0;', '    tb_friends_sdl_finish();\n    return quit ? -1 : 0;'),
  ('    return pvkCreateShaderModule(s_vk.device, &ci, NULL, out) == VK_SUCCESS ? 0 : -1;',
   '    int result = pvkCreateShaderModule(s_vk.device, &ci, NULL, out) == VK_SUCCESS ? 0 : -1;\n    if (!result) tb_vulkan_event(1,stage,words,0);\n    return result;'),
@@ -383,10 +383,20 @@ def main():
            CELL_AUDIO_BLOCK_SAMPLES * 4 ? CELL_AUDIO_BLOCK_SAMPLES : 0;'''
    after='''    /* A device may consume partial guest blocks. Reserve room for the
      * entire next block, so submission cannot exceed the four-block bound. */
+#ifdef __APPLE__
+    /* CoreAudio pulls a 1024-sample buffer at a time (see the open below), so
+     * keep eight blocks queued or every pull would find the queue short. */
     return SDL_GetQueuedAudioSize(s_sdl_audio_dev) / (2 * sizeof(float)) <=
-           CELL_AUDIO_BLOCK_SAMPLES * 3 ? CELL_AUDIO_BLOCK_SAMPLES : 0;'''
+           CELL_AUDIO_BLOCK_SAMPLES * 7 ? CELL_AUDIO_BLOCK_SAMPLES : 0;
+#else
+    return SDL_GetQueuedAudioSize(s_sdl_audio_dev) / (2 * sizeof(float)) <=
+           CELL_AUDIO_BLOCK_SAMPLES * 3 ? CELL_AUDIO_BLOCK_SAMPLES : 0;
+#endif'''
    if text.count(before)!=1:raise SystemExit('Audio queue capacity anchor mismatch')
    text=text.replace(before,after,1)
+   open_before='    want.samples  = CELL_AUDIO_BLOCK_SAMPLES;'
+   if text.count(open_before)!=1:raise SystemExit('Audio device buffer anchor mismatch')
+   text=text.replace(open_before,'#ifdef __APPLE__\n    want.samples  = CELL_AUDIO_BLOCK_SAMPLES * 4; /* 5 ms buffers crackle under CoreAudio */\n#else\n'+open_before+'\n#endif',1)
    begin=text.index('#ifdef _WIN32\nstatic unsigned long long g_audio_underruns;')
    end=text.index('\nstatic int audio_start_mix_thread',begin)
    text=text[:begin]+'#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/audio_clock.inc')+'"\n'+text[end:]
