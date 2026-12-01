@@ -14,7 +14,7 @@ The current client uses libcurl connect-only TLS. Its SSL-context hook and OpenS
 
 All integers are unsigned little-endian, strings are `u16(byte length)` followed by UTF-8 with no NUL terminator. Strings have field-specific limits. Every message must consume exactly its declared bytes; reject trailing bytes, integer overflow, unknown enum values, invalid UTF-8 and fields exceeding limits before allocation. No native structs are serialized. The fixtures use ASCII endpoint names so both implementations can validate the same conservative endpoint subset.
 
-Allocation ID and epoch are independent random 16-byte values. Communication ID is exactly nine bytes as in the current RPCN room commands. Room ID, login generation and route generation are u64. Member identity is `u16(member ID), u64(membership generation)`. Membership generations are server-issued, not client claims. Sequence numbers are u64 and monotonically increase per key across packet types.
+Allocation ID and epoch are independent random 16-byte values. Communication ID is exactly twelve bytes (including the `_00` suffix) as in the current RPCN room commands. Room ID, login generation and route generation are u64. Member identity is `u16(member ID), u64(membership generation)`. Membership generations are server-issued, not client claims. Sequence numbers are u64 and monotonically increase per key across packet types.
 
 ## Control operations
 
