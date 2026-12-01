@@ -13,8 +13,8 @@ s=source.read_text()
 if source==sdk/'libs/audio/cellAudio.c':
  import re
  s=re.sub(r'#include "([^"\n]+)"',lambda m:'#include "'+str((source.parent/m[1]).resolve())+'"' if (source.parent/m[1]).is_file() else m[0],s)
-s='#include <stdatomic.h>\nstatic atomic_uint observed_blocks;\n'+s
-s=s.replace('static void audio_notify_event_queues(void)\n{','static void audio_notify_event_queues(void)\n{\n    atomic_fetch_add(&observed_blocks,1);')
+s='#include "host_services.h"\n#include <stdatomic.h>\nstatic atomic_uint observed_blocks;\nstatic uint64_t first_block_ns,last_block_ns;\n'+s
+s=s.replace('static void audio_notify_event_queues(void)\n{','static void audio_notify_event_queues(void)\n{\n    last_block_ns=tb_host_now();if(atomic_fetch_add(&observed_blocks,1)==0)first_block_ns=last_block_ns;')
 s+=r'''
 #include <assert.h>
 uint8_t* vm_base;uint32_t ppu_vm_size;
@@ -27,19 +27,22 @@ int sys_event_queue_push_by_id(uint32_t a,uint64_t b,uint64_t c,uint64_t d,uint6
 uint32_t sys_event_find_queue_by_key(uint64_t k){return 0;}
 int main(int argc,char** argv){
  assert(cellAudioInit()==0);
- struct timespec begin,end;clock_gettime(CLOCK_MONOTONIC,&begin);
+ uint64_t begin=tb_host_now();
  unsigned max_queue=0;
- for(int i=0;i<1600;i++){
+ while(tb_host_now()-begin<2000000000ull){
   unsigned q=audio_backend_queued_samples();if(q>max_queue)max_queue=q;
   usleep(1000);
  }
+ cellAudioQuit(); // Join before reading the final count and callback timestamps.
  unsigned blocks=atomic_load(&observed_blocks);
- clock_gettime(CLOCK_MONOTONIC,&end);
- double seconds=(end.tv_sec-begin.tv_sec)+(end.tv_nsec-begin.tv_nsec)/1e9;
- cellAudioQuit();
- printf("mixed=%u blocks_per_second=%.2f max_queued_frames=%u latency_ms=%.1f\n",blocks,blocks/seconds,max_queue,max_queue*1000.0/48000);
+ if(blocks<2)return 3;
+ // Measure active mixer time, excluding thread startup and shutdown latency.
+ double seconds=(last_block_ns-first_block_ns)/1e9;
+ double periods=blocks-1;
+ if(seconds<1.0)return 4; // Require a useful active sampling interval.
+ printf("mixed=%u blocks_per_second=%.2f max_queued_frames=%u latency_ms=%.1f\n",blocks,periods/seconds,max_queue,max_queue*1000.0/48000);
  if(max_queue>1024)return 1; // Four blocks, never an increasing backlog.
- if(argc>1 && fabs(blocks-seconds*187.5)>8)return 2;
+ if(argc>1 && fabs(periods-seconds*187.5)>8)return 2;
  return 0;
 }
 '''

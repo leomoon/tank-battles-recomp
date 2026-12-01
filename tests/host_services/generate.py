@@ -49,11 +49,10 @@ private_hooks=''.join('#define '+name+' tb_fixture_'+name+'\n' for name in keybo
 (out/'keyboard.c').write_text(private_hooks+portable(keyboard))
 
 audio=(out/'overlay/libs/audio/cellAudio.c').read_text()
-audio='#include <stdatomic.h>\nstatic atomic_uint observed_blocks;\n'+audio
-audio=audio.replace('static void audio_notify_event_queues(void)\n{','static void audio_notify_event_queues(void)\n{\natomic_fetch_add(&observed_blocks,1);')
+audio='#include "host_services.h"\n#include <stdatomic.h>\nstatic atomic_uint observed_blocks;\nstatic uint64_t first_block_ns,last_block_ns;\n'+audio
+audio=audio.replace('static void audio_notify_event_queues(void)\n{','static void audio_notify_event_queues(void)\n{\nlast_block_ns=tb_host_now();if(atomic_fetch_add(&observed_blocks,1)==0)first_block_ns=last_block_ns;')
 extra=literal(root/'scripts/test_audio_clock.py','max_queued_frames=')
-extra=extra.replace(' struct timespec begin,end;clock_gettime(CLOCK_MONOTONIC,&begin);',' uint64_t begin=tb_host_now();')
-extra=extra.replace(' clock_gettime(CLOCK_MONOTONIC,&end);\n double seconds=(end.tv_sec-begin.tv_sec)+(end.tv_nsec-begin.tv_nsec)/1e9;',' double seconds=(tb_host_now()-begin)/1e9;').replace('usleep(1000)','tb_host_sleep_us(1000)')
+extra=extra.replace('usleep(1000)','tb_host_sleep_us(1000)')
 extra='#ifdef _WIN32\n#include <timeapi.h>\nstatic void fixture_end_timer(void){timeEndPeriod(1);}\n#endif\n'+extra
 extra=extra.replace(' assert(cellAudioInit()==0);','\n#ifdef _WIN32\n assert(timeBeginPeriod(1)==TIMERR_NOERROR);atexit(fixture_end_timer);\n#endif\n assert(cellAudioInit()==0);')
 (out/'audio.c').write_text(audio+extra+'\nuint32_t sys_event_queue_create_direct(uint64_t key,int32_t size){(void)key;(void)size;return 0;}\n')
@@ -65,8 +64,10 @@ static void tb_fixture_audio_observe(void);
 #define SDL_GetQueuedAudioSize tb_fixture_audio_size
 #define SDL_QueueAudio tb_fixture_audio_submit
 '''
-burst_audio = audio.replace('atomic_fetch_add(&observed_blocks,1);',
-                            'atomic_fetch_add(&observed_blocks,1);tb_fixture_audio_observe();')
+burst_audio = audio.replace('first_block_ns=last_block_ns;',
+                            'first_block_ns=last_block_ns;tb_fixture_audio_observe();')
+if burst_audio == audio:
+    raise SystemExit('Audio burst notification anchor changed')
 burst_extra = extra.replace(' if(max_queue>1024)return 1;',
     ' if(tb_fixture_audio_check())return 3;\n if(max_queue>1024)return 1;')
 if burst_extra == extra:
