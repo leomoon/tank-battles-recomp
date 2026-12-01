@@ -24,6 +24,17 @@ On a Mac, use **Cmd+F** for fullscreen and **Cmd+2 / Cmd+3 / Cmd+4** for Friends
 
 During play, **F11** or **Alt+Enter** switches between Windowed and Borderless fullscreen and saves your choice. **F2** opens Friends, **F3** toggles the FPS counter, and **F4** toggles FXAA antialiasing.
 
+## Online multiplayer and network ports
+
+Each player needs a separate RPCN account. Room discovery and invitations use RPCN, while gameplay connects directly between players over **UDP port 3658**. Being able to sign in or see a public room does not confirm that the direct gameplay connection is reachable.
+
+- Allow the game executable through your operating system's firewall for the network you are using, including Public networks when appropriate.
+- If players on different networks cannot connect, your router/NAT setup may require **port forwarding: external UDP 3658 → the gaming computer's local IP address, UDP 3658**. Reserve that local IP address in your router so the rule continues to point to the correct computer. This is **UDP**, not TCP.
+- Players also need outbound access to the configured RPCN TCP endpoint (normally **31313**) and **UDP 3657** for endpoint discovery. These RPCN server ports do not need to be forwarded to the players' computers.
+- Phone hotspots and carrier-grade NAT may prevent incoming connections and may not offer usable port forwarding. A Windows/Linux firewall rule cannot open the carrier's NAT. The native player currently has no automatic UPnP port mapping or gameplay relay fallback, so some mobile or restricted networks may be unable to connect directly.
+
+Players on the same local network may connect successfully even when connections between different networks fail. Port forwarding may help a router/NAT restriction, but it does not guarantee connectivity on every network. See [RPCN rooms and peer transport](docs/RPCN_ROOMS.md) for details.
+
 ## Source build and credits
 
 Built with ps3recomp, SDL2, and Vulkan. The developer setup, full credits, and third-party licenses are in the [source-build guide](docs/BUILD_FROM_SOURCE.md).
