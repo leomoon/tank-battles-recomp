@@ -69,7 +69,9 @@ uint64_t tb_frame_budget_now(void);
 /* The wait site a fence-wait span is attributed to: a label the instrumented
  * call site sets just before it may wait, reported by number with the
  * number-to-label table printed once per label as "[frame-budget] site". */
-#ifdef __cplusplus
+/* Apple's clang gives a C++ thread_local a private symbol, so the C backend
+ * could not link to it; __thread has external linkage on every compiler. */
+#if defined(__cplusplus) && !defined(__APPLE__)
 extern thread_local const char* tb_wait_label;
 #else
 extern __thread const char* tb_wait_label;

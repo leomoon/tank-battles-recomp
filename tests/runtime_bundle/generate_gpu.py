@@ -12,7 +12,7 @@ tree=ast.parse((root/'scripts/test_vulkan_draw_groups.py').read_text())
 hooks=next(node.value for node in ast.walk(tree) if isinstance(node,ast.Constant) and isinstance(node.value,str) and 'tb_render_clock(unsigned' in node.value)
 hooks=hooks.replace('__thread const char* tb_wait_label;', '#ifdef _WIN32\n__declspec(thread) const char* tb_wait_label;\n#else\n__thread const char* tb_wait_label;\n#endif\n')
 (out/'hooks.c').write_text(hooks)
-for name in ('draw_groups','depth16','nv3089','render_scale'):
+for name in ('draw_groups','depth16','nv3089','render_scale','window'):
     includes = [overlay/'libs/video/rsx_vulkan_backend.c']
     if name == 'render_scale':
         includes.append(root/'sdk_overrides/render_scale_shader.h')

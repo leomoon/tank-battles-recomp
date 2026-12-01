@@ -53,7 +53,10 @@ get_filename_component(PS3RECOMP_DIR "${PS3RECOMP_DIR}" ABSOLUTE)
 if(NOT EXISTS "${PS3RECOMP_DIR}/runtime/ppu/ppu_loader.cpp")
     message(FATAL_ERROR "Vendored ps3recomp source is missing. Restore external/ps3recomp from this repository, or set -DPS3RECOMP_DIR=/path/to/ps3recomp.")
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR APPLE)
+    # On Apple the Vulkan renderer runs through MoltenVK (a portability subset
+    # over Metal). The SDK's own Metal backend stays compiled in as a fallback
+    # but is not selected while this is ON.
     option(PS3RECOMP_RSX_VULKAN "Build the Vulkan renderer" ON)
 endif()
 
@@ -104,9 +107,9 @@ message(STATUS "Lifted sources:  ${RECOMP_SOURCE_COUNT} file(s)")
 # imported one arrives without SDL2, pthreads, the Metal frameworks or the
 # Winsock/XInput imports -- the link then fails on every platform for a
 # different reason. add_subdirectory hands all of that over with the target.
-# The pinned SDK rejects Vulkan on Windows. Keep it unchanged and attach the
+# The pinned SDK rejects Vulkan on Windows and Apple. Keep it unchanged and attach the
 # port-owned Vulkan source/dependencies to its ordinary runtime target here.
-if(WIN32 AND PS3RECOMP_RSX_VULKAN)
+if((WIN32 OR APPLE) AND PS3RECOMP_RSX_VULKAN)
     set(PS3RECOMP_RSX_VULKAN OFF)
     add_subdirectory("${PS3RECOMP_DIR}" "${CMAKE_BINARY_DIR}/ps3recomp_sdk" EXCLUDE_FROM_ALL)
     set(PS3RECOMP_RSX_VULKAN ON)

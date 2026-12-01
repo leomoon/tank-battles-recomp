@@ -155,9 +155,36 @@ unsigned cellGcm_flip_request_count(void);
 extern "C" int rsx_vulkan_backend_init(uint32_t,uint32_t,const char*);
 extern "C" void rsx_vulkan_backend_present(void);
 extern "C" int rsx_vulkan_backend_pump_messages(void);
+#if defined(__APPLE__)
+/* AppKit creates windows and delivers events on the main thread only. The
+ * renderer is driven from the RSX walker thread, so window creation and the
+ * event pump are run on the main queue, which run_guest keeps serviced. The
+ * Vulkan work itself stays on the walker thread. */
+#include <dispatch/dispatch.h>
+#include <pthread.h>
+struct tb_main_call { uint32_t width, height; const char* title; int result; };
+static void tb_main_init(void* arg) {
+    tb_main_call* call = (tb_main_call*)arg;
+    call->result = rsx_vulkan_backend_init(call->width, call->height, call->title);
+}
+static void tb_main_pump(void* arg) { ((tb_main_call*)arg)->result = rsx_vulkan_backend_pump_messages(); }
+static int tb_apple_vulkan_init(uint32_t width, uint32_t height, const char* title) {
+    tb_main_call call = { width, height, title, -1 };
+    if (pthread_main_np()) tb_main_init(&call); else dispatch_sync_f(dispatch_get_main_queue(), &call, tb_main_init);
+    return call.result;
+}
+static int tb_apple_vulkan_pump(void) {
+    tb_main_call call = { 0, 0, nullptr, -1 };
+    if (pthread_main_np()) tb_main_pump(&call); else dispatch_sync_f(dispatch_get_main_queue(), &call, tb_main_pump);
+    return call.result;
+}
+#define rsx_backend_init tb_apple_vulkan_init
+#define rsx_backend_pump tb_apple_vulkan_pump
+#else
 #define rsx_backend_init rsx_vulkan_backend_init
-#define rsx_backend_present rsx_vulkan_backend_present
 #define rsx_backend_pump rsx_vulkan_backend_pump_messages
+#endif
+#define rsx_backend_present rsx_vulkan_backend_present
 #define RSX_BACKEND_NAME "Vulkan"
 #elif defined(TB_CPU_SMOKE)
 extern "C" int rsx_null_backend_init(uint32_t,uint32_t,const char*);

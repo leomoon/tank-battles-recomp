@@ -115,7 +115,11 @@ extern "C" int tb_frame_budget_on(void) {
 
 extern "C" uint64_t tb_frame_budget_now(void) { return ps3_ft_now(); }
 
+#if defined(__APPLE__)
+extern "C" __thread const char* tb_wait_label = nullptr;
+#else
 extern "C" thread_local const char* tb_wait_label = nullptr;
+#endif
 
 extern "C" uint32_t tb_frame_budget_site(const char* label) {
     // Walker-only in practice; a mutex keeps the table sound regardless.

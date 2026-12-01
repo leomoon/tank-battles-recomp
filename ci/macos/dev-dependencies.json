@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "platform": "macos-arm64",
+  "note": "Development-machine dependencies verified for the native Apple Silicon build. Homebrew bottles target the host macOS, so they are for local development only; the redistributable runtime builds its own dependencies against the minimum macOS version.",
+  "minimum_macos": "14.0",
+  "formulae": {
+    "cmake": "4.5.1",
+    "ninja": "1.13.2",
+    "python@3.12": "3.12.16",
+    "sdl2-compat": "2.32.74",
+    "molten-vk": "1.4.2",
+    "vulkan-loader": "1.4.363.0",
+    "vulkan-headers": "1.4.363.0",
+    "glslang": "16.6.0",
+    "spirv-tools": "1.4.363.0",
+    "spirv-cross": "1.4.363.0"
+  }
+}
