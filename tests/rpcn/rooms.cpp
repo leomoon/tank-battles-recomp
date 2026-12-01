@@ -257,13 +257,18 @@ void check_login_retry(const char* profile) {
     using namespace tb::rpcn;
     const auto start_time=std::chrono::steady_clock::now();
     assert(start(profile));
-    while (status().state==State::connecting && std::chrono::steady_clock::now()<start_time+8s)
+    while (status().state==State::connecting && std::chrono::steady_clock::now()<start_time+12s)
         std::this_thread::sleep_for(10ms);
     assert(status().state==State::offline);
     assert(status().error==ConnectionError::account_in_use);
 
-    // The fixture holds the old login beyond the initial retry window.
-    std::this_thread::sleep_until(start_time+7s);
+    // Release the fixture only after this worker has actually been rejected.
+    // Wall-clock windows race with TLS and scheduling on hosted runners.
+    printf("[login-retry] initial-rejected\n");
+    fflush(stdout);
+    char instruction[16] = {};
+    assert(fgets(instruction, sizeof instruction, stdin));
+    assert(!strcmp(instruction, "retry\n"));
     retry_sign_in();
     retry_sign_in();
     const auto deadline=std::chrono::steady_clock::now()+3s;

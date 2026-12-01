@@ -2,6 +2,7 @@
 """Exercise the native RPCN account commands against a local TLS fixture."""
 import argparse
 import json
+import queue
 from pathlib import Path
 import socket
 import ssl
@@ -61,9 +62,10 @@ class RpcnClientTests(unittest.TestCase):
         cls.tls.load_cert_chain(cls.directory / "cert.pem", cls.directory / "key.pem")
 
     def run_client(self, action, exchange, *, expected_error=None, trust_fixture=True, version=34,
-                   stale_login_attempts=0, busy_seconds=0, runner=None, expected_result=None,
+                   stale_login_attempts=0, retry_handshake=False, runner=None, expected_result=None,
                    fields="password=fixture-secret\nemail=fixture@example.invalid\n"):
         errors = []
+        retry_released = threading.Event()
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -72,7 +74,6 @@ class RpcnClientTests(unittest.TestCase):
 
             def serve():
                 try:
-                    first_login = None
                     attempt = 0
                     while True:
                         with listener.accept()[0] as tcp:
@@ -82,10 +83,7 @@ class RpcnClientTests(unittest.TestCase):
                                     stream.sendall(bytes([byte]))
                                 if exchange:
                                     with stream.makefile("rb") as reader:
-                                        now = time.monotonic()
-                                        if first_login is None:
-                                            first_login = now
-                                        if attempt < stale_login_attempts or now < first_login + busy_seconds:
+                                        if attempt < stale_login_attempts or (retry_handshake and not retry_released.is_set()):
                                             command, request_id, _ = request(reader)
                                             self.assertEqual(command, 0)
                                             stream.sendall(packet(1, command, request_id, b"\x06"))
@@ -108,11 +106,14 @@ class RpcnClientTests(unittest.TestCase):
             )
             server = threading.Thread(target=serve, daemon=True)
             server.start()
-            result = subprocess.run([str(runner or self.runner), action, str(profile)], text=True,
-                                    capture_output=True, timeout=17)
+            command = [str(runner or self.runner), action, str(profile)]
+            if retry_handshake:
+                result = self.retry_client(command, retry_released)
+            else:
+                result = subprocess.run(command, text=True, capture_output=True, timeout=17)
             server.join(timeout=7)
             self.assertFalse(server.is_alive())
-            self.assertEqual(errors, [])
+            self.assertEqual(errors, [], f"{result.stdout}\n{result.stderr}")
             for secret in ("fixture-secret", "fixture-reset-code"):
                 self.assertNotIn(secret, result.stdout + result.stderr)
             if expected_result:
@@ -123,6 +124,33 @@ class RpcnClientTests(unittest.TestCase):
             else:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return result
+
+    def retry_client(self, command, released):
+        with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as process:
+            ready = queue.Queue()
+            reader = threading.Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True)
+            reader.start()
+            try:
+                try:
+                    line = ready.get(timeout=15)
+                except queue.Empty:
+                    process.kill()
+                    reader.join(timeout=2)
+                    out, err = process.communicate()
+                    self.fail(f"Retry client did not report its initial rejection: {out}\n{err}")
+                reader.join()
+                if line != "[login-retry] initial-rejected\n":
+                    process.kill()
+                    out, err = process.communicate()
+                    self.fail(f"Unexpected retry client checkpoint: {line}{out}\n{err}")
+                released.set()
+                out, err = process.communicate(input="retry\n", timeout=17)
+                return subprocess.CompletedProcess(command, process.returncode, line + out, err)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
 
     def relationship_client(self, login, stages=(), early=()):
         if self.relationships_runner is None:
@@ -306,7 +334,7 @@ class RpcnClientTests(unittest.TestCase):
             stream.sendall(packet(1, 1, 2, b"\0"))
         self.run_client("--login-retry" if retry_runner else "--rpcn-check", exchange,
                         stale_login_attempts=stale_login_attempts,
-                        busy_seconds=6 if retry_runner else 0, runner=retry_runner)
+                        retry_handshake=retry_runner is not None, runner=retry_runner)
 
     def test_login_notification_and_logout(self):
         self.login_notification_and_logout()
