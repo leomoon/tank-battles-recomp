@@ -1,4 +1,5 @@
 #include "client.h"
+#include "worker.h"
 
 #include <curl/curl.h>
 #include <algorithm>
@@ -266,7 +267,7 @@ void acknowledge_relationship(Request command,const Bytes& body,const Bytes& rep
 bool requested = false;
 std::mutex worker_lock;
 std::optional<Profile> active_profile;
-std::jthread worker;
+Worker worker;
 
 void require_ok(CURLcode code) {
     if (code != CURLE_OK) throw TransportError(curl_easy_strerror(code), code);
@@ -311,12 +312,12 @@ void initialize_curl() {
 }
 
 int cancel_transfer(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-    return static_cast<const std::stop_token*>(context)->stop_requested() ? 1 : 0;
+    return static_cast<const WorkerStopToken*>(context)->stop_requested() ? 1 : 0;
 }
 
 class Connection {
 public:
-    Connection(const Profile& profile, std::stop_token stop) : stop_(stop) {
+    Connection(const Profile& profile, WorkerStopToken stop) : stop_(stop) {
         handle_.reset(curl_easy_init());
         if (!handle_) throw std::runtime_error("Could not allocate RPCN TLS connection");
         CURL* easy = handle_.get();
@@ -549,7 +550,7 @@ private:
         return frame;
     }
 
-    std::stop_token stop_;
+    WorkerStopToken stop_;
     bool relationships_ready_=false;
     std::vector<Frame> early_friend_notices_;
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle_{nullptr, curl_easy_cleanup};
@@ -604,7 +605,7 @@ struct Login {
     uint64_t user_id;
 };
 
-Login connect_and_login(const Profile& profile, const std::stop_token& stop) {
+Login connect_and_login(const Profile& profile, const WorkerStopToken& stop) {
     const auto retry_until = Clock::now() + 6s;
     bool retrying = false;
     for (;;) {
@@ -642,7 +643,7 @@ void set_status(State state, std::string npid = {}, uint64_t user_id = 0, std::s
 bool launch_worker(const Profile& profile) {
     try {
         set_status(State::connecting);
-        worker = std::jthread([profile](std::stop_token stop) {
+        worker.start([profile](WorkerStopToken stop) {
             auto failure = ConnectionError::none;
             try {
                 auto [connection, user_id] = connect_and_login(profile, stop);
