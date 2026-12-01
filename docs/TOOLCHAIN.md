@@ -16,6 +16,16 @@ Every URL and SHA-256 is in [`ci/toolchain/manifest.json`](../ci/toolchain/manif
 
 Targets: x86_64 Linux with a glibc 2.31 baseline (Ubuntu 20.04, Debian 11, Fedora 32 and newer), and x86_64 Windows 10 or newer with the mingw-w64 GNU ABI and the Universal CRT. Windows players import only Windows system DLLs (Universal CRT, kernel/user/GDI, Winsock, D3D12, DXGI, D3DCompiler_47). No libc++ or mingw runtime DLL is shipped or needed. Linux players link `libc`, `libm`, `libpthread` and `libdl`, and load Wayland, X11, xkbcommon, PulseAudio, ALSA, udev and the Vulkan driver at run time.
 
+## macOS (Apple Silicon)
+
+`python3 scripts/toolchain.py fetch|stage --host macos` stages pinned CMake, Ninja, CPython (aarch64) and macOS wheels. **Zig is not used on macOS.** The compiler and SDK are Apple's, because the macOS SDK may not be redistributed: install the Command Line Tools (`xcode-select --install`, clang 15 or newer). `stage` records the exact clang and SDK versions in `toolchain.json` and writes `cmake/clang-macos.cmake`, which names that compiler and SDK, arm64 and deployment target 14.0; staged builds use only `PATH=<staged tools>:/usr/bin:/bin`, never Homebrew or a separate Xcode. Setup reports an error if the Command Line Tools change after the builder was prepared.
+
+`python3 scripts/build_runtime_deps.py --target macos` builds SDL2, glslang, SPIRV-Tools and SPIRV-Cross with that toolchain and thins the pinned upstream MoltenVK 1.4.2 release to arm64. libcurl and libiconv are the system's. `scripts/macos_bundle.py verify` checks every Mach-O: arm64 only, no absolute runpaths, dependencies only bundled or under /usr/lib and /System, and a minimum macOS no higher than declared (14.0). Redistribution terms (Apache-2.0 MoltenVK and SPIRV-Cross, Zlib SDL2, BSD/Apache/MIT glslang) are listed in `ci/toolchain/manifest.json` and `NOTICES-macos.txt`.
+
+`package_builder.py macapp` makes `Tank Battles Builder.app`: a Mach-O launcher, the staged Python/CMake/Ninja, scripts and the verified runtime bundle. Without credentials it is signed ad hoc and is labelled unsigned (Gatekeeper asks the user to approve it); with a Developer ID identity every nested Mach-O is signed with the hardened runtime, the runtime manifest is resealed, and the workflow notarizes and staples it. A locally built player is only ad-hoc signed. `audit_builder.py` accepts the `.app`.
+
+Players are built as `Tank Battles Recomp.app` (`--output ….app`): executables and libraries inside, game data and saves in `~/Library/Application Support/Tank Battles Recomp/Player`.
+
 ## Runtime dependencies built with the same compiler
 
 `scripts/build_runtime_deps.py` builds these from the pinned sources as static libraries, with the same Zig, for each target. The runtime bundle carries the resulting libraries, headers and relocatable CMake packages, so players link against nothing from the machine.

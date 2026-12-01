@@ -103,6 +103,23 @@ The executable still needs the ELF and game data. Python, the SDK, generated C/C
 
 This finished folder contains game code, assets and your license material. Keep it private.
 
+## macOS (Apple Silicon)
+
+Native arm64 only (macOS 14 or newer; Intel Macs and universal binaries are not supported). Install Apple's Command Line Tools (`xcode-select --install`), then the development dependencies, whose verified versions are pinned in `ci/macos/dev-dependencies.json`:
+
+```bash
+brew install python@3.12 cmake ninja sdl2-compat molten-vk vulkan-loader vulkan-headers glslang spirv-tools spirv-cross
+python3 scripts/macos_dev_deps.py check          # reports versions that differ from the verified ones
+/opt/homebrew/bin/python3.12 -m venv .venv && source .venv/bin/activate
+python -m pip install -r external/ps3recomp/requirements.txt
+python scripts/port.py setup --jobs 8
+python scripts/port.py run
+```
+
+Rendering uses the Vulkan backend through MoltenVK (the SDK's Metal backend is only a fallback: configure with `-DPS3RECOMP_RSX_VULKAN=OFF`). Homebrew libraries are built for your own macOS version, so a development build is not relocatable; the standalone builder builds its own copies against macOS 14. Set `TB_VULKAN_LIBRARY` to force a particular loader. Hotkeys on a Mac keyboard: **Cmd+F** fullscreen, **Cmd+2/3/4** = F2/F3/F4. Session logs go to `~/Library/Logs/Tank Battles Recomp/`, `run --console` prints to the terminal.
+
+Limitations: no 60 FPS promise on every chip. Measured on an M4 Pro (macOS 27.2, 3024x1964 Retina): about 59 FPS at Native and 200% on the menu and loading screens of the purchased game (`TB_GAMEPLAY_TIMING`, 40 s each); in-battle online sessions against Linux/Windows hosts were not measured. The known Metal difference is that non-finite depth bit patterns are not preserved through buffer-to-depth copies (they never occur in rendering). MoltenVK's portability subset lacks point polygons and sampler mip-LOD bias; the renderer uses neither. Test with `cmake -DTB_BUILD_RUNTIME_BUNDLE=ON -DTB_TEST_VULKAN=ON -DTB_TEST_VULKAN_WINDOW=ON` for the GPU and window fixtures (these need a desktop session).
+
 ## Windows
 
 Windows 10 or 11 (x64) with a Vulkan GPU driver. Tested on an Intel Iris Pro 580 NUC, which reaches about 30 FPS; it is CPU-limited, see [performance notes](OPTIMIZATION.md). Install the newest GPU driver available for your hardware.

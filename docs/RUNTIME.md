@@ -34,6 +34,15 @@ These switches remain available in both build profiles. Unset them for the accep
 
 For example, `TB_VK_ASYNC=0 python scripts/port.py run --console` runs the serial reference path. A reference path may be much slower; it is not a player performance setting.
 
+## macOS specifics
+
+- Window and events run on the main thread; the renderer's Vulkan work stays on its own thread. The window uses the drawable (Retina) size; the game still renders internally at the selected scale (Native 720p by default).
+- `TB_VULKAN_LIBRARY` names the Vulkan loader or `libMoltenVK.dylib`; otherwise the player looks in `Frameworks/` beside it, then in `$VULKAN_SDK`, `/opt/homebrew/lib` and `/usr/local/lib`. `VK_DRIVER_FILES` still overrides the bundled MoltenVK driver description.
+- Audio is paced by the wall clock at 48 kHz on a user-interactive thread; `AUDIO_RATE=1` prints blocks/s and queue depth.
+- Keyboard input is read with CoreGraphics only while the game is the active application.
+- Keychain items use the service "Tank Battles Recomp RPCN" and one account per server and user. If the Keychain is unavailable or locked, passwords are not remembered; there is no password file fallback.
+- Public RPCN servers are validated against the system trust store (Secure Transport curl) or `/etc/ssl/cert.pem` (OpenSSL curl); a chosen private-server PEM replaces public trust.
+
 ## Opt-in diagnostics
 
 `TB_FRAME_BUDGET=<file>` records the per-frame timeline; `scripts/frame_budget.py` summarizes it. `TB_PAGE_CENSUS=1` enables Linux memory-touch tracing. `TB_RENDER_PROFILE`, `TB_GPU_TIMING`, `TB_TEXTURE_DECODE_PROFILE` and `TB_GAMEPLAY_TIMING` select their respective output paths. Video, frame/texture captures, verification and all profiling are off unless explicitly selected. They add measurement work and do not redefine production defaults; compare runs only with matching declared options. These traces and captured game data belong under ignored `analysis/`.

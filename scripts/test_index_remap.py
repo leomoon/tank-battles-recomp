@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare original index-remap results with bounded exact-input reuse."""
 import os,subprocess
+import sys
 from pathlib import Path
 from port import ROOT
 out=ROOT/'build-tests/index-remap';out.mkdir(parents=True,exist_ok=True);sdk=ROOT/'external/ps3recomp'
@@ -79,5 +80,5 @@ int main(void){
 }
 '''
 (out/'fixture.c').write_text(s)
-subprocess.run(['cc','-std=gnu17','-O2','-fsanitize=address,undefined','-fno-sanitize-recover=all','-ffunction-sections','-fdata-sections','-I'+str(ROOT),'-I'+str(sdk/'include'),'-I'+str(sdk/'libs/video'),str(out/'fixture.c'),str(sdk/'libs/video/rsx_vertex_compact.c'),'-Wl,--gc-sections','-o',str(out/'fixture')],check=True)
+subprocess.run(['cc','-std=gnu17','-O2','-fsanitize=address,undefined','-fno-sanitize-recover=all','-ffunction-sections','-fdata-sections','-I'+str(ROOT),'-I'+str(sdk/'include'),'-I'+str(sdk/'libs/video'),str(out/'fixture.c'),str(sdk/'libs/video/rsx_vertex_compact.c'),('-Wl,-dead_strip' if sys.platform=='darwin' else '-Wl,--gc-sections'),'-o',str(out/'fixture')],check=True)
 subprocess.run([str(out/'fixture')],check=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0'))

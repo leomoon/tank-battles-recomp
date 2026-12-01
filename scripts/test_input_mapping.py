@@ -24,7 +24,7 @@ for name,source in [('positions',(ROOT/'tests/input_positions.c').read_text()),(
         source=source.replace('    /* Several keys at once. */', '    /* A complete down/up before the next poll must survive one report. */\n    keys(0,0,0);\n    tb_keyboard_down(SDL_SCANCODE_Z);\n    pad_poll_backend();usleep(20000);pad_poll_backend();\n    assert(tb_keyboard_peek()==CELL_PAD_CTRL_CROSS);\n    assert(D2()==CROSS);\n    assert(D2()==0);\n    tb_keyboard_down(SDL_SCANCODE_DOWN);\n    assert(D1()==DOWN);\n    assert(D1()==0);\n    s_focus=0;tb_keyboard_down(SDL_SCANCODE_Z);\n    assert(D2()==0);s_focus=1;assert(D2()==0);\n    /* Several keys at once. */')
     c=out/(name+'.c');c.write_text(source)
     exe=out/name
-    subprocess.run(['cc','-std=gnu17','-O2','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-I'+str(ROOT),'-I'+str(sdk/'include'),str(c),str(out/'events.o'),*flags,'-pthread','-lm','-lstdc++','-o',str(exe)],check=True)
+    subprocess.run(['cc','-std=gnu17','-O2','-ffunction-sections','-fdata-sections',('-Wl,-dead_strip' if sys.platform=='darwin' else '-Wl,--gc-sections'),'-I'+str(ROOT),'-I'+str(sdk/'include'),str(c),str(out/'events.o'),*flags,'-pthread','-lm','-lstdc++','-o',str(exe)],check=True)
     result=subprocess.run([str(exe)],env=env,capture_output=True,text=True,timeout=20)
     (out/(name+'.log')).write_text(result.stdout+result.stderr)
     print(result.stdout+result.stderr,end='')

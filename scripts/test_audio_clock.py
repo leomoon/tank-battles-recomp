@@ -44,7 +44,7 @@ int main(int argc,char** argv){
 }
 '''
 (out/'fixture.c').write_text(s)
-subprocess.run(['cc','-std=gnu17','-O1','-ffunction-sections','-fdata-sections','-I'+str(ROOT),'-I'+str(sdk/'include'),'-I'+str(sdk/'libs/audio'),str(out/'fixture.c'),'-Wl,--gc-sections','-pthread','-lSDL2','-lm','-o',str(out/'fixture')],check=True)
+subprocess.run(['cc','-std=gnu17','-O1','-ffunction-sections','-fdata-sections','-I'+str(ROOT),'-I'+str(sdk/'include'),'-I'+str(sdk/'libs/audio'),str(out/'fixture.c'),('-Wl,-dead_strip' if sys.platform=='darwin' else '-Wl,--gc-sections'),'-pthread','-lSDL2','-lm','-o',str(out/'fixture')],check=True)
 env={k:v for k,v in os.environ.items() if not k.startswith(('AUDIO_','SDL_AUDIO','PS3_NO_AUDIO','TB_'))}
 subprocess.run([str(out/'fixture')],env=dict(env,SDL_AUDIODRIVER='dummy'),check=True,timeout=10)
 subprocess.run([str(out/'fixture'),'no-device'],env=dict(env,SDL_AUDIODRIVER='nonexistent-test-driver'),check=True,timeout=10)

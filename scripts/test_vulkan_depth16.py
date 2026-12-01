@@ -21,7 +21,7 @@ add_executable(groups fixture.c "@SDK@/libs/video/rsx_shader_spirv.cpp" "@SDK@/l
 target_include_directories(groups PRIVATE "@ROOT@" "@SDK@/include" "@SDK@/libs/video")
 target_compile_definitions(groups PRIVATE PS3RECOMP_HAVE_SPIRV_TRANSLATION=1)
 target_compile_options(groups PRIVATE -ffunction-sections -fdata-sections)
-target_link_options(groups PRIVATE -Wl,--gc-sections)
+target_link_options(groups PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
 target_link_libraries(groups PRIVATE glslang::glslang glslang::SPIRV SDL2::SDL2 m dl pthread)
 if(TARGET glslang::glslang-default-resource-limits)
  target_link_libraries(groups PRIVATE glslang::glslang-default-resource-limits)

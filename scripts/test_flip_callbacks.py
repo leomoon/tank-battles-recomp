@@ -94,7 +94,7 @@ int main(int argc,char** argv) {
 }
 '''
 (out/'fixture.c').write_text(source)
-subprocess.run(['cc','-std=gnu17','-O1','-ffunction-sections','-fdata-sections','-I'+str(ROOT),'-I'+str(sdk/'include'),'-I'+str(sdk/'libs/video'),str(out/'fixture.c'),'-Wl,--gc-sections','-pthread','-lm','-o',str(out/'fixture')],check=True)
+subprocess.run(['cc','-std=gnu17','-O1','-ffunction-sections','-fdata-sections','-I'+str(ROOT),'-I'+str(sdk/'include'),'-I'+str(sdk/'libs/video'),str(out/'fixture.c'),('-Wl,-dead_strip' if sys.platform=='darwin' else '-Wl,--gc-sections'),'-pthread','-lm','-o',str(out/'fixture')],check=True)
 env={k:v for k,v in os.environ.items() if not k.startswith(('GCM_','TB_','RSX_','PS3_'))}
 subprocess.run([str(out/'fixture')],env=env,check=True,timeout=10)
 
