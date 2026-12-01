@@ -217,7 +217,7 @@ endforeach()
 list(APPEND tb_archive_sources "\"${CMAKE_CURRENT_SOURCE_DIR}/main.cpp\"")
 list(JOIN tb_archive_sources ",\n" tb_archive_sources_json)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/runtime-build.json" CONTENT
-"{\"schema\":1,\"compiler_id\":\"${CMAKE_CXX_COMPILER_ID}\",\"compiler_version\":\"${CMAKE_CXX_COMPILER_VERSION}\",\"compiler_frontend\":\"${CMAKE_CXX_COMPILER_FRONTEND_VARIANT}\",\"msvc_version\":\"${MSVC_VERSION}\",\"windows_sdk\":\"${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}\",\"architecture\":\"${CMAKE_SYSTEM_PROCESSOR}\",\"system\":\"${CMAKE_SYSTEM_NAME}\",\"crt\":\"${CMAKE_MSVC_RUNTIME_LIBRARY}\",\"toolchain\":\"${TB_TOOLCHAIN}\",\"target\":\"${TB_ZIG_TARGET}\",\"archive_sources\":[${tb_archive_sources_json}]}\n")
+"{\"schema\":1,\"compiler_id\":\"${CMAKE_CXX_COMPILER_ID}\",\"compiler_version\":\"${CMAKE_CXX_COMPILER_VERSION}\",\"compiler_frontend\":\"${CMAKE_CXX_COMPILER_FRONTEND_VARIANT}\",\"msvc_version\":\"${MSVC_VERSION}\",\"windows_sdk\":\"${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}\",\"architecture\":\"${CMAKE_SYSTEM_PROCESSOR}\",\"osx_architectures\":\"${CMAKE_OSX_ARCHITECTURES}\",\"deployment_target\":\"${CMAKE_OSX_DEPLOYMENT_TARGET}\",\"system\":\"${CMAKE_SYSTEM_NAME}\",\"crt\":\"${CMAKE_MSVC_RUNTIME_LIBRARY}\",\"toolchain\":\"${TB_TOOLCHAIN}\",\"target\":\"${TB_ZIG_TARGET}\",\"archive_sources\":[${tb_archive_sources_json}]}\n")
 
 set(tb_audio_burst_tools "")
 set(tb_audio_burst_dependency "")
@@ -242,6 +242,9 @@ elseif(TB_TOOLCHAIN)
 endif()
 set(TB_BUNDLE_DEPENDENCIES "${tb_bundle_dependency_default}" CACHE PATH
     "Windows: installed dependency tree packed into the runtime bundle (default: the vcpkg triplet directory)")
+if(APPLE AND NOT TB_BUNDLE_DEPENDENCIES)
+    message(WARNING "runtime_bundle needs TB_BUNDLE_DEPENDENCIES: run python3 scripts/macos_bundle.py stage DIR and pass -DTB_BUNDLE_DEPENDENCIES=DIR")
+endif()
 if(WIN32 AND NOT TB_TOOLCHAIN AND NOT EXISTS "${TB_BUNDLE_DEPENDENCIES}/../vcpkg/status")
     message(WARNING "runtime_bundle needs TB_BUNDLE_DEPENDENCIES (a vcpkg triplet directory with ../vcpkg/status); "
                     "configure with the vcpkg toolchain and VCPKG_MANIFEST_DIR=ci/windows-runtime as README describes.")

@@ -4,9 +4,13 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import platform
 import subprocess
+import sys
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode=True   # verifying must never add files to the bundle it checks
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -31,6 +35,7 @@ def archive_members(path):
             elif name.startswith('#1/'):
                 name=data[:int(name[3:])].rstrip(b'\0').decode()
             else:name=name.rstrip('/')
+            if name.startswith('__.SYMDEF'):name=''   # the BSD/Mach-O symbol table
             if name:result.append(name.replace('\\','/').rsplit('/',1)[-1])
         offset+=60+size+(size%2)
     if not result:raise ValueError('Empty static archive: '+str(path))
@@ -57,7 +62,32 @@ def verify(root, source=None, abi=None):
             raise ValueError('Runtime file hash mismatch: '+name)
     if sha(root/'include/ppu_recomp.h')!=manifest['abi_sha256']:
         raise ValueError('Runtime ABI header mismatch')
+    if manifest['build'].get('system')=='Darwin':
+        verify_darwin(root,manifest)
     return manifest
+
+def macos_version(text):
+    return tuple(int(part) for part in text.split('.'))
+
+def verify_darwin(root,manifest):
+    """arm64 only, a closed set of bundled or system libraries, and a host that can run it."""
+    import macos_bundle
+    build=manifest['build']
+    if build.get('osx_architectures')!='arm64' or build.get('architecture') not in ('arm64','aarch64'):
+        raise ValueError('Runtime was not built for native arm64 macOS')
+    required=build.get('minimum_macos')
+    if not required:
+        raise ValueError('Runtime manifest does not record the minimum macOS version')
+    if sys.platform=='darwin':
+        if platform.machine()!='arm64':
+            raise ValueError('This runtime needs Apple Silicon; this Mac is '+platform.machine())
+        host=platform.mac_ver()[0]
+        if host and macos_version(host)<macos_version(required):
+            raise ValueError(f'This runtime needs macOS {required} or newer; this is macOS {host}')
+        try:
+            macos_bundle.verify(root,required)
+        except ValueError as error:
+            raise ValueError('Runtime failed the Mach-O check: '+str(error)) from None
 
 def pack(args):
     build=Path(args.build).resolve();out=Path(args.output).resolve()
@@ -90,6 +120,7 @@ def pack(args):
                    'hle_fixture','positions_fixture','hotplug_fixture','keyboard_fixture','audio_fixture',
                    'cache_fixture','timeline_fixture','entitlement_fixture','audio_burst_fixture',
                    'matching_rooms','peer_udp_fixture','sysnet_fixture'}
+    darwin=metadata.get('system')=='Darwin'
     for tool in args.tool:
         name=Path(tool).name
         if (name[:-4] if name.endswith('.exe') else name) not in allowed_tools:
@@ -109,7 +140,8 @@ def pack(args):
         copy(path,'licences/attributions/'+path.name)
     copy(ROOT/'cmake/RuntimeConsumer.cmake','cmake/RuntimeConsumer.cmake')
     copy(ROOT/'scripts/runtime_bundle.py','tools/runtime_bundle.py')
-    if not metadata.get('toolchain'):
+    if metadata.get('system')=='Darwin':copy(ROOT/'scripts/macos_bundle.py','tools/macos_bundle.py')
+    if not metadata.get('toolchain') and metadata.get('system')!='Darwin':
         copy(ROOT/'ci/windows-runtime/vcpkg.json','provenance/vcpkg.json')
     metadata['source_sha256']={str(Path(p).relative_to(ROOT)):sha(Path(p)) for p in metadata['archive_sources']}
     (out/'provenance').mkdir(exist_ok=True)
@@ -117,6 +149,23 @@ def pack(args):
     (out/'provenance/build.json').write_text(json.dumps(metadata,indent=2)+'\n')
     # Only release static libraries, public headers, package metadata and notices.
     # No vcpkg download/build caches, executables, debug libraries or DLLs.
+    if args.dependencies and darwin:
+        import macos_bundle
+        deps=Path(args.dependencies)
+        info=json.loads((deps/'deps.json').read_text())
+        if info.get('platform')!='macos-arm64':
+            raise ValueError('Dependency tree is not a macos-arm64 prefix from scripts/macos_bundle.py stage')
+        for path in sorted(deps.rglob('*')):
+            if path.is_file():
+                if path.is_symlink():raise ValueError('Unexpected dependency payload: '+str(path))
+                copy(path,'deps/'+path.relative_to(deps).as_posix())
+                if path.suffix=='.dylib':(out/'deps'/path.relative_to(deps)).chmod(0o755)
+        names={p.name for p in (out/'deps/lib').glob('*.dylib')}
+        for tool in (out/'bin').iterdir():
+            if macos_bundle.is_macho(tool):macos_bundle.relocate_executable(tool,names,'@executable_path/../deps/lib')
+        metadata['minimum_macos']=macos_bundle.verify(out,None)['minimum_macos']
+        macos_minimum=metadata['minimum_macos']
+        args.dependencies=None
     if args.dependencies:
         deps=Path(args.dependencies)
         zig_prefix=(deps/'deps.json').is_file()
@@ -139,6 +188,7 @@ def pack(args):
                     if zig_prefix and (path.name.endswith('.dll.a') or '.so' in path.suffixes or path.suffix in ('.la','.pc') or 'pkgconfig' in path.parts):
                         continue
                     copy(path,'deps/'+path.relative_to(deps).as_posix())
+    (out/'provenance/build.json').write_text(json.dumps(metadata,indent=2)+'\n')
     members={}
     expected={Path(p).name for p in metadata['archive_sources']}
     for archive in (args.host,args.runtime,args.boot,args.cpu_boot):

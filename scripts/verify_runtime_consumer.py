@@ -16,6 +16,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle',required=True);parser.add_argument('--output',required=True)
     parser.add_argument('--source',required=True)
+    parser.add_argument('--osx-architectures',help='Override the consumer architecture (to prove a mismatched bundle is rejected)')
     parser.add_argument('--toolchain',help='Staged standalone-builder toolchain (scripts/toolchain.py stage). Builds with only its CMake, Ninja, Python and Zig, with PATH limited to it')
     args=parser.parse_args();bundle=Path(args.bundle).resolve();out=Path(args.output).resolve()
     manifest=verify(bundle,source=args.source)
@@ -43,6 +44,9 @@ add_executable(consumer "@DATA@/smoke_recomp.c" "@BUNDLE@/src/runtime_entry.cpp"
 target_include_directories(consumer BEFORE PRIVATE "@DATA@")
 target_link_libraries(consumer PRIVATE TankBattlesRuntime)
 set_target_properties(consumer PROPERTIES LINKER_LANGUAGE CXX)
+if(APPLE)
+    tb_stage_runtime_libraries(consumer)
+endif()
 '''.replace('@SOURCE@',args.source).replace('@BUNDLE@',bundle.as_posix()).replace('@SPU@',spu.as_posix()).replace('@DATA@',data.as_posix())
     (out/'CMakeLists.txt').write_text(cmake)
     target_windows=manifest['build'].get('system')=='Windows'
@@ -68,6 +72,9 @@ set_target_properties(consumer PROPERTIES LINKER_LANGUAGE CXX)
         configure=['cmake','-S',out,'-B',out/'build']
         if os.name=='nt':configure+=['-A','x64','-T','ClangCL']
         else:configure+=['-G','Ninja','-DCMAKE_BUILD_TYPE=Release']
+        if manifest['build'].get('system')=='Darwin':
+            configure+=['-DCMAKE_OSX_ARCHITECTURES='+(args.osx_architectures or 'arm64'),
+                        '-DCMAKE_OSX_DEPLOYMENT_TARGET='+manifest['build']['deployment_target']]
         run(*configure)
         run('cmake','--build',out/'build','--config','Release','--parallel','2')
         exe=out/'build'/('Release/consumer.exe' if os.name=='nt' else 'consumer')

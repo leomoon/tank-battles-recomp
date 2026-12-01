@@ -61,3 +61,9 @@ if(WIN32 AND EXISTS "${TB_PORT_ROOT}/app.rc")
     target_sources(TankBattlesRecomp PRIVATE "${TB_PORT_ROOT}/app.rc")
 endif()
 include("${TB_PORT_ROOT}/cmake/PlayerLauncher.cmake")
+if(APPLE)
+    # Frameworks/ and Resources/ beside the player folder carry the bundled
+    # libraries and the MoltenVK driver description.
+    tb_stage_runtime_libraries(TankBattlesRecomp)
+    tb_stage_runtime_libraries(PlayTankBattles)
+endif()

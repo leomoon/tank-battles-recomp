@@ -8,13 +8,26 @@ if(NOT DEFINED TB_RUNTIME_EXPECTED_SOURCE)
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${TB_RUNTIME_ROOT}/tools/runtime_bundle.py" verify
     "${TB_RUNTIME_ROOT}" --source "${TB_RUNTIME_EXPECTED_SOURCE}" COMMAND_ERROR_IS_FATAL ANY)
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "Runtime requires an x64 target")
-endif()
 file(READ "${TB_RUNTIME_ROOT}/manifest.json" tb_manifest)
 string(JSON tb_system GET "${tb_manifest}" build system)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL tb_system)
-    message(FATAL_ERROR "Runtime OS mismatch")
+    message(FATAL_ERROR "Runtime OS mismatch: bundle is for ${tb_system}, this build targets ${CMAKE_SYSTEM_NAME}")
+endif()
+# The bundle names its machine architecture; compare it with the consumer's.
+string(JSON tb_arch GET "${tb_manifest}" build architecture)
+if(APPLE)
+    # Native Apple Silicon only: one arm64 slice, never universal or Rosetta.
+    if(NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR NOT tb_arch MATCHES "^(arm64|aarch64)$")
+        message(FATAL_ERROR "Runtime architecture mismatch: bundle is ${tb_arch}, consumer builds '${CMAKE_OSX_ARCHITECTURES}'. Configure the consumer with -DCMAKE_OSX_ARCHITECTURES=arm64.")
+    endif()
+    string(JSON tb_deployment GET "${tb_manifest}" build deployment_target)
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS tb_deployment)
+        message(FATAL_ERROR "Runtime deployment target mismatch: consumer needs CMAKE_OSX_DEPLOYMENT_TARGET >= ${tb_deployment}")
+    endif()
+    string(JSON tb_minimum GET "${tb_manifest}" build minimum_macos)
+    message(STATUS "Runtime: arm64 macOS, built for ${tb_deployment}, requires macOS ${tb_minimum} to run")
+elseif(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR (tb_arch MATCHES "^(AMD64|x86_64|amd64)$" XOR CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$"))
+    message(FATAL_ERROR "Runtime architecture mismatch: bundle is ${tb_arch}, consumer targets ${CMAKE_SYSTEM_PROCESSOR}")
 endif()
 string(JSON tb_host GET "${tb_manifest}" host_library)
 if(TB_RUNTIME_CPU_SMOKE)
@@ -84,6 +97,46 @@ if(tb_bundle_toolchain)
     else()
         target_link_libraries(TankBattlesRuntime INTERFACE ${CMAKE_DL_LIBS} m)
     endif()
+elseif(APPLE)
+    cmake_minimum_required(VERSION 3.24)   # $<LINK_LIBRARY:WHOLE_ARCHIVE,...> quotes paths with spaces
+    set(tb_deps "${TB_RUNTIME_ROOT}/deps")
+    file(GLOB tb_spirv_cross "${tb_deps}/lib/libspirv-cross-*.a")
+    foreach(library libSDL2-2.0.0 libglslang.16 libSPIRV.16 libglslang-default-resource-limits.16 libSPIRV-Tools libSPIRV-Tools-opt libSDL3 libvulkan.1 libMoltenVK)
+        if(NOT EXISTS "${tb_deps}/lib/${library}.dylib")
+            message(FATAL_ERROR "Runtime dependency is missing from the bundle: ${library}.dylib")
+        endif()
+    endforeach()
+    find_package(Threads REQUIRED)
+    find_package(Iconv REQUIRED)
+    find_package(CURL 7.77 REQUIRED)    # the system's libcurl: public RPCN trust uses the macOS keychain
+    # SDL2 comes from the bundle, never from the build machine's prefixes.
+    add_library(SDL2::SDL2 SHARED IMPORTED GLOBAL)
+    set_target_properties(SDL2::SDL2 PROPERTIES IMPORTED_LOCATION "${tb_deps}/lib/libSDL2-2.0.0.dylib"
+        IMPORTED_SONAME "@rpath/libSDL2-2.0.0.dylib" INTERFACE_INCLUDE_DIRECTORIES "${tb_deps}/include/SDL2;${tb_deps}/include")
+    target_include_directories(TankBattlesRuntime INTERFACE "${tb_deps}/include/SDL2" "${tb_deps}/include")
+    target_link_libraries(TankBattlesRuntime INTERFACE "${TB_RUNTIME_ROOT}/lib/${tb_boot}"
+        "$<LINK_LIBRARY:WHOLE_ARCHIVE,${TB_RUNTIME_ROOT}/lib/${tb_host}>" "${TB_RUNTIME_ROOT}/lib/${tb_runtime}"
+        ${tb_spirv_cross} "${tb_deps}/lib/libglslang.16.dylib" "${tb_deps}/lib/libSPIRV.16.dylib"
+        "${tb_deps}/lib/libglslang-default-resource-limits.16.dylib" SDL2::SDL2
+        "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
+        "-framework ApplicationServices" "-framework Security" "-framework CoreFoundation"
+        Threads::Threads CURL::libcurl Iconv::Iconv ${CMAKE_DL_LIBS} m
+        "-Wl,-rpath,@executable_path/../Frameworks")
+    # Copies the bundle's libraries and MoltenVK driver description beside a built
+    # executable (Frameworks/ and Resources/ next to its folder), where the
+    # player finds them without any Homebrew path.
+    function(tb_stage_runtime_libraries target)
+        set(frameworks "$<TARGET_FILE_DIR:${target}>/../Frameworks")
+        set(icd "$<TARGET_FILE_DIR:${target}>/../Resources/vulkan/icd.d")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${frameworks}" "${icd}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${tb_deps}/lib" "${frameworks}"
+            COMMAND "${CMAKE_COMMAND}" -E rm -f ${frameworks}/libspirv-cross-c.a ${frameworks}/libspirv-cross-core.a
+                ${frameworks}/libspirv-cross-cpp.a ${frameworks}/libspirv-cross-glsl.a ${frameworks}/libspirv-cross-hlsl.a
+                ${frameworks}/libspirv-cross-msl.a ${frameworks}/libspirv-cross-reflect.a ${frameworks}/libspirv-cross-util.a
+            COMMAND "${CMAKE_COMMAND}" -E echo "{\"file_format_version\":\"1.0.0\",\"ICD\":{\"library_path\":\"../../../Frameworks/libMoltenVK.dylib\",\"api_version\":\"1.4.0\"}}" > "${icd}/MoltenVK_icd.json"
+            VERBATIM)
+    endfunction()
 elseif(WIN32)
     string(JSON tb_msvc GET "${tb_manifest}" build msvc_version)
     string(JSON tb_frontend GET "${tb_manifest}" build compiler_frontend)
