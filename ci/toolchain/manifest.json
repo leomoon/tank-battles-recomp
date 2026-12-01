@@ -174,7 +174,8 @@
       "sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
       "targets": [
         "linux",
-        "windows"
+        "windows",
+        "macos"
       ]
     },
     "openssl": {
@@ -184,7 +185,8 @@
       "sha256": "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98",
       "targets": [
         "linux",
-        "windows"
+        "windows",
+        "macos"
       ]
     },
     "libiconv": {

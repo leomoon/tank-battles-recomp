@@ -19,7 +19,7 @@ pkg-config and wayland-scanner to generate SDL2's Wayland protocol bindings.
 macOS (Apple Silicon, run on a Mac): the same pinned sources are built with the Command Line Tools
 clang named by the staged cmake/clang-macos.cmake, against the manifest's deployment target. SDL2,
 glslang, SPIRV-Tools and SPIRV-Cross are built here; MoltenVK is the pinned upstream release,
-thinned to arm64 and re-signed. libcurl and libiconv are the system's. The result is a prefix
+thinned to arm64 and re-signed. Pinned libcurl/OpenSSL provide WSS and relay crypto; libiconv is the system's. The result is a prefix
 whose Mach-O files scripts/macos_bundle.py verifies.
 
 This runs on a Linux CI machine for the Linux and Windows targets. It needs Perl and make for
@@ -32,6 +32,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 
@@ -133,15 +134,32 @@ class Builder:
     def openssl(self):
         source = self.source("openssl")
         platform = "linux-x86_64" if self.target == "linux" else "mingw64"
-        env = dict(self.env, CC=self.compiler(), AR=str(self.toolchain / "bin/zig-ar"),
-                   RANLIB=str(self.toolchain / "bin/zig-ranlib"), RC=str(self.toolchain / "bin/zig-rc"))
+        flags = self.cflags()
+        if self.target == "macos":
+            platform = "darwin64-arm64-cc"
+            prerequisite = json.loads((self.toolchain / "toolchain.json").read_text())["prerequisite"]
+            env = dict(self.env, CC=prerequisite["clang"], AR=prerequisite["ar"], RANLIB=prerequisite["ranlib"],
+                       SDKROOT=prerequisite["sdk"], MACOSX_DEPLOYMENT_TARGET=self.manifest["macos"]["deployment_target"])
+            flags += " -arch arm64 -isysroot " + shlex.quote(prerequisite["sdk"]) + " -mmacosx-version-min=" + self.manifest["macos"]["deployment_target"]
+        else:
+            env = dict(self.env, CC=self.compiler(), AR=str(self.toolchain / "bin/zig-ar"),
+                       RANLIB=str(self.toolchain / "bin/zig-ranlib"), RC=str(self.toolchain / "bin/zig-rc"))
         # /etc/ssl is the Debian/Ubuntu/Arch/Fedora location of the system trust store.
-        openssldir = "--openssldir=/etc/ssl" if self.target == "linux" else ""
+        openssldir = "--openssldir=/etc/ssl" if self.target in ("linux", "macos") else ""
         run(["perl", "Configure", platform, "no-shared", "no-tests", "no-docs", "no-apps", "no-module",
-             f"--prefix={self.prefix}", "--libdir=lib", *([openssldir] if openssldir else []), self.cflags()],
+             f"--prefix={self.prefix}", "--libdir=lib", *([openssldir] if openssldir else []), flags],
             cwd=source, env=env)
         run(["make", f"-j{os.cpu_count() or 4}", "build_libs"], cwd=source, env=env)
         run(["make", "install_dev"], cwd=source, env=env)
+
+    def curl(self):
+        self.cmake_project("curl", ["-DBUILD_CURL_EXE=OFF", "-DBUILD_TESTING=OFF", "-DBUILD_STATIC_LIBS=ON",
+                                    "-DCURL_USE_OPENSSL=ON",
+                                    "-DCURL_USE_LIBPSL=OFF", "-DCURL_USE_LIBSSH2=OFF",
+                                    "-DCURL_DISABLE_HTTP=OFF", "-DCURL_DISABLE_WEBSOCKETS=OFF",
+                                    "-DUSE_NGHTTP2=OFF", "-DUSE_LIBIDN2=OFF", "-DCURL_ZLIB=OFF", "-DCURL_BROTLI=OFF",
+                                    "-DCURL_ZSTD=OFF", "-DENABLE_ARES=OFF", "-DCURL_DISABLE_LDAP=ON",
+                                    "-DOPENSSL_USE_STATIC_LIBS=ON", f"-DOPENSSL_ROOT_DIR={self.prefix}"])
 
     def libiconv(self):
         source = self.source("libiconv")
@@ -234,6 +252,8 @@ class Builder:
         # SDL2 stays a dylib: the player and launcher load it from Frameworks/ beside them.
         self.cmake_project("sdl2", ["-DSDL_SHARED=ON", "-DSDL_STATIC=OFF", "-DSDL_TEST=OFF",
                                     "-DCMAKE_INSTALL_NAME_DIR=@rpath", "-DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON"])
+        self.openssl()
+        self.curl()
         self.moltenvk()
         for path in (self.prefix / "lib").glob("*.dylib"):
             run(["codesign", "--force", "--sign", "-", path])
@@ -278,11 +298,7 @@ class Builder:
         if self.target == "windows":
             self.libiconv()
         self.openssl()
-        self.cmake_project("curl", ["-DBUILD_CURL_EXE=OFF", "-DBUILD_TESTING=OFF", "-DBUILD_STATIC_LIBS=ON",
-                                    "-DCURL_USE_OPENSSL=ON", "-DCURL_USE_LIBPSL=OFF", "-DCURL_USE_LIBSSH2=OFF",
-                                    "-DUSE_NGHTTP2=OFF", "-DUSE_LIBIDN2=OFF", "-DCURL_ZLIB=OFF", "-DCURL_BROTLI=OFF",
-                                    "-DCURL_ZSTD=OFF", "-DENABLE_ARES=OFF", "-DCURL_DISABLE_LDAP=ON",
-                                    "-DOPENSSL_USE_STATIC_LIBS=ON", f"-DOPENSSL_ROOT_DIR={self.prefix}"])
+        self.curl()
         identity = {"schema": 1, "target": self.target, "triple": self.triple,
                     "toolchain": json.loads((self.toolchain / "toolchain.json").read_text())["components"]["zig"],
                     "manifest_sha256": manifest_digest(),

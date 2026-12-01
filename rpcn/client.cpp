@@ -738,6 +738,11 @@ void stop() {
 
 bool enabled() { return requested; }
 
+std::string server_ca() {
+    std::lock_guard guard(worker_lock);
+    return active_profile ? active_profile->ca : std::string{};
+}
+
 Status status() {
     std::lock_guard guard(state_lock);
     return session_status;

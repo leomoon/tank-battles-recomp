@@ -70,3 +70,11 @@ The loopback backend requires the configured exact path and `rpcn-relay.v1` subp
 Binary messages are capped at 65,543 bytes including the 36-byte envelope; the library bounds fragmented reassembly and handles masking, control frames and partial writes. Compression is not negotiated. Each WebSocket has a 16-datagram outbound queue, with one-second maximum queue age and a two-second write deadline. The UDP forwarding queue holds at most 256 datagrams, each at most 1,126 payload bytes. Oversized WebSocket-to-UDP datagrams close the sending stream instead of truncating data. Per-account, room and global gameplay budgets are shared across transports. WebSocket pings run every five seconds, with a matching-pong deadline of 15 seconds.
 
 Step 8 verifies the server backend using isolated sockets. Secure player WSS connections and automatic per-pair route agreement remain later steps.
+
+## Player WebSocket transport
+
+`TB_RPCN_RELAY=wss` forces the developer WSS route. The worker prepares WSS after one second without a usable UDP relay binding, unless forced UDP was selected. curl's multi API pumps DNS, TCP, TLS and HTTP Upgrade independently of RPCN login. The client requires WSS, certificate and hostname validation, the selected server's CA policy, the exact versioned subprotocol and no redirects or compression. Tickets are sent only after successful TLS and Upgrade validation.
+
+The player bounds fragment reassembly to 65,543 bytes, preserves empty datagrams, handles interleaved ping/pong frames and uses a 16-message queue with a one-second age limit. A disconnected stream requests a fresh allocation ticket before reconnecting, with at most two reconnect attempts per allocation. Room, login and server changes cancel the transport and guest queue. The shared per-pair logical address remains the source returned to the guest. Automatic direct-versus-relay route agreement is still Step 10.
+
+Linux native fixtures validate the player against both a TLS fault fixture and the actual Rust backend behind a TLS proxy. The macOS dependency recipe now includes pinned curl/OpenSSL, with system certificate trust preserved. Windows/macOS packaged fixture execution remains a required Step 13 check; Linux execution does not establish those platform results.

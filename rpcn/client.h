@@ -69,6 +69,8 @@ void retry_sign_in();
 void stop();
 bool enabled();
 Status status();
+// Snapshot of the selected server CA only, never account credentials.
+std::string server_ca();
 int account_command(const char* profile_path, AccountAction action);
 
 }

@@ -84,7 +84,12 @@ elseif(APPLE)
     endif()
     find_package(Threads REQUIRED)
     find_package(Iconv REQUIRED)
-    find_package(CURL 7.77 REQUIRED)    # the system's libcurl: public RPCN trust uses the macOS keychain
+    # The host archive uses the pinned WebSocket/OpenSSL APIs; never bind it to Apple's older curl.
+    foreach(tb_crypto_archive libcurl.a libssl.a libcrypto.a)
+        if(NOT EXISTS "${tb_deps}/lib/${tb_crypto_archive}")
+            message(FATAL_ERROR "Missing bundled relay dependency ${tb_crypto_archive}")
+        endif()
+    endforeach()
     # SDL2 comes from the bundle, never from the build machine's prefixes.
     add_library(SDL2::SDL2 SHARED IMPORTED GLOBAL)
     get_filename_component(tb_sdl2_name "${tb_sdl2_dylib}" NAME)
@@ -96,7 +101,7 @@ elseif(APPLE)
         ${tb_static_libraries} ${tb_dynamic_libraries} SDL2::SDL2
         "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
         "-framework ApplicationServices" "-framework Security" "-framework CoreFoundation"
-        Threads::Threads CURL::libcurl Iconv::Iconv ${CMAKE_DL_LIBS} m
+        Threads::Threads Iconv::Iconv ${CMAKE_DL_LIBS} m
         "-Wl,-rpath,@executable_path/../Frameworks" "-Wl,-rpath,@executable_path/../../Frameworks" "-Wl,-rpath,@executable_path/Frameworks")
     # Copies the bundle's libraries and MoltenVK driver description beside a built
     # executable (Frameworks/ and Resources/ next to its folder), where the

@@ -48,10 +48,12 @@ class ManifestTests(unittest.TestCase):
         for name in ("spirv_cross", "moltenvk"):
             self.assertEqual(manifest["sources"][name]["targets"], ["macos"])
             self.assertRegex(manifest["sources"][name]["sha256"], r"^[0-9a-f]{64}$", name)
-        self.assertNotIn("macos", toolchain.source_targets(manifest["sources"]["curl"]))   # the system's libcurl
+        self.assertIn("macos", toolchain.source_targets(manifest["sources"]["curl"]))
         names = {name for name, _, _ in toolchain.entries(manifest, "macos", sources=True)}
         self.assertTrue({"cmake", "ninja", "python", "source:sdl2", "source:moltenvk"} <= names)
-        self.assertFalse(any(n in names for n in ("zig", "source:openssl", "source:curl")))
+        self.assertNotIn("zig", names)
+        self.assertIn("source:openssl", names)
+        self.assertIn("source:curl", names)
 
     def test_lifter_requirements_are_all_pinned(self):
         manifest = toolchain.load_manifest()

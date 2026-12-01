@@ -29,15 +29,11 @@ using Clock = std::chrono::steady_clock;
 #ifdef _WIN32
 using Socket = SOCKET;
 constexpr Socket invalid = INVALID_SOCKET;
-void close_socket(Socket s) {
-    closesocket(s);
-}
+void close_socket(Socket s) { closesocket(s); }
 #else
 using Socket = int;
 constexpr Socket invalid = -1;
-void close_socket(Socket s) {
-    close(s);
-}
+void close_socket(Socket s) { close(s); }
 #endif
 } // namespace
 struct UdpBinding::Impl {
@@ -172,6 +168,7 @@ struct Runtime {
     uint64_t oversized = 0;
     relay::Routes routes;
     bool bound = false;
+    uint32_t maximum_send = 1126;
     std::deque<relay::Datagram> outgoing;
     std::deque<relay::Id> revoked;
     Worker worker;
@@ -187,6 +184,9 @@ struct Runtime {
         Intent active;
         std::optional<relay::Allocation> allocation;
         std::unique_ptr<relay::UdpBinding> udp;
+        std::unique_ptr<relay::WssBinding> wss;
+        unsigned wss_retries = 0;
+        bool reconnect_wss = false;
         std::future<Reply> pending;
         bool refreshing = false;
         Clock::time_point refresh{}, expiry{}, report{}, setup_started{};
@@ -203,6 +203,7 @@ struct Runtime {
             if (allocation && std::find(removed.begin(), removed.end(), allocation->id) != removed.end()) {
                 allocation.reset();
                 udp.reset();
+                wss.reset();
                 pending = {};
                 std::lock_guard guard(mutex);
                 this->identity.reset();
@@ -229,9 +230,12 @@ struct Runtime {
                 session = relationships().generation;
                 allocation.reset();
                 udp.reset();
+                wss.reset();
                 pending = {};
                 refreshing = false;
                 binding_reported = false;
+                wss_retries = 0;
+                reconnect_wss = false;
                 if (active.room && active.title.size() == 12 && identity.relay_capabilities) {
                     setup_started = Clock::now();
                     auto bytes = active.title;
@@ -253,7 +257,17 @@ struct Runtime {
                                                  static_cast<unsigned char>(member.id)},
                                                 3658};
                         }
-                        udp = std::make_unique<relay::UdpBinding>(*allocation);
+                        const char *mode = std::getenv("TB_RPCN_RELAY");
+                        if ((!mode || std::string_view(mode) != "wss") && (allocation->endpoints.flags & 1)) {
+                            try {
+                                udp = std::make_unique<relay::UdpBinding>(*allocation);
+                            } catch (const std::exception &error) {
+                                if (!(allocation->endpoints.flags & 2) ||
+                                    (mode && std::string_view(mode) == "udp"))
+                                    throw;
+                                std::fprintf(stderr, "[rpcn-relay] UDP unavailable: %s\n", error.what());
+                            }
+                        }
                         expiry = Clock::now() + std::chrono::seconds(allocation->lifetime);
                         refresh = Clock::now() + std::chrono::seconds(allocation->lifetime / 2);
                         std::fprintf(stderr, "[rpcn-relay] allocated room=%llu\n",
@@ -261,9 +275,21 @@ struct Runtime {
                     } else {
                         if (reply.body.size() < 7 || reply.body[0])
                             throw std::runtime_error("Relay allocation refresh failed");
-                        expiry = Clock::now() + 60s;
-                        refresh = Clock::now() + 30s;
+                        const auto &body = reply.body;
+                        uint32_t life = 0;
+                        for (unsigned i = 0; i < 4; ++i)
+                            life |= uint32_t(body[1 + i]) << (8 * i);
+                        const auto size = unsigned(body[5]) | unsigned(body[6]) << 8;
+                        if (life < 10 || life > 3600 || size > 512 || body.size() != 7 + size)
+                            throw std::runtime_error("Invalid relay refresh reply");
+                        allocation->ticket.assign(body.begin() + 7, body.end());
+                        expiry = Clock::now() + std::chrono::seconds(life);
+                        refresh = Clock::now() + std::chrono::seconds(life / 2);
                         refreshing = false;
+                        if (reconnect_wss) {
+                            wss = std::make_unique<relay::WssBinding>(*allocation, server_ca());
+                            reconnect_wss = false;
+                        }
                     }
                 }
                 if (allocation && Clock::now() >= expiry)
@@ -273,27 +299,70 @@ struct Runtime {
                     refreshing = true;
                     refresh = Clock::now() + 5s;
                 }
-                if (udp) {
-                    if (udp->ready() && !binding_reported) {
+                if (allocation && !wss && !reconnect_wss && (allocation->endpoints.flags & 2)) {
+                    const char *mode = std::getenv("TB_RPCN_RELAY");
+                    const bool force_wss = mode && std::string_view(mode) == "wss";
+                    const bool force_udp = mode && std::string_view(mode) == "udp";
+                    if (force_wss ||
+                        (!force_udp && (!udp || !udp->ready()) && Clock::now() - setup_started >= 1s)) {
+                        udp.reset();
+                        wss = std::make_unique<relay::WssBinding>(*allocation, server_ca());
+                        binding_reported = false;
+                    }
+                }
+                if (udp || wss) {
+                    std::vector<relay::Datagram> received;
+                    if (wss) {
+                        try {
+                            received = wss->pump();
+                        } catch (const std::exception &error) {
+                            std::fprintf(stderr, "[rpcn-relay] %s\n", error.what());
+                            wss.reset();
+                            if (++wss_retries > 2)
+                                throw;
+                            reconnect_wss = true;
+                            if (!pending.valid()) {
+                                pending =
+                                    submit(Request::relay_refresh, relay::allocation_identity(*allocation));
+                                refreshing = true;
+                            }
+                            {
+                                std::lock_guard guard(mutex);
+                                bound = false;
+                                outgoing.clear();
+                            }
+                            std::this_thread::sleep_for(10ms);
+                            continue;
+                        }
+                    } else
+                        received = udp->pump();
+                    const bool transport_ready = wss ? wss->ready() : udp->ready();
+                    if (transport_ready && !binding_reported) {
                         binding_reported = true;
-                        std::fprintf(stderr, "[rpcn-relay] UDP binding ready setup_ms=%lld (peer handshake still required)\n",
-                                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                                Clock::now() - setup_started).count()));
+                        std::fprintf(
+                            stderr,
+                            "[rpcn-relay] %s binding ready setup_ms=%lld (peer handshake still required)\n",
+                            wss ? "WSS" : "UDP",
+                            static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       Clock::now() - setup_started)
+                                                       .count()));
                     }
                     std::deque<relay::Datagram> sends;
                     {
                         std::lock_guard guard(mutex);
-                        bound = intent.revision == active.revision && udp->ready();
+                        bound = intent.revision == active.revision && transport_ready;
+                        maximum_send = wss ? 65507 : 1126;
                         if (intent.revision == active.revision)
                             sends.swap(outgoing);
                         else
                             outgoing.clear();
                     }
                     for (auto &datagram : sends)
-                        if (udp->send(datagram.sender, datagram.payload))
+                        if (Clock::now() - datagram.created < 1s &&
+                            (wss ? wss->send(datagram.sender, datagram.payload)
+                                 : udp->send(datagram.sender, datagram.payload)))
                             sent_bytes += datagram.payload.size();
                     auto queue_generation = peer_queue_generation();
-                    auto received = udp->pump();
                     for (const auto &datagram : received) {
                         std::optional<PeerAddress> source;
                         {
@@ -323,6 +392,7 @@ struct Runtime {
                     submit(Request::relay_release, relay::allocation_identity(*allocation));
                 allocation.reset();
                 udp.reset();
+                wss.reset();
                 pending = {};
             }
             if (allocation && Clock::now() >= report) {
@@ -334,9 +404,9 @@ struct Runtime {
                     large = oversized;
                 }
                 std::fprintf(stderr,
-                             "[rpcn-relay] route=relay-udp sent_bytes=%llu received_bytes=%llu max_guest=%u "
+                             "[rpcn-relay] route=%s sent_bytes=%llu received_bytes=%llu max_guest=%u "
                              "oversized=%llu\n",
-                             static_cast<unsigned long long>(sent_bytes),
+                             wss ? "relay-wss" : "relay-udp", static_cast<unsigned long long>(sent_bytes),
                              static_cast<unsigned long long>(received_bytes), maximum,
                              static_cast<unsigned long long>(large));
                 report = Clock::now() + 10s;
@@ -355,7 +425,7 @@ Runtime &runtime() {
 } // namespace
 bool relay_forced() {
     const char *mode = std::getenv("TB_RPCN_RELAY");
-    return mode && std::string_view(mode) == "udp";
+    return mode && (std::string_view(mode) == "udp" || std::string_view(mode) == "wss");
 }
 void relay_peer_ready(std::span<const unsigned char> body) {
     auto ready = relay::peer_ready(body);
@@ -428,11 +498,11 @@ int32_t relay_send(const void *data, uint32_t len, PeerAddress destination) {
     if (!member)
         return NP_PEER_UNREACHABLE;
     r.maximum_payload = std::max(r.maximum_payload, len);
-    if (len > 1126) {
+    if (len > r.maximum_send) {
         ++r.oversized;
         return NP_PEER_TOO_LARGE;
     }
-    if (!r.bound || r.outgoing.size() >= 256)
+    if (!r.bound || r.outgoing.size() >= (r.maximum_send > 1126 ? 16 : 256))
         return NP_PEER_WOULD_BLOCK;
     const auto *bytes = static_cast<const unsigned char *>(data);
     relay::Bytes payload;
