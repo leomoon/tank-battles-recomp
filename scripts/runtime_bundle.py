@@ -216,6 +216,18 @@ def pack(args):
     verify(out,source=commit,abi=manifest['abi_sha256'])
     print('Verified game-free runtime:',len(manifest['files']),'files; source',commit)
 
+def reseal(root):
+    """Recompute the manifest's file hashes after the files were code-signed in place.
+
+    Signing a Mach-O rewrites its bytes, so a distributed macOS builder signs everything first
+    and then records what it actually ships. Source, ABI and build identity are untouched."""
+    root=Path(root).resolve()
+    manifest=json.loads((root/'manifest.json').read_text())
+    manifest['files']={p.relative_to(root).as_posix():sha(p) for p in sorted(root.rglob('*')) if p.is_file() and p.name!='manifest.json'}
+    (root/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    verify(root,source=manifest['source_commit'],abi=manifest['abi_sha256'])
+    return manifest
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='command',required=True)
@@ -225,8 +237,11 @@ def main():
     p.add_argument('--dependencies')
     p.add_argument('--configuration',default='Release')
     p=sub.add_parser('verify');p.add_argument('root');p.add_argument('--source');p.add_argument('--abi')
+    p=sub.add_parser('reseal');p.add_argument('root')
     args=parser.parse_args()
     if args.command=='pack':pack(args)
+    elif args.command=='reseal':
+        print('Resealed',len(reseal(args.root)['files']),'files')
     else:
         value=verify(args.root,args.source,args.abi)
         print('PASS: runtime manifest, allowlist, file hashes and ABI',value['source_commit'])

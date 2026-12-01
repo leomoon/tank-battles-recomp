@@ -148,10 +148,25 @@ def macapp(args) -> None:
     from app_icon import write_icns
     with tempfile.TemporaryDirectory() as work:
         write_icns(contents / "Resources/AppIcon.icns", Path(work))
-    # The bundle's runtime and toolchain files are verified by their own digests, so seal the
-    # outer bundle only; re-signing nested files would change those bytes.
-    subprocess.run(["codesign", "--force", "--sign", args.identity or "-", str(output)], check=True)
-    print(f"[builder] {output} (source {package['source_commit']}, signed {'with ' + args.identity if args.identity else 'ad hoc'})")
+    if args.identity or args.sign_nested:
+        # Notarization needs every nested executable signed with the hardened runtime and a
+        # timestamp. Signing rewrites those files, so sign first and then record what ships.
+        import macos_bundle
+        identity = args.identity or "-"
+        options = ["--options", "runtime", "--timestamp"] if args.identity else []
+        for path in sorted((contents / "Resources").rglob("*")):
+            if path.is_file() and not path.is_symlink() and macos_bundle.is_macho(path):
+                subprocess.run(["codesign", "--force", "--sign", identity, *options, str(path)], check=True, capture_output=True)
+        subprocess.run([sys.executable, str(ROOT / "scripts/runtime_bundle.py"), "reseal",
+                        str(contents / "Resources/runtime")], check=True)
+        options = ["--options", "runtime", "--timestamp"] if args.identity else []
+        subprocess.run(["codesign", "--force", "--sign", identity, *options, str(output / "Contents/MacOS/TankBattlesBuilder")], check=True)
+    # Without nested signing the runtime and toolchain files keep their verified bytes and only
+    # the outer bundle is sealed.
+    subprocess.run(["codesign", "--force", "--sign", args.identity or "-",
+                    *(["--options", "runtime", "--timestamp"] if args.identity else []), str(output)], check=True)
+    signing = ("Developer ID " + args.identity) if args.identity else ("ad hoc, nested" if args.sign_nested else "ad hoc")
+    print(f"[builder] {output} (source {package['source_commit']}, signed {signing})")
     if args.zip:
         zip_path = Path(args.zip).resolve()
         zip_path.unlink(missing_ok=True)
@@ -289,6 +304,7 @@ def main() -> int:
         command.add_argument(name, required=True)
     command.add_argument("--zip")
     command.add_argument("--identity", help="Developer ID Application identity (default: ad hoc signature)")
+    command.add_argument("--sign-nested", action="store_true", help="Also sign every nested Mach-O (implied by --identity)")
     command = commands.add_parser("appimage")
     for name in ("--appdir", "--runtime", "--output"):
         command.add_argument(name, required=True)

@@ -62,7 +62,7 @@ def build(work: Path, elf: Path, output: Path) -> Path:
         run_pipeline(args, config, port.resolve, port.prepare, port.configure, port.build, notify=reporter.stage)
         build_dir = port.resolve(config["paths"]["build"])
         reporter.stage("assemble", "started")
-        sources = player_folder.build_outputs(build_dir, args.multi_config)
+        sources = player_folder.build_outputs(build_dir, args.multi_config)   # a plain folder, not an .app
         sources.update(player_folder.content_files(port.resolve(config["paths"]["vfs_root"]),
                                                    port.resolve(config["paths"]["hdd0_root"]) / "home/00000001/exdata",
                                                    "NPUB30154"))
@@ -79,7 +79,7 @@ def build(work: Path, elf: Path, output: Path) -> Path:
         log_tail = reporter.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
         print("\n".join(log_tail), file=sys.stderr)
         raise SystemExit(f"Packaged synthetic build failed (status {status}); see {reporter.log_path}")
-    return output / player_folder.launcher_name()
+    return player_folder.launcher_path(output)
 
 
 def verify_played(folder: Path, result: subprocess.CompletedProcess, expected_display: str) -> None:
@@ -174,6 +174,8 @@ def audit_player(launcher: Path, source: str) -> None:
         player_folder.TITLE + "/PARAM.SFO",
         player_folder.TITLE + "/USRDIR/EBOOT.elf",
     }
+    # macOS players carry their libraries and driver description beside player/.
+    expected |= {name for name in manifest["files"] if name.startswith(("Frameworks/", "Resources/"))} if manifest else set()
     actual = {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
     if not manifest or manifest.get("source_commit") != source:
         raise SystemExit("Installed player provenance does not match the builder")

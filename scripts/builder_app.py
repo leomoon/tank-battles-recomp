@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 
 from builder_session import FIELDS, ROOT, STAGE_SYMBOLS, STAGES, BuilderSession, browse_output, output_folder, play
-from player_folder import default_output, launcher_name
+from player_folder import default_output, launcher_name, launcher_path
 
 
 def run_tk_window(session: BuilderSession, self_test: bool) -> int:
@@ -200,7 +200,7 @@ def run_tk_window(session: BuilderSession, self_test: bool) -> int:
     play_button.configure(command=lambda: play(output_folder(values())))
     folder_button.configure(command=lambda: browse_output(values()))
     root.protocol("WM_DELETE_WINDOW", close)
-    if (Path(fields["output"].get()) / launcher_name()).is_file():
+    if launcher_path(Path(fields["output"].get())).is_file():
         play_button.configure(state="normal")
     if self_test:
         root.after(500, root.destroy)

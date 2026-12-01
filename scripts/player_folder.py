@@ -73,7 +73,12 @@ def data_root() -> Path:
 
 
 def launcher_name() -> str:
-    return APP_LAUNCHER if MACOS else executable_name("Play Tank Battles")
+    return executable_name("Play Tank Battles")
+
+
+def launcher_path(output: Path) -> Path:
+    """The program that starts the player: inside an .app, or beside player/ in a plain folder."""
+    return Path(output) / (APP_LAUNCHER if is_app(output) else launcher_name())
 
 
 def build_outputs(build_dir: Path, multi_config: bool, app: bool = False) -> dict[str, Path]:
@@ -93,6 +98,14 @@ def build_outputs(build_dir: Path, multi_config: bool, app: bool = False) -> dic
     else:
         outputs = {f"player/{executable_name('TankBattlesRecomp')}": build_dir / executable_name("TankBattlesRecomp"),
                    launcher_name(): build_dir / executable_name("PlayTankBattles")}
+        if MACOS:
+            # A plain folder carries its libraries beside player/ and the launcher.
+            staged = build_dir.parent
+            for path in sorted((staged / "Frameworks").glob("*.dylib")):
+                outputs[f"Frameworks/{path.name}"] = path
+            driver = staged / "Resources/vulkan/icd.d/MoltenVK_icd.json"
+            if driver.is_file():
+                outputs["Resources/vulkan/icd.d/MoltenVK_icd.json"] = driver
     missing = [str(path) for path in outputs.values() if not path.is_file()]
     if missing:
         raise ValueError(f"The build did not produce {missing[0]}; run setup again.")

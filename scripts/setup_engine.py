@@ -468,7 +468,7 @@ def run_setup(args, config, reporter: Reporter) -> Path | None:
         if getattr(args, "migrate_saves_from", None):
             player_folder.migrate(Path(args.migrate_saves_from).expanduser().resolve(), output)
         reporter.stage("assemble", "done")
-        launcher = output / player_folder.launcher_name()
+        launcher = player_folder.launcher_path(output)
         print(f"[setup] Ready. Play with: {launcher}")
         return launcher
     workspace_option = f" --workspace {shlex_quote(str(workspace))}" if workspace != port.ROOT else ""

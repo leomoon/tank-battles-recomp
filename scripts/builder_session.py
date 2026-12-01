@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 
-from player_folder import default_output, launcher_name
+from player_folder import default_output, launcher_name, launcher_path
 from setup_engine import STAGES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -234,7 +234,7 @@ def play(output: Path) -> None:
     if sys.platform == "darwin" and output.suffix == ".app":
         subprocess.Popen(["open", str(output)])      # Launch Services, as a double-click does
         return
-    launcher = output / launcher_name()
+    launcher = launcher_path(output)
     options = {"cwd": str(output)}
     if os.name == "nt":
         options["creationflags"] = subprocess.DETACHED_PROCESS

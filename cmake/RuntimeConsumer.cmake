@@ -128,7 +128,7 @@ elseif(APPLE)
         "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
         "-framework ApplicationServices" "-framework Security" "-framework CoreFoundation"
         Threads::Threads CURL::libcurl Iconv::Iconv ${CMAKE_DL_LIBS} m
-        "-Wl,-rpath,@executable_path/../Frameworks" "-Wl,-rpath,@executable_path/../../Frameworks")
+        "-Wl,-rpath,@executable_path/../Frameworks" "-Wl,-rpath,@executable_path/../../Frameworks" "-Wl,-rpath,@executable_path/Frameworks")
     # Copies the bundle's libraries and MoltenVK driver description beside a built
     # executable (Frameworks/ and Resources/ next to its folder), where the
     # player finds them without any Homebrew path.

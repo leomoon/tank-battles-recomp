@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from builder_session import FIELDS, ROOT, STAGES, STAGE_SYMBOLS, BuilderSession, browse_output, output_folder, play
-from player_folder import default_output, launcher_name
+from player_folder import default_output, launcher_name, launcher_path
 
 P, S, I, U, D = C.c_void_p, C.c_char_p, C.c_int, C.c_uint, C.c_double
 ACCEPT, YES = -3, -8
@@ -313,7 +313,7 @@ class Window:
 
     def update_play(self):
         output = output_folder(self.values())
-        self.gtk.gtk_widget_set_sensitive(self.play_button, not self.session.engine and (output / launcher_name()).is_file())
+        self.gtk.gtk_widget_set_sensitive(self.play_button, not self.session.engine and launcher_path(output).is_file())
 
     def open_output(self):
         self.run_action(browse_output)
