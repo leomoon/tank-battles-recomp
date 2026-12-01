@@ -86,6 +86,8 @@ typedef struct {
     int           stream;   /* SOCK_STREAM or SOCK_STREAM_P2P */
     uint16_t      vport;    /* the P2P vport it was bound to */
     int           listening;
+    int           native_connected;
+    struct sockaddr_in native_peer;
     atomic_int    abort_receive;
     uint64_t      receive_timeout_ms;
 } net_socket_slot;
@@ -184,6 +186,7 @@ static int alloc_slot(host_socket_t fd)
             s_sockets[i].stream = 0;
             s_sockets[i].vport = 0;
             s_sockets[i].listening = 0;
+            s_sockets[i].native_connected = 0;
             atomic_store(&s_sockets[i].abort_receive, 0);
             s_sockets[i].receive_timeout_ms = 0;
             return i;
@@ -363,11 +366,25 @@ static int relayed_pending(int32_t s)
  * title's own traffic. ponytail: the first one bound; titles have one. */
 static int s_p2p_dgram = -1;
 static const np_peer_transport* s_peer_transport;
-void np_set_peer_transport(const np_peer_transport* transport) { s_peer_transport=transport; }
+void np_set_peer_transport(const np_peer_transport* transport) { s_peer_transport=transport && transport->abi_version==NP_PEER_TRANSPORT_ABI ? transport : NULL; }
 
 static int uses_native_peer_udp(int32_t s)
 {
     return s_peer_transport && s_sockets[s].p2p && !s_sockets[s].stream;
+}
+
+/* The callback owns logical destinations. An error must never fall through to
+ * a host send that could put synthetic addresses on the physical network. */
+static int32_t native_peer_send(int32_t s,const void* bytes,uint32_t size,const struct sockaddr_in* peer)
+{
+    if (!uses_native_peer_udp(s) || !s_peer_transport->send) return NP_PEER_PASS;
+    return s_peer_transport->send(bytes,size,(const uint8_t*)&peer->sin_addr,ntohs(peer->sin_port));
+}
+static int32_t native_peer_result(int32_t n)
+{
+    if(n==NP_PEER_WOULD_BLOCK)return fail(SYS_NET_EWOULDBLOCK);
+    if(n==NP_PEER_TOO_LARGE)return fail(SYS_NET_EMSGSIZE);
+    return fail(SYS_NET_EHOSTUNREACH);
 }
 
 static int32_t abort_peer_receive(int32_t s, uint32_t flags)
@@ -383,6 +400,7 @@ static int p2p_send(const void* buf, uint32_t len, const uint8_t ip[4], uint16_t
 {
     struct sockaddr_in a;
     if (s_p2p_dgram < 0) return -1;
+    if(s_peer_transport && s_peer_transport->send){int32_t result=s_peer_transport->send(buf,len,ip,port);if(result!=NP_PEER_PASS)return result;}
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
     memcpy(&a.sin_addr, ip, 4);
@@ -555,6 +573,11 @@ int32_t sys_net_bnet_connect(int32_t s, const sys_net_sockaddr* addr, uint32_t a
         a.sin_port = htons(vm_read16(EA(addr) + 8));
     }
 
+    if (uses_native_peer_udp(s)) {
+        s_sockets[s].native_peer=a;
+        s_sockets[s].native_connected=1;
+        return 0;
+    }
     char ip[16];
     printf("[sys_net] connect(%d, %s:%u)\n", s, ip_str(&a.sin_addr, ip), ntohs(a.sin_port));
     if (s_sockets[s].p2p && s_sockets[s].stream) {
@@ -639,6 +662,15 @@ static void trace(const char* op, int32_t s, int n, const struct sockaddr_in* a)
 int32_t sys_net_bnet_send(int32_t s, const void* buf, uint32_t len, int32_t flags)
 {
     if (!valid_socket(s)) return fail(SYS_NET_EBADF);
+    if (uses_native_peer_udp(s) && s_sockets[s].native_connected) {
+        const struct sockaddr_in* peer=&s_sockets[s].native_peer;
+        int32_t routed=native_peer_send(s,GUEST_PTR(EA(buf),const void*),len,peer);
+        if(routed>=0)return routed;
+        if(routed!=NP_PEER_PASS)return native_peer_result(routed);
+        if(would_block(s,flags,POLLOUT))return fail(SYS_NET_EWOULDBLOCK);
+        int n=sendto(s_sockets[s].host_fd,GUEST_PTR(EA(buf),const char*),(int)len,PS3_NET_HOST_SEND_FLAGS,(const struct sockaddr*)peer,sizeof(*peer));
+        return n==HOST_SOCKET_ERROR?host_fail():n;
+    }
     if (would_block(s, flags, POLLOUT)) return fail(SYS_NET_EWOULDBLOCK);
     int n = send(s_sockets[s].host_fd, GUEST_PTR(EA(buf), const char*), (int)len, PS3_NET_HOST_SEND_FLAGS);
     if (net_trace()) trace("send", s, n, NULL);
@@ -653,6 +685,9 @@ int32_t sys_net_bnet_sendto(int32_t s, const void* buf, uint32_t len, int32_t fl
     if (!valid_socket(s)) return fail(SYS_NET_EBADF);
     if (!to) return sys_net_bnet_send(s, buf, len, flags);   /* connected socket */
     if (read_sockaddr(EA(to), &a)) return fail(SYS_NET_EINVAL);
+    int32_t routed=native_peer_send(s,GUEST_PTR(EA(buf),const void*),len,&a);
+    if(routed>=0)return routed;
+    if(routed!=NP_PEER_PASS)return native_peer_result(routed);
     if (s_sockets[s].p2p && np_psnr_p2p_route(GUEST_PTR(EA(buf), const char*), len,
                                              (const uint8_t*)&a.sin_addr, ntohs(a.sin_port)))
         return (int32_t)len;   /* went through psnr's relay */
@@ -894,6 +929,9 @@ int32_t sys_net_bnet_getpeername(int32_t s, sys_net_sockaddr* addr, uint32_t* ad
     struct sockaddr_in a;
     socklen_t len = sizeof(a);
     if (!valid_socket(s)) return fail(SYS_NET_EBADF);
+    if(uses_native_peer_udp(s) && s_sockets[s].native_connected) {
+        write_sockaddr(EA(addr),EA(addrlen),&s_sockets[s].native_peer);return 0;
+    }
     if (getpeername(s_sockets[s].host_fd, (struct sockaddr*)&a, &len) == HOST_SOCKET_ERROR)
         return host_fail();
     write_sockaddr(EA(addr), EA(addrlen), &a);

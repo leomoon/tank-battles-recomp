@@ -123,6 +123,13 @@ static int native_filter(const void* packet, uint32_t size, const uint8_t ip[4],
     return 1;
 }
 static void native_close(void) { ++native_closed; }
+static int32_t routed_error;
+static unsigned routed_packets;
+static int32_t native_send(const void* bytes,uint32_t size,const uint8_t ip[4],uint16_t port){
+    if(ip[0]!=198||ip[1]!=18)return NP_PEER_PASS;
+    assert(port==3658);if(routed_error)return routed_error;
+    assert(size==0||(size==5&&!memcmp(bytes,"reply",5)));++routed_packets;return (int32_t)size;
+}
 
 #ifdef _WIN32
 static DWORD WINAPI delayed_abort(LPVOID argument)
@@ -138,7 +145,7 @@ static void* delayed_abort(void* argument)
 
 static void test_native_transport(void)
 {
-    static const np_peer_transport transport = {take_native_socket, native_filter, native_close};
+    static const np_peer_transport transport = {NP_PEER_TRANSPORT_ABI, take_native_socket, native_filter, native_close, native_send, NULL};
     np_set_peer_transport(&transport);
     for (unsigned finalizing = 0; finalizing < 2; ++finalizing) {
         struct sockaddr_in local = {0};
@@ -185,6 +192,17 @@ static void test_native_transport(void)
         char reply[16];
         assert(recv(remote, reply, sizeof(reply), 0) == 5 && !memcmp(reply, "reply", 5));
 
+        put_sockaddr(ADDR_A,0xC6120010u,3658);
+        assert(call("sendto",guest,BUF,5,0,ADDR_A,16)==5);
+        assert(C3("connect",guest,ADDR_A,16)==0);
+        assert(call("send",guest,BUF,5,0,0,0)==5);
+        assert(call("send",guest,BUF,0,0,0,0)==0);
+        vm_write32(LEN,16);assert(C3("getpeername",guest,ADDR_A,LEN)==0);
+        assert(vm_read32(ADDR_A+4)==0xC6120010u&&vm_read16(ADDR_A+2)==3658);
+        routed_error=NP_PEER_WOULD_BLOCK;assert((uint32_t)call("send",guest,BUF,5,0,0,0)==(SYS_NET_RET_BASE|SYS_NET_EWOULDBLOCK));
+        routed_error=NP_PEER_TOO_LARGE;assert((uint32_t)call("sendto",guest,BUF,5,0,ADDR_A,16)==(SYS_NET_RET_BASE|SYS_NET_EMSGSIZE));
+        routed_error=NP_PEER_UNREACHABLE;assert((uint32_t)call("send",guest,BUF,5,0,0,0)==(SYS_NET_RET_BASE|SYS_NET_EHOSTUNREACH));
+        routed_error=0;assert(C3("connect",guest,ADDR_B,16)==0);
         vm_write32(OPT, 0);
         assert(C5("setsockopt", guest, SYS_NET_SOL_SOCKET, SYS_NET_SO_NBIO, OPT, 4) == 0);
         vm_write32(OPT, 750);

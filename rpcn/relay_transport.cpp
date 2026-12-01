@@ -1,4 +1,6 @@
 #include "relay_transport.h"
+#include "relay_routes.h"
+#include "external/ps3recomp/libs/network/np_peer_transport.h"
 #include "client.h"
 #include "worker.h"
 #ifdef _WIN32
@@ -67,7 +69,7 @@ namespace {
 using Clock=std::chrono::steady_clock;using namespace std::chrono_literals;
 struct Intent {std::vector<unsigned char>title;uint64_t room=0,revision=0;};
 struct Runtime {
- std::mutex mutex;Intent intent;std::deque<relay::Id> revoked;Worker worker;
+ std::mutex mutex;Intent intent;relay::Routes routes;bool bound=false;std::deque<relay::Datagram> outgoing;std::deque<relay::Id> revoked;Worker worker;
  Runtime(){worker.start([this](WorkerStopToken stop){run(stop);});}
  ~Runtime(){worker.request_stop();if(worker.joinable())worker.join();}
  void run(WorkerStopToken stop){
@@ -85,7 +87,11 @@ struct Runtime {
     if(pending.valid()&&pending.wait_for(0ms)==std::future_status::ready){auto reply=pending.get();if(!refreshing){allocation=relay::allocation(reply.body);udp=std::make_unique<relay::UdpBinding>(*allocation);expiry=Clock::now()+std::chrono::seconds(allocation->lifetime);refresh=Clock::now()+std::chrono::seconds(allocation->lifetime/2);std::fprintf(stderr,"[rpcn-relay] allocated room=%llu\n",static_cast<unsigned long long>(active.room));}else{if(reply.body.size()<7||reply.body[0])throw std::runtime_error("Relay allocation refresh failed");expiry=Clock::now()+60s;refresh=Clock::now()+30s;refreshing=false;}}
     if(allocation&&Clock::now()>=expiry)throw std::runtime_error("Relay allocation expired");
     if(allocation&&!pending.valid()&&Clock::now()>=refresh){pending=submit(Request::relay_refresh,relay::allocation_identity(*allocation));refreshing=true;refresh=Clock::now()+5s;}
-    if(udp)udp->pump();
+    if(udp){
+        std::deque<relay::Datagram> sends;{std::lock_guard guard(mutex);bound=intent.revision==active.revision&&udp->ready();if(intent.revision==active.revision)sends.swap(outgoing);else outgoing.clear();}
+        for(auto& datagram:sends)udp->send(datagram.sender,datagram.payload);
+        udp->pump();
+    }else{std::lock_guard guard(mutex);bound=false;outgoing.clear();}
    }catch(const std::exception&error){std::fprintf(stderr,"[rpcn-relay] %s\n",error.what());if(allocation)submit(Request::relay_release,relay::allocation_identity(*allocation));allocation.reset();udp.reset();pending={};}
    std::this_thread::sleep_for(10ms);
   }
@@ -94,8 +100,17 @@ struct Runtime {
 };
 Runtime& runtime(){static Runtime value;return value;}
 }
-void relay_enter_room(std::span<const unsigned char>title,uint64_t room){if(!status().relay_capabilities)return;auto&r=runtime();std::lock_guard guard(r.mutex);r.intent={{title.begin(),title.end()},room,r.intent.revision+1};}
-void relay_leave_room(uint64_t room){auto&r=runtime();std::lock_guard guard(r.mutex);if(r.intent.room==room){r.intent.room=0;++r.intent.revision;}}
+std::optional<PeerAddress> relay_install_peer(std::string npid,relay::Member member){auto&r=runtime();std::lock_guard guard(r.mutex);return r.routes.install(std::move(npid),member);}
+int32_t relay_send(const void* data,uint32_t len,PeerAddress destination){
+ if(!relay::Routes::synthetic(destination))return NP_PEER_PASS;
+ auto&r=runtime();std::lock_guard guard(r.mutex);auto member=r.routes.resolve(destination);
+ if(!member)return NP_PEER_UNREACHABLE;
+ if(len>1126)return NP_PEER_TOO_LARGE;
+ if(!r.bound||r.outgoing.size()>=256)return NP_PEER_WOULD_BLOCK;
+ const auto*bytes=static_cast<const unsigned char*>(data);relay::Bytes payload;if(len)payload.assign(bytes,bytes+len);r.outgoing.push_back({*member,std::move(payload)});return static_cast<int32_t>(len);
+}
+void relay_enter_room(std::span<const unsigned char>title,uint64_t room){if(!status().relay_capabilities)return;auto&r=runtime();std::lock_guard guard(r.mutex);r.routes.clear();r.outgoing.clear();r.bound=false;r.intent={{title.begin(),title.end()},room,r.intent.revision+1};}
+void relay_leave_room(uint64_t room){auto&r=runtime();std::lock_guard guard(r.mutex);if(r.intent.room==room){r.routes.clear();r.outgoing.clear();r.bound=false;r.intent.room=0;++r.intent.revision;}}
 void relay_revoked(std::span<const unsigned char> body){if(body.size()!=33)return;auto&r=runtime();std::lock_guard guard(r.mutex);if(r.revoked.size()<64){relay::Id id;std::copy_n(body.begin(),16,id.begin());r.revoked.push_back(id);}}
-void relay_reset(){auto&r=runtime();std::lock_guard guard(r.mutex);r.intent.room=0;++r.intent.revision;}
+void relay_reset(){auto&r=runtime();std::lock_guard guard(r.mutex);r.routes.clear();r.outgoing.clear();r.bound=false;r.intent.room=0;++r.intent.revision;}
 }

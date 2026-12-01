@@ -24,7 +24,7 @@ def main():
     data=out/'synthetic'
     sdk=ROOT/'external/ps3recomp'
     run(sys.executable,ROOT/'scripts/prepare_runtime_fixture.py','--sdk',sdk,'--output',data)
-    run(sys.executable,ROOT/'scripts/runtime_abi.py','--sdk',sdk,'--output',out/'abi','--check-title-header',data/'ppu_recomp.h')
+    run(sys.executable,ROOT/'scripts/runtime_abi.py','--sdk',sdk,'--output',out/'abi','--check-title-header',data/'ppu_recomp.h','--check-runtime-abi',bundle/'include/abi.json')
     if json.loads((out/'abi/abi.json').read_text())['header_sha256']!=manifest['abi_sha256']:
         raise SystemExit('Local lifter differs from the downloaded runtime ABI')
     spu=out/'synthetic-spu'

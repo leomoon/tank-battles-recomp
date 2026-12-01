@@ -1,4 +1,5 @@
 #include "signaling.h"
+#include "relay_transport.h"
 #include "external/ps3recomp/libs/network/np_peer_transport.h"
 #include "matching_data.h"
 #include "peer_udp.h"
@@ -260,6 +261,7 @@ void pump_signaling() {
 }
 void register_signaling() {
     static const np_peer_transport transport{
+        NP_PEER_TRANSPORT_ABI,
         []()->int64_t {std::lock_guard guard(lock);return udp?udp->take_socket():-1;},
         [](const void* packet,uint32_t size,const uint8_t ip[4],uint16_t port)->int {
             std::lock_guard guard(lock);
@@ -276,7 +278,12 @@ void register_signaling() {
                     event(id,connection,0);
                 }
             }
-        }
+        },
+        [](const void* data,uint32_t len,const uint8_t ip[4],uint16_t port)->int32_t {
+            PeerAddress destination;std::copy_n(ip,4,destination.ip.begin());destination.port=port;
+            return relay_send(data,len,destination);
+        },
+        [](const uint8_t ip[4],uint16_t)->int {return ip[0]==198&&(ip[1]==18||ip[1]==19);}
     };
     np_set_peer_transport(&transport);
     struct Binding {const char* name;tank_battles_override_fn handler;};

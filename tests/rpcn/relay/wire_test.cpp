@@ -1,11 +1,13 @@
 #include "rpcn/relay_wire.h"
 #include "rpcn/relay_transport.h"
+#include "rpcn/relay_routes.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 using namespace tb::rpcn::relay;
 int main(int argc,char**argv){
+ Routes routes;auto first=routes.install("PeerA",{16,100});auto second=routes.install("PeerB",{32,200});assert(first&&second&&first!=second);assert(routes.resolve(*first)==(Member{16,100}));assert(!routes.install("PeerC",{16,300}));assert(Routes::synthetic(*first));routes.clear();assert(!routes.resolve(*first));
  Allocation a;for(size_t i=0;i<32;++i){a.up[i]=i;a.down[i]=i+32;}a.id.fill(1);a.epoch.fill(2);a.up_prefix={1,2,3,4};a.down_prefix={5,6,7,8};a.member={1,3};
  Frame f{3,8,{2,4},{1,2,3,4}};auto bytes=seal(a,true,f);auto decoded=open(a,true,bytes);assert(decoded.payload==f.payload);assert(decoded.member==f.member);
  for(size_t i=0;i<bytes.size();++i){auto bad=bytes;bad[i]^=1;bool failed=false;try{open(a,true,bad);}catch(...){failed=true;}assert(failed);}

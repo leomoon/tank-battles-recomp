@@ -163,7 +163,8 @@ def configure(args, config) -> None:
         run([sys.executable, str(bundle / "tools/runtime_bundle.py"), "verify", str(bundle), "--source", expected])
         abi = build / "runtime-abi-check"
         run([sys.executable, str(ROOT / "scripts/runtime_abi.py"), "--sdk", str(sdk),
-             "--output", str(abi), "--check-title-header", str(recomp / "ppu_recomp.h")])
+             "--output", str(abi), "--check-title-header", str(recomp / "ppu_recomp.h"),
+             "--check-runtime-abi", str(bundle / "include/abi.json")])
         if json.loads((abi / "abi.json").read_text())["header_sha256"] != manifest.get("abi_sha256"):
             raise ValueError("Local lifter/title ABI differs from the selected runtime bundle")
         forget_moved_configuration(build, ROOT / "cmake/player-consumer")
