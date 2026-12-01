@@ -380,6 +380,9 @@ set(TB_HOST_SOURCES
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RuntimeTargets.cmake")
 find_package(CURL 7.77 REQUIRED)
 target_link_libraries(tank_battles_host PUBLIC CURL::libcurl)
+set(PORT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+include(cmake/RpcnRelay.cmake)
+tb_enable_rpcn_relay(tank_battles_host)
 add_executable(${PROJECT_NAME} online_pacing.cpp runtime_entry.cpp ${RECOMP_SOURCES} ${SPU_SOURCES})
 target_link_libraries(${PROJECT_NAME} PRIVATE tank_battles_host tank_battles_boot)
 

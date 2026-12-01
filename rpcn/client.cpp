@@ -1,5 +1,9 @@
 #include "client.h"
 #include "worker.h"
+#ifdef TB_RPCN_RELAY_OPENSSL
+#include <openssl/ssl.h>
+#include "relay_wire.h"
+#endif
 
 #include <curl/curl.h>
 #include <algorithm>
@@ -315,8 +319,15 @@ int cancel_transfer(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_
     return static_cast<const WorkerStopToken*>(context)->stop_requested() ? 1 : 0;
 }
 
+#ifdef TB_RPCN_RELAY_OPENSSL
+CURLcode relay_alpn(CURL*,void* context,void*) {
+    static const unsigned char protocol[]={12,'r','p','c','n','-','r','e','l','a','y','/','1'};
+    return SSL_CTX_set_alpn_protos(static_cast<SSL_CTX*>(context),protocol,sizeof(protocol))?CURLE_SSL_CONNECT_ERROR:CURLE_OK;
+}
+#endif
 class Connection {
 public:
+    uint16_t relay_flags=0;
     Connection(const Profile& profile, WorkerStopToken stop) : stop_(stop) {
         handle_.reset(curl_easy_init());
         if (!handle_) throw std::runtime_error("Could not allocate RPCN TLS connection");
@@ -329,6 +340,12 @@ public:
         require_ok(curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 2L));
         require_ok(curl_easy_setopt(easy, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2));
         require_ok(curl_easy_setopt(easy, CURLOPT_SSL_ENABLE_ALPN, 0L));
+#ifdef TB_RPCN_RELAY_OPENSSL
+        if (std::string_view(curl_version_info(CURLVERSION_NOW)->ssl_version).starts_with("OpenSSL/")) {
+            require_ok(curl_easy_setopt(easy,CURLOPT_SSL_CTX_FUNCTION,relay_alpn));
+            require_ok(curl_easy_setopt(easy,CURLOPT_SSL_SESSIONID_CACHE,0L));
+        }
+#endif
         require_ok(curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L));
         require_ok(curl_easy_setopt(easy, CURLOPT_TCP_KEEPALIVE, 1L));
         require_ok(curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, 5000L));
@@ -357,10 +374,20 @@ public:
 #endif
         require_ok(curl_easy_perform(easy));
         const auto hello = receive(Clock::now() + 5s);
-        if (hello.type != Packet::server_info || hello.command || hello.id || hello.body.size() != 4)
+        if (hello.type != Packet::server_info || hello.command || hello.id)
             throw std::runtime_error("Invalid RPCN greeting");
-        if (read_le(hello.body) != protocol_version)
+        #ifdef TB_RPCN_RELAY_OPENSSL
+        bool negotiated=false;curl_tlssessioninfo* tls=nullptr;
+        if(curl_easy_getinfo(easy,CURLINFO_TLS_SSL_PTR,&tls)==CURLE_OK && tls && tls->backend==CURLSSLBACKEND_OPENSSL && tls->internals){
+            const unsigned char* selected=nullptr;unsigned length=0;
+            SSL_get0_alpn_selected(static_cast<SSL*>(tls->internals),&selected,&length);
+            negotiated=std::string_view(reinterpret_cast<const char*>(selected),length)=="rpcn-relay/1";
+        }
+        relay_flags=relay::greeting(hello.body,negotiated);
+#else
+        if (hello.body.size()!=4 || read_le(hello.body)!=protocol_version)
             throw std::runtime_error("RPCN protocol mismatch (expected version 34)");
+#endif
     }
 
     Bytes request(Command command, std::initializer_list<std::string_view> fields) {
@@ -448,6 +475,11 @@ public:
 
 private:
     void notify(Frame frame) {
+        if (frame.command>=0x7000 && frame.command<=0x7002) {
+            std::lock_guard guard(state_lock);
+            if (!relay_flags || frame.body.size()>1024 || notifications.size()>=128) throw std::runtime_error("Invalid relay notification");
+            notifications.push_back({frame.command,std::move(frame.body)});return;
+        }
         if (frame.command>3 && frame.command!=5 && frame.command!=9 && frame.command!=6 && frame.command!=7 &&
             frame.command!=8 && frame.command!=10) return;
         if (frame.command>=5 && frame.command<=8 && !relationships_ready_) {
@@ -628,9 +660,9 @@ Login connect_and_login(const Profile& profile, const WorkerStopToken& stop) {
 }
 
 void set_status(State state, std::string npid = {}, uint64_t user_id = 0, std::string endpoint = {},
-                ConnectionError error = ConnectionError::none) {
+                ConnectionError error = ConnectionError::none, uint16_t relay_flags=0) {
     std::lock_guard guard(state_lock);
-    session_status = {state, std::move(npid), user_id, std::move(endpoint), error};
+    session_status = {state, std::move(npid), user_id, std::move(endpoint), error, relay_flags};
     if (state == State::offline) {
         for (auto& pending : requests) pending.completion.set_value({});
         requests.clear();
@@ -647,7 +679,7 @@ bool launch_worker(const Profile& profile) {
             auto failure = ConnectionError::none;
             try {
                 auto [connection, user_id] = connect_and_login(profile, stop);
-                set_status(State::online, profile.npid, user_id, profile.endpoint);
+                set_status(State::online, profile.npid, user_id, profile.endpoint, ConnectionError::none, connection->relay_flags);
                 fprintf(stderr, "[rpcn] Signed in to %s as %s\n", profile.endpoint.c_str(), profile.npid.c_str());
                 connection->serve();
             } catch (const std::exception& error) {
@@ -717,7 +749,7 @@ std::future<Reply> submit(Request command, Bytes body) {
 
 std::future<Reply> submit(Request command, Bytes body,uint64_t generation,Clock::time_point deadline) {
     std::lock_guard guard(state_lock);
-    if (session_status.state != State::online || body.size() > max_body || requests.size() >= 32 ||
+    if ((static_cast<uint16_t>(command)>=0x7000 && !session_status.relay_capabilities) || session_status.state != State::online || body.size() > max_body || requests.size() >= 32 ||
         (generation && generation!=relationship_state.generation) || Clock::now()>=deadline)
         return {};
     Pending pending{command, std::move(body), {},deadline};

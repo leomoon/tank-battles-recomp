@@ -1,4 +1,5 @@
 #include "matching.h"
+#include "relay_transport.h"
 #include "signaling.h"
 #include "client.h"
 #include "matching_data.h"
@@ -125,6 +126,7 @@ void drop_context_work(uint16_t id) {
 
 void leave(const Bytes& communication_id,uint64_t room) {
     if (!room) return;
+    relay_leave_room(room);
     Bytes body{8}; // LeaveRoomRequest.roomId, wire type varint.
     while (room>=128) {
         body.push_back(static_cast<unsigned char>((room&127)|128));
@@ -532,10 +534,12 @@ bool pump_matching() {
                 else if (ctx!=contexts.end() && !item.cancelled) {
                     if (joined) {
                         ctx->second.room=result.room;
+                        relay_enter_room(ctx->second.communication_id,result.room);
                         ctx->second.owner=result.owner;
                         ctx->second.room_flags=result.flags;
                     }
                     if (item.command==Request::leave_room && ctx->second.room==result.room) {
+                        relay_leave_room(result.room);
                         ctx->second.room=0;
                         ctx->second.owner=0;
                         ctx->second.room_flags=0;
@@ -570,6 +574,7 @@ bool pump_matching() {
     });
     pump_browser();
     for (const auto& packet:take_notifications()) {
+        if(packet.command>=0x7000){if(packet.command==0x7002)relay_revoked(packet.body);continue;}
         try {
             auto notice=room_notice(packet,identity.npid);
             auto ctx=std::find_if(contexts.begin(),contexts.end(),

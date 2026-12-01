@@ -17,6 +17,7 @@ struct Status {
     uint64_t user_id = 0;
     std::string endpoint;
     ConnectionError error = ConnectionError::none;
+    uint16_t relay_capabilities = 0;
 };
 
 enum class AccountAction { sign_in, create, request_reset, reset_password };
@@ -27,6 +28,7 @@ struct Reply {
 };
 
 enum class Request : uint16_t {
+    relay_allocate=0x7000, relay_refresh=0x7001, relay_release=0x7002, relay_route=0x7003,
     add_friend = 8, remove_friend = 9, send_message = 29,
     server_list = 12, world_list = 13, create_room = 14, join_room = 15,
     leave_room = 16, search_room = 17, get_room_data = 20, set_room_data = 21,
