@@ -600,7 +600,13 @@ static DWORD WINAPI rsx_walker(LPVOID)
      * the native window valid until the present worker has stopped, then
      * complete GPU work and destroy the swapchain/window on their owner. */
     if (present_handle) WaitForSingleObject(present_handle, INFINITE);
+#if defined(__APPLE__)
+    /* Destroying the window orders it out, which AppKit allows on the main thread only. */
+    if (pthread_main_np()) rsx_vulkan_backend_shutdown();
+    else dispatch_sync_f(dispatch_get_main_queue(), nullptr, [](void*) { rsx_vulkan_backend_shutdown(); });
+#else
     rsx_vulkan_backend_shutdown();
+#endif
     fprintf(stderr, "[shutdown] renderer stopped on window owner\n");
 #endif
     return 0;
