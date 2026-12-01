@@ -173,7 +173,7 @@ uint32_t execute(Op op,ppu_context& c) {
             return 0;
         }
         if (out==4 || out==5) {
-            const auto address=out==4?connection.address:udp->mapped();
+            const auto address=out==4?connection.address:(relay_forced()?relay_local_address().value_or(udp->mapped()):udp->mapped());
             uint32_t ip=0;for (const auto byte:address.ip) ip=ip<<8|byte;
             vm_write32(destination,ip);vm_write16(destination+4,address.port);vm_write16(destination+6,0);return 0;
         }
@@ -205,6 +205,8 @@ void pump_signaling() {
         });
         return;
     }
+    for(const auto& peer:relay_take_departed()){udp->deactivate(peer);for(auto&[id,connection]:connections)if(connection.peer==peer&&connection.status){connection.status=0;event(id,connection,0,unreachable);}}
+    for(const auto& packet:relay_take_controls())udp->filter(packet.payload.data(),packet.payload.size(),packet.source);
     if (status().state!=State::online) {
         for (auto& [id,connection]:connections) if (connection.status) {
             connection.status=0;event(id,connection,0,unreachable);
@@ -222,11 +224,17 @@ void pump_signaling() {
                 continue;
             }
             if (connection.status==1 && !connection.endpoint.valid() &&
-                !connection.address.port && udp->mapped().port && now>=connection.retry) {
+                !connection.address.port && !relay_forced() && udp->mapped().port && now>=connection.retry) {
                 Bytes request(connection.peer.begin(),connection.peer.end());
                 request.push_back(0);
                 connection.endpoint=submit(Request::signaling_info,std::move(request));
                 connection.retry=now+250ms;
+            }
+            if(connection.status==1&&relay_forced()&&status().relay_capabilities){
+                if(auto address=relay_peer_address(connection.peer)){
+                    connection.address=*address;const auto established=udp->activate(connection.peer,*address);connection.probing=true;
+                    if(established){connection.status=2;connection.latency=*established;event(id,connection,1);event(id,connection,10);event(id,connection,12);}
+                }
             }
             const bool was_probing=connection.probing;
             if (connection.endpoint.valid() && connection.endpoint.wait_for(0ms)==std::future_status::ready) {

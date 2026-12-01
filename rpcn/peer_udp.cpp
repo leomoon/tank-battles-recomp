@@ -1,5 +1,6 @@
 #include "peer_udp.h"
 #include "peer_queue.h"
+#include "relay_transport.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -77,6 +78,7 @@ struct PeerUdp::Impl {
 #endif
     }
     bool send(const void* bytes,size_t size,PeerAddress to) {
+        if(to.ip[0]==198&&(to.ip[1]==18||to.ip[1]==19))return relay_send(bytes,static_cast<uint32_t>(size),to)==static_cast<int32_t>(size);
         const auto dest=address(to);
         return sendto(fd,static_cast<const char*>(bytes),static_cast<int>(size),0,
                       reinterpret_cast<const sockaddr*>(&dest),sizeof(dest))==static_cast<int>(size);
@@ -167,8 +169,16 @@ PeerUdp::PeerUdp(std::string npid,uint64_t user,std::string host,uint16_t discov
     if (inet_pton(AF_INET,bind_ip.c_str(),&bound.sin_addr)!=1) throw std::runtime_error("Invalid UDP bind address");
     if (bound.sin_addr.s_addr) impl->local=endpoint(bound);
     impl->fd=socket(AF_INET,SOCK_DGRAM,0);
-    if (impl->fd==invalid || bind(impl->fd,reinterpret_cast<sockaddr*>(&bound),sizeof(bound)))
-        throw std::runtime_error("Cannot bind peer UDP socket");
+    if(impl->fd==invalid)throw std::runtime_error("Cannot create peer UDP socket");
+    if(bind(impl->fd,reinterpret_cast<sockaddr*>(&bound),sizeof(bound))){
+#ifdef _WIN32
+        const bool in_use=WSAGetLastError()==WSAEADDRINUSE;
+#else
+        const bool in_use=errno==EADDRINUSE;
+#endif
+        bound.sin_port=0;
+        if(!in_use||bind(impl->fd,reinterpret_cast<sockaddr*>(&bound),sizeof(bound)))throw std::runtime_error("Cannot bind peer UDP socket");
+    }
     size=sizeof(bound);
     if (getsockname(impl->fd,reinterpret_cast<sockaddr*>(&bound),&size))
         throw std::runtime_error("Cannot read bound peer UDP port");

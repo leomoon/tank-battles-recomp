@@ -1,6 +1,6 @@
 # RPCN relay extension version 1
 
-Status: wire specification and executable contract fixtures; no live server advertises this extension yet. Server base: `leomoon/rpcn` commit `7a3c3c480d54d7b51a7a231655c778821097ee4e`. Client baseline: `59ceae5`. Check these pins when integrating; the specification does not enable the transport.
+Status: the local development server and player implement negotiated allocations and forced UDP relay gameplay, including a completed three-player public match. WSS and automatic selection remain pending; production has not been deployed. Server base: `leomoon/rpcn` commit `7a3c3c480d54d7b51a7a231655c778821097ee4e`. Client baseline: `59ceae5`. Check these pins when integrating; the specification does not enable the transport.
 
 ## Compatibility and discovery
 
@@ -18,7 +18,7 @@ Allocation ID and epoch are independent random 16-byte values. Communication ID 
 
 ## Control operations
 
-Reserve request IDs 0x7000 allocate, 0x7001 refresh, 0x7002 release and 0x7003 route select. Reserve notification IDs 0x7000 peer ready, 0x7001 route acknowledgment and 0x7002 revoked in the separate notification namespace. They do not overlap the current stock/admin commands. Return one explicit u8 result before each reply payload: 0 success, 1 unauthorized, 2 expired, 3 unavailable, 4 invalid, 5 capacity. Failed replies contain no success payload. Never renumber existing commands.
+Reserve request IDs 0x7000 allocate, 0x7001 refresh, 0x7002 release and 0x7003 route select. Reserve notification IDs 0x7000 peer ready, 0x7001 route acknowledgment and 0x7002 revoked and 0x7003 peer departed in the separate notification namespace. They do not overlap the current stock/admin commands. Return one explicit u8 result before each reply payload: 0 success, 1 unauthorized, 2 expired, 3 unavailable, 4 invalid, 5 capacity. Failed replies contain no success payload. Never renumber existing commands.
 
 | Message | Body after outer RPCN framing (and result byte for replies) |
 | --- | --- |
@@ -30,11 +30,12 @@ Reserve request IDs 0x7000 allocate, 0x7001 refresh, 0x7002 release and 0x7003 r
 | Release reply | empty success payload; repeated release by the same session is idempotent |
 | Route select request | allocation ID, epoch, target member identity, route generation, u8 route (1 direct, 2 relay); allocation transport binding determines UDP/WSS |
 | Route select reply | target member identity, route generation; receipt alone does not activate the guest |
-| Peer ready notification | own allocation ID, epoch, peer member identity; both peers authorized and bound |
+| Peer ready notification | own allocation ID, epoch, peer member identity, u64 route generation, u16-sized peer NPID (maximum 16 bytes); both peers authorized and bound |
 | Route acknowledgment notification | peer member identity, route generation, selected route; server commits only after matching selections by both members |
+| Peer departed notification | recipient allocation ID, epoch, departed member identity; discard its routing/queued data and require a fresh handshake for a replacement generation |
 | Revoked notification | allocation ID, epoch, u8 reason (1 leave, 2 logout, 3 expiry, 4 room closed, 5 removed, 6 shutdown) |
 
-The server assigns increasing route generations per pair and returns the available generation in peer-ready state before selection; add that u64 generation at the end of PeerReady. Conflicting selections are rejected and cause a fresh proposal, never unilateral activation. Control messages and revoked notifications cannot substitute for the genuine peer challenge/ack exchange. Allocations authorize only the exact title/room/member generation. Keys and tickets never appear in logs or client config files.
+The initial route generation is 1; the automatic route-selection implementation must advance it per pair before proposing a replacement route. Conflicting selections are rejected and cause a fresh proposal, never unilateral activation. Control messages and revoked notifications cannot substitute for the genuine peer challenge/ack exchange. Allocations authorize only the exact title/room/member generation. Keys and tickets never appear in logs or client config files.
 
 ## Endpoint record
 

@@ -341,7 +341,7 @@ public:
         require_ok(curl_easy_setopt(easy, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2));
         require_ok(curl_easy_setopt(easy, CURLOPT_SSL_ENABLE_ALPN, 0L));
 #ifdef TB_RPCN_RELAY_OPENSSL
-        if (std::string_view(curl_version_info(CURLVERSION_NOW)->ssl_version).starts_with("OpenSSL/")) {
+        if (const char* backend=curl_version_info(CURLVERSION_NOW)->ssl_version; backend && std::string_view(backend).starts_with("OpenSSL/")) {
             require_ok(curl_easy_setopt(easy,CURLOPT_SSL_CTX_FUNCTION,relay_alpn));
             require_ok(curl_easy_setopt(easy,CURLOPT_SSL_SESSIONID_CACHE,0L));
         }
@@ -475,7 +475,7 @@ public:
 
 private:
     void notify(Frame frame) {
-        if (frame.command>=0x7000 && frame.command<=0x7002) {
+        if (frame.command>=0x7000 && frame.command<=0x7003) {
             std::lock_guard guard(state_lock);
             if (!relay_flags || frame.body.size()>1024 || notifications.size()>=128) throw std::runtime_error("Invalid relay notification");
             notifications.push_back({frame.command,std::move(frame.body)});return;
