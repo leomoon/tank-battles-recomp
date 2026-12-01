@@ -494,7 +494,7 @@ jobs:
 
   macos-consumer:
     needs: build-macos
-    runs-on: macos-14            # a different Apple Silicon image than the one that built it
+    runs-on: macos-15            # Fresh Apple Silicon runner; macos-14 was retired.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
