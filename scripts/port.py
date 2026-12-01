@@ -213,7 +213,7 @@ def setup(args, config) -> int:
 
 
 def setup_tools(args):
-    _, toolchain = selected_runtime(args)
+    bundle, toolchain = selected_runtime(args)
     if toolchain:
         # The packaged route needs nothing installed besides the Vulkan driver.
         from toolchain import verify
@@ -222,13 +222,15 @@ def setup_tools(args):
             if identity["host"] == "macos":
                 # The Apple compiler and SDK are the one prerequisite a macOS builder cannot carry.
                 from toolchain import macos_prerequisites
-                needed = macos_prerequisites()
-                recorded = identity["prerequisite"]
-                if (needed["clang_version"], needed["sdk_version"]) != (recorded["clang_version"], recorded["sdk_version"]):
-                    return [dict(name="Apple Command Line Tools", path=needed["developer_dir"], status="error",
-                                 action="The Apple compiler or SDK changed since this builder was set up "
-                                        f"(clang {recorded['clang_version']} / SDK {recorded['sdk_version']} -> "
-                                        f"{needed['clang_version']} / {needed['sdk_version']}). Download the builder again.")]
+                # Any Command Line Tools at or above the minimum work; the toolchain file
+                # resolves the compiler and SDK on this Mac when the build is configured.
+                try:
+                    needed = macos_prerequisites()
+                    from macos_setup import verify_compatibility
+                    expected = getattr(args, "runtime_source", None) or LAYOUT.source_commit()
+                    verify_compatibility(bundle, toolchain, LAYOUT.workspace, expected, needed, execute=run)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    return [dict(name="Apple build tools", path="", status="error", action=str(error))]
             return [dict(name="Builder toolchain", path=str(toolchain.root), status="ok", action="",
                          detail=identity.get("zig"))]
         except (OSError, ValueError) as error:

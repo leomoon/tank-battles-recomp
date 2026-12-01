@@ -8,6 +8,7 @@ settings and online accounts.
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 import sys
 
@@ -51,10 +52,30 @@ def run_tk_window(session: BuilderSession, self_test: bool) -> int:
     ttk.Label(frame, text="Build your own Tank Battles for this computer", font=("TkDefaultFont", 13, "bold")).grid(
         row=0, column=0, columnspan=3, sticky="w")
     ttk.Label(frame, wraplength=int(700 * factor), justify="left",
-              text="Select the files from your purchase. The builder translates and compiles the game on this "
-                   "computer; nothing is downloaded and nothing leaves it.").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 10))
+              text=("Select your purchased game files. All builder dependencies are included except Apple’s build tools; "
+                    "use Install Apple Build Tools below if needed. Your game files stay on this computer."
+                    if sys.platform == "darwin" else
+                    "Select the files from your purchase. The builder translates and compiles the game on this "
+                    "computer; nothing is downloaded and nothing leaves it.")).grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 10))
 
     row = 2
+    tools_ready = sys.platform != "darwin"
+    tools_busy = False
+    tools_message = None
+    if sys.platform == "darwin":
+        import queue
+        import threading
+        from macos_setup import check_apple_tools, install_apple_tools
+        tools_events = queue.SimpleQueue()
+        tools_message = ttk.Label(frame, text="Checking Apple build tools…", wraplength=int(700 * factor))
+        tools_message.grid(row=row, column=0, columnspan=2, sticky="w")
+        tools_buttons = ttk.Frame(frame)
+        tools_buttons.grid(row=row, column=2, sticky="e")
+        install_button = ttk.Button(tools_buttons, text="Install Apple Build Tools")
+        install_button.pack()
+        recheck_button = ttk.Button(tools_buttons, text="Check Apple tools")
+        recheck_button.pack()
+        row += 1
     pickers = []
 
     def picker(label, key, kinds, folder=False, parent=frame, at=None):
@@ -130,7 +151,7 @@ def run_tk_window(session: BuilderSession, self_test: bool) -> int:
     def set_running(running: bool):
         for widget in pickers + [toggle]:
             widget.configure(state="disabled" if running else "normal")
-        build_button.configure(state="disabled" if running else "normal")
+        build_button.configure(state="disabled" if running or not tools_ready else "normal")
         cancel_button.configure(state="normal" if running else "disabled")
 
     def refresh():
@@ -177,6 +198,36 @@ def run_tk_window(session: BuilderSession, self_test: bool) -> int:
         if session.engine:
             root.after(150, poll)
 
+    def check_tools(install=False):
+        nonlocal tools_busy
+        if tools_busy or session.engine:
+            return
+        tools_busy = True
+        install_button.configure(state="disabled")
+        recheck_button.configure(state="disabled")
+        def work():
+            try:
+                text = install_apple_tools() if install else None
+                ready, detail = check_apple_tools()
+                tools_events.put((ready, text or detail))
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                tools_events.put((False, str(error)))
+        threading.Thread(target=work, daemon=True).start()
+        root.after(100, tools_poll)
+
+    def tools_poll():
+        nonlocal tools_busy, tools_ready
+        try:
+            tools_ready, detail = tools_events.get_nowait()
+        except queue.Empty:
+            root.after(100, tools_poll)
+            return
+        tools_busy = False
+        tools_message.configure(text=detail)
+        install_button.configure(state="disabled" if tools_ready else "normal")
+        recheck_button.configure(state="normal")
+        refresh()
+
     def start_build():
         if session.start(values()):
             play_button.configure(state="disabled")
@@ -195,6 +246,12 @@ def run_tk_window(session: BuilderSession, self_test: bool) -> int:
             session.engine.process.wait(timeout=60)
         root.destroy()
 
+    if sys.platform == "darwin":
+        install_button.configure(command=lambda: check_tools(install=True))
+        recheck_button.configure(command=check_tools)
+        build_button.configure(state="disabled")
+        if not self_test:
+            root.after(100, check_tools)
     build_button.configure(command=start_build)
     cancel_button.configure(command=cancel_build)
     play_button.configure(command=lambda: play(output_folder(values())))

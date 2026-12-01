@@ -231,7 +231,7 @@
     "architecture": "arm64",
     "compiler": {
       "kind": "apple-command-line-tools",
-      "why": "The Apple SDK (AppKit, Metal, Security and the system libraries) is not redistributable, so the compiler and SDK come from Apple's Command Line Tools; nothing else on the machine (Homebrew, Xcode) is consulted.",
+      "why": "The Apple SDK (AppKit, Metal, Security and the system libraries) is not redistributable, so the compiler and SDK come from Apple's Command Line Tools; the selected Command Line Tools or Xcode installation is discovered locally through xcrun; Homebrew is not required.",
       "install": "xcode-select --install",
       "minimum_clang": "15"
     },

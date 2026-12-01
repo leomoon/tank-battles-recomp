@@ -98,4 +98,40 @@ include("{module.as_posix()}")
         self.check_architecture('Darwin', 'arm64', 'arm64', slices='arm64;x86_64', expected=False)
         self.check_architecture('Darwin', 'arm64', 'arm64', deployment='13.0', expected=False)
 
+class RuntimeCompiler(unittest.TestCase):
+    def check_compiler(self, apple, compiler, version, expected):
+        import shutil, subprocess
+        cmake = shutil.which('cmake')
+        self.assertIsNotNone(cmake, 'CMake is required')
+        module = Path(__file__).resolve().parents[1] / 'cmake/RuntimeCompiler.cmake'
+        manifest = json.dumps({'build': {'compiler_id': 'AppleClang' if apple else 'Clang',
+            'compiler_version': '17.0', 'toolchain': 'ci-toolchain', 'target': 'ci-target'}})
+        with tempfile.TemporaryDirectory() as temp:
+            script = Path(temp) / 'compiler.cmake'
+            script.write_text(f'''cmake_minimum_required(VERSION 3.20)
+set(APPLE {'TRUE' if apple else 'FALSE'})
+set(CMAKE_CXX_COMPILER_ID "{compiler}")
+set(CMAKE_CXX_COMPILER_VERSION "{version}")
+set(TB_TOOLCHAIN "{'local-apple-clang' if apple else 'ci-toolchain'}")
+set(TB_ZIG_TARGET "{'local-target' if apple else 'ci-target'}")
+set(tb_manifest [==[{manifest}]==])
+include("{module.as_posix()}")
+''')
+            result = subprocess.run([cmake, '-P', str(script)], capture_output=True, text=True)
+        self.assertEqual(result.returncode == 0, expected, result.stdout + result.stderr)
+
+    def test_compatible_apple_tools_do_not_need_ci_revision(self):
+        for version in ('15.0', '16.0.1', '17.0', '18.1'):
+            self.check_compiler(True, 'AppleClang', version, True)
+
+    def test_incompatible_apple_compilers_are_rejected(self):
+        self.check_compiler(True, 'AppleClang', '14.0', False)
+        self.check_compiler(True, 'Clang', '17.0', False)
+
+    def test_other_platform_compiler_identity_stays_exact(self):
+        self.check_compiler(False, 'Clang', '17.0', True)
+        self.check_compiler(False, 'Clang', '18.0', False)
+        self.check_compiler(False, 'GNU', '17.0', False)
+
+
 if __name__=='__main__':unittest.main()

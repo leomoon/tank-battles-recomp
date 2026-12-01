@@ -28,13 +28,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # Entry points the packaged route runs; their local imports are followed.
 SCRIPT_ENTRIES = ("port.py", "runtime_abi.py", "patch_network_events.py", "toolchain.py",
                   "package_resources.py", "macos_bundle.py", "setup_engine.py", "player_folder.py", "builder_app.py",
-                  "verify_builder.py")
+                  "verify_builder.py", "verify_runtime_consumer.py", "prepare_runtime_fixture.py", "verify_runtime_smoke.py")
 SCRIPT_DATA = ("rap_format.json",)
 TOP_FILES = ("online_pacing.cpp", "online_pacing_recovery.h", "host_services.h", "config.toml", "LICENSE", "runtime_entry.cpp", "player_settings.cpp", "ci/toolchain/manifest.json")
 CMAKE_FILES = ("cmake/TitleCompileFlags.cmake", "cmake/PlayerLauncher.cmake", "cmake/player-consumer/CMakeLists.txt")
 SDK = "external/ps3recomp"
 SDK_DIRS = ("tools", "cmake", "include", "runtime", "libs")
-SDK_FILES = ("LICENSE", "requirements.txt")
+SDK_FILES = ("LICENSE", "requirements.txt", "runtime/ppu/tests/smoke/smoke_recomp.c")
 SKIP_PARTS = {"__pycache__", "tests", ".git"}
 SKIP_SUFFIXES = {".pyc", ".pyo"}
 # Purchased content, keys, saves, credentials and generated title code never ship.
