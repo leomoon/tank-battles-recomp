@@ -16,6 +16,10 @@
 #include <cerrno>
 #include <dlfcn.h>
 #include <fcntl.h>
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
+#endif
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -300,6 +304,70 @@ fs::path private_temporary_directory(const fs::path& fallback) {
     throw std::runtime_error("Cannot create a private temporary directory for online play");
 }
 
+#ifdef __APPLE__
+namespace {
+constexpr const char* keychain_service = "Tank Battles Recomp RPCN";
+
+struct Ref {  // owns one CoreFoundation object
+    CFTypeRef value;
+    explicit Ref(CFTypeRef v) : value(v) {}
+    ~Ref() { if (value) CFRelease(value); }
+    Ref(const Ref&) = delete;
+    Ref& operator=(const Ref&) = delete;
+};
+
+// The generic-password item's identity: server/user id under one service.
+Ref keychain_query(const std::string& id, CFMutableDictionaryRef& query) {
+    query = CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    Ref service(CFStringCreateWithCString(nullptr, keychain_service, kCFStringEncodingUTF8));
+    Ref account(CFStringCreateWithCString(nullptr, id.c_str(), kCFStringEncodingUTF8));
+    CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
+    CFDictionarySetValue(query, kSecAttrService, service.value);
+    CFDictionarySetValue(query, kSecAttrAccount, account.value);
+    return Ref(query);
+}
+}  // namespace
+
+// The login Keychain. Access can be unavailable or denied; every function then
+// reports failure and nothing is ever written to a password file instead.
+bool credential_store_available() {
+    // A lookup of an item that does not exist answers "not found" when the
+    // Keychain is reachable, and an access/interaction error when it is locked or denied.
+    CFMutableDictionaryRef query = nullptr;
+    Ref owner = keychain_query("availability-probe", query);
+    CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+    const OSStatus status = SecItemCopyMatching(query, nullptr);
+    return status == errSecSuccess || status == errSecItemNotFound;
+}
+
+bool store_password(const std::string& id, const std::string& password) {
+    CFMutableDictionaryRef query = nullptr;
+    Ref owner = keychain_query(id, query);
+    SecItemDelete(query);  // replace any earlier password for this server and user
+    Ref data(CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(password.data()), static_cast<CFIndex>(password.size())));
+    CFDictionarySetValue(query, kSecValueData, data.value);
+    CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly);
+    return SecItemAdd(query, nullptr) == errSecSuccess;
+}
+
+std::optional<std::string> load_password(const std::string& id) {
+    CFMutableDictionaryRef query = nullptr;
+    Ref owner = keychain_query(id, query);
+    CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
+    CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+    CFTypeRef found = nullptr;
+    if (SecItemCopyMatching(query, &found) != errSecSuccess || !found) return std::nullopt;
+    Ref data(found);
+    return std::string(reinterpret_cast<const char*>(CFDataGetBytePtr(static_cast<CFDataRef>(found))),
+                       static_cast<size_t>(CFDataGetLength(static_cast<CFDataRef>(found))));
+}
+
+void forget_password(const std::string& id) {
+    CFMutableDictionaryRef query = nullptr;
+    Ref owner = keychain_query(id, query);
+    SecItemDelete(query);
+}
+#else
 namespace {
 // libsecret is optional on Linux. Load its small synchronous API at runtime so
 // the portable player has no additional link or package dependency.
@@ -362,6 +430,7 @@ void forget_password(const std::string& id) {
     api.clear(schema, nullptr, nullptr, "account", id.c_str(), nullptr);
     api.free_schema(schema);
 }
+#endif
 #endif
 
 void erase_private(const fs::path& path) {

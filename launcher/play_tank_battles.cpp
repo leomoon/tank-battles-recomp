@@ -31,6 +31,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <SDL.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -41,6 +43,9 @@ namespace {
 void report(const std::string& message) {
 #ifdef _WIN32
     MessageBoxW(nullptr, from_utf8(message).wstring().c_str(), L"Tank Battles", MB_OK | MB_ICONERROR);
+#elif defined(__APPLE__)
+    // Started from Finder there is no terminal to read stderr from.
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Tank Battles", message.c_str(), nullptr);
 #endif
     fprintf(stderr, "Tank Battles: %s\n", message.c_str());
 }

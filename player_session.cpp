@@ -40,6 +40,9 @@ void tb_player_session_begin()
 #ifdef _WIN32
     else if (const char* local = getenv("LOCALAPPDATA"); local && *local) directory = fs::path(local)/"tank-battles-recomp/logs";
 #endif
+#ifdef __APPLE__
+    else if (const char* home = getenv("HOME"); home && *home) directory = fs::path(home)/"Library/Logs/Tank Battles Recomp";
+#endif
     else if (const char* home = getenv("HOME"); home && *home) directory = fs::path(home)/".local/state/tank-battles-recomp/logs";
     else directory = "game/logs";
     std::error_code error;

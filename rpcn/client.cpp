@@ -272,6 +272,21 @@ void require_ok(CURLcode code) {
     if (code != CURLE_OK) throw TransportError(curl_easy_strerror(code), code);
 }
 
+#ifdef __APPLE__
+// macOS trust strategy for public servers: a curl built on Apple's Secure
+// Transport/Security framework validates against the system keychain trust
+// store, so nothing extra is set. A curl with its own TLS library (the
+// standalone builders' OpenSSL) is given the system's /etc/ssl/cert.pem, which
+// macOS keeps current. Hostname verification stays on in both cases, and an
+// explicitly selected private-server PEM replaces public trust entirely.
+bool curl_uses_system_trust() {
+    const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+    const std::string backend = info && info->ssl_version ? info->ssl_version : "";
+    return backend.find("SecureTransport") != std::string::npos || backend.find("Secure Transport") != std::string::npos ||
+           backend.find("Apple") != std::string::npos;
+}
+#endif
+
 #ifndef _WIN32
 // The standalone builders' OpenSSL looks under /etc/ssl, but distributions keep
 // their public CA bundle in different places. A system-built curl knows its
@@ -327,6 +342,12 @@ public:
 #ifdef _WIN32
         else {
             require_ok(curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA)));
+        }
+#elif defined(__APPLE__)
+        else if (!curl_uses_system_trust()) {
+            const char* bundle = system_ca_bundle();
+            if (!bundle) throw std::runtime_error("No macOS system certificate bundle (/etc/ssl/cert.pem) for public RPCN servers");
+            require_ok(curl_easy_setopt(easy, CURLOPT_CAINFO, bundle));
         }
 #else
         else if (const char* bundle = system_ca_bundle()) {

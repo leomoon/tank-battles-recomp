@@ -36,4 +36,8 @@ if(WIN32)
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(PlayTankBattles PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    if(APPLE)
+        # Keychain password storage.
+        target_link_libraries(PlayTankBattles PRIVATE "-framework Security" "-framework CoreFoundation")
+    endif()
 endif()
