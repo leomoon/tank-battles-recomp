@@ -43,6 +43,7 @@ def executable_name(name: str) -> str:
 MACOS = sys.platform == "darwin"
 APP_LAUNCHER = "Contents/MacOS/Play Tank Battles"
 APP_MANIFEST = "Contents/player-manifest.json"
+DATA_MANIFEST = "player-data-manifest.json"
 APP_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -63,13 +64,13 @@ APP_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def is_app(output: Path) -> bool:
-    """A macOS player is an .app bundle; its game data and saves live in the user's Application Support."""
+    """A macOS player is an .app paired with a portable sibling .data directory."""
     return MACOS and Path(output).suffix == ".app"
 
 
-def data_root() -> Path:
+def data_root(app: Path) -> Path:
     """Where an .app keeps game content, saves, settings, accounts and logs (never inside the bundle)."""
-    return Path.home() / "Library/Application Support/Tank Battles Recomp/Player"
+    return Path(app).with_suffix(".data")
 
 
 def launcher_name() -> str:
@@ -130,8 +131,8 @@ def manifest_path(output: Path) -> str:
     return APP_MANIFEST if is_app(output) else MANIFEST
 
 
-def read_manifest(output: Path) -> dict | None:
-    path = output / manifest_path(output)
+def read_manifest(output: Path, manifest_name: str | None = None) -> dict | None:
+    path = output / (manifest_name or manifest_path(output))
     if not path.is_file():
         return None
     manifest = json.loads(path.read_text())
@@ -140,9 +141,9 @@ def read_manifest(output: Path) -> dict | None:
     return manifest
 
 
-def check_output(output: Path) -> dict | None:
+def check_output(output: Path, manifest_name: str | None = None) -> dict | None:
     """Refuse to mix the player into a folder that holds anything else."""
-    manifest = read_manifest(output) if output.exists() else None
+    manifest = read_manifest(output, manifest_name) if output.exists() else None
     if is_app(output):
         return manifest   # The data folder is checked on its own when it is assembled.
     if manifest is None and output.exists() and any(output.iterdir()):
@@ -171,7 +172,7 @@ def assemble(output: Path, sources: dict[str, Path], identity: dict, log=print, 
              directories: tuple[str, ...] = ("online", "logs", "game/dev_hdd1")) -> dict:
     output = Path(output).resolve()
     manifest_name = manifest_name or manifest_path(output)
-    previous = check_output(output)
+    previous = check_output(output, manifest_name)
     output.mkdir(parents=True, exist_ok=True)
     files = {}
     with tempfile.TemporaryDirectory(prefix=".staging-", dir=output) as temporary:
@@ -211,14 +212,13 @@ def assemble(output: Path, sources: dict[str, Path], identity: dict, log=print, 
 
 def assemble_app(app: Path, sources: dict[str, Path], content: dict[str, Path], identity: dict,
                  minimum_macos: str, log=print) -> dict:
-    """Tank Battles.app (executables, libraries) plus game content kept in Application Support.
+    """Tank Battles.app (executables, libraries) plus a portable sibling data folder.
 
     Content, saves, settings, accounts and logs are written during play, so they stay out of
     the bundle: its signature remains valid and it can be moved or replaced freely."""
     app = Path(app).resolve()
-    data = data_root()
-    if data.exists() and read_manifest_at(data) is None and any(p.name not in ("game", "online", "logs") for p in data.iterdir()):
-        raise ValueError(f"{data} holds files that are not a Tank Battles player's data. Move them aside.")
+    data = data_root(app)
+    check_output(data, DATA_MANIFEST)   # Validate before replacing any application files.
     manifest = assemble(app, sources, identity, log, APP_MANIFEST, directories=())
     contents = app / "Contents"
     (contents / "Resources").mkdir(parents=True, exist_ok=True)
@@ -226,7 +226,7 @@ def assemble_app(app: Path, sources: dict[str, Path], content: dict[str, Path], 
     from app_icon import write_icns
     with tempfile.TemporaryDirectory() as work:
         write_icns(contents / "Resources/AppIcon.icns", Path(work))
-    assemble(data, content, identity, log, "player-data-manifest.json")
+    assemble(data, content, identity, log, DATA_MANIFEST)
     # A local, ad-hoc seal: it lets Gatekeeper-free local launches validate the bundle. A
     # distributed player would need a Developer ID signature and notarization instead.
     result = subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], capture_output=True, text=True)
@@ -234,11 +234,6 @@ def assemble_app(app: Path, sources: dict[str, Path], content: dict[str, Path], 
         raise ValueError("Signing the app failed: " + result.stderr.strip())
     log(f"[player] Signed {app.name} locally; game data is in {data}")
     return manifest
-
-
-def read_manifest_at(root: Path) -> dict | None:
-    path = Path(root) / "player-data-manifest.json"
-    return json.loads(path.read_text()) if path.is_file() else None
 
 
 def default_output() -> Path:

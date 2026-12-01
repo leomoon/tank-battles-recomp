@@ -1,4 +1,9 @@
 #include "player_session.h"
+#ifdef __APPLE__
+#include "portable_player_paths.h"
+#include <mach-o/dyld.h>
+#include <vector>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -41,10 +46,21 @@ void tb_player_session_begin()
     else if (const char* local = getenv("LOCALAPPDATA"); local && *local) directory = fs::path(local)/"tank-battles-recomp/logs";
 #endif
 #ifdef __APPLE__
-    else if (const char* home = getenv("HOME"); home && *home) directory = fs::path(home)/"Library/Logs/Tank Battles Recomp";
-#endif
+    else {
+        uint32_t size = 0;
+        _NSGetExecutablePath(nullptr, &size);
+        std::vector<char> executable(size);
+        if (size && _NSGetExecutablePath(executable.data(), &size) == 0) {
+            std::error_code error;
+            auto path = fs::weakly_canonical(fs::path(executable.data()), error);
+            if (!error) directory = tb::portable::data_directory(path.parent_path()) / "logs";
+        }
+        if (directory.empty()) directory = "game/logs";
+    }
+#else
     else if (const char* home = getenv("HOME"); home && *home) directory = fs::path(home)/".local/state/tank-battles-recomp/logs";
     else directory = "game/logs";
+#endif
     std::error_code error;
     fs::create_directories(directory, error);
     if (error) { fprintf(stderr, "[session] Could not create log directory: %s\n", error.message().c_str()); return; }

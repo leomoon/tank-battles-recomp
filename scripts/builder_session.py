@@ -249,4 +249,6 @@ def output_folder(values: dict) -> Path:
 
 def browse_output(values: dict) -> None:
     output = output_folder(values)
+    if sys.platform == "darwin" and output.suffix == ".app":
+        output = output.parent   # Show the app and its portable data, rather than launching it.
     open_path(output if output.exists() else output.parent if output.parent.exists() else Path.home())

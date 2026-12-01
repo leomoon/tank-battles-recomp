@@ -26,7 +26,9 @@ Before game translation, setup links and runs the original synthetic PPU/SPU con
 
 `package_builder.py macapp` makes `Tank Battles Builder.app`: a Mach-O launcher, the staged Python/CMake/Ninja, scripts and the verified runtime bundle. Without credentials it is signed ad hoc and is labelled unsigned (Gatekeeper asks the user to approve it); with a Developer ID identity every nested Mach-O is signed with the hardened runtime, the runtime manifest is resealed, and the workflow notarizes and staples it. A locally built player is only ad-hoc signed. `audit_builder.py` accepts the `.app`.
 
-Players are built as `Tank Battles Recomp.app` (`--output ….app`): executables and libraries inside, game data and saves in `~/Library/Application Support/Tank Battles Recomp/Player`.
+Players are built as `Tank Battles Recomp.app` (`--output ….app`), paired with `Tank Battles Recomp.data` in the same directory. Executables and libraries stay inside the signed app; game files, saves, settings, account records and logs live in its sibling `.data` folder. Moving both together preserves the player. Renaming the app requires renaming its `.data` folder to match. Each app name has its own data directory, and rebuilds update installed game content while preserving mutable user files. Remembered passwords remain in macOS Keychain.
+
+Older files under `~/Library/Application Support/Tank Battles Recomp/Player` are left intact. After building a new portable player, existing saves, settings and account records can be copied into the corresponding paths of its `.data` folder. The builder workspace and builder preferences remain in Application Support; they are separate from the generated player's portable data.
 
 ## Runtime dependencies built with the same compiler
 

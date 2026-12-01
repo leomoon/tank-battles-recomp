@@ -15,6 +15,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
+import shutil
 import os
 from pathlib import Path
 import subprocess
@@ -187,6 +189,40 @@ def audit_player(launcher: Path, source: str) -> None:
     print(f"[verify] player source {source}, checked {len(expected)} installed files")
 
 
+def verify_portable_mac_app(work: Path) -> None:
+    """Exercise the actual signed app/data pair on the macOS consumer runner."""
+    config = port.LAYOUT.load_config("config.toml")
+    build_dir = port.resolve(config["paths"]["build"])
+    app = work / "portable app ü" / "Tank Battles Recomp.app"
+    sources = player_folder.build_outputs(build_dir, False, app=True)
+    content = player_folder.content_files(port.resolve(config["paths"]["vfs_root"]),
+        port.resolve(config["paths"]["hdd0_root"]) / "home/00000001/exdata", "NPUB30154")
+    runtime = json.loads((port.LAYOUT.runtime_bundle() / "manifest.json").read_text())
+    identity = {"source_commit": port.LAYOUT.source_commit()}
+    player_folder.assemble_app(app, sources, content, identity, runtime["build"]["minimum_macos"])
+    data = player_folder.data_root(app)
+    marker = data / "online/portable-check.txt"
+    marker.write_text("preserve across rebuild and move")
+    player_folder.assemble_app(app, sources, content, identity, runtime["build"]["minimum_macos"])
+    moved = work / "relocated app ü"
+    moved.mkdir()
+    shutil.move(str(app), moved / app.name)
+    shutil.move(str(data), moved / data.name)
+    app, data = moved / app.name, moved / data.name
+    if (data / "online/portable-check.txt").read_text() != "preserve across rebuild and move":
+        raise SystemExit("Portable app rebuild or relocation lost user data")
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    for name in ("TB_LOG_DIR", "TB_SETTINGS_FILE", "TB_LAUNCHER_UI_SMOKE", "TB_SESSION_CAPTURED"):
+        env.pop(name, None)
+    result = subprocess.run([str(player_folder.launcher_path(app)), "--offline"],
+                            env=env, capture_output=True, text=True, timeout=120)
+    logs = sorted((data / "logs").glob("session-*.log"))
+    if not logs or "[milestone] first guest dispatch" not in logs[-1].read_text(errors="replace"):
+        raise SystemExit(f"Relocated portable app did not start the player: {result.stdout}{result.stderr}")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+    print("PASS: signed macOS app rebuilt, moved with portable data, launched and retained its signature")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", required=True, help="Writable directory for the workspace and player folder")
@@ -205,6 +241,8 @@ def main() -> int:
     launcher = build(work, elf, run / "Tank Battles test folder")
     audit_player(launcher, port.LAYOUT.source_commit())
     launch(launcher, args.window_driver)
+    if sys.platform == "darwin":
+        verify_portable_mac_app(work)
     print("PASS: the downloaded builder built and started a synthetic player with only its own tools")
     return 0
 

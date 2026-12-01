@@ -1,6 +1,7 @@
 #pragma once
 // The movable player folder layout, resolved from the launcher's own location.
 #include <filesystem>
+#include "../portable_player_paths.h"
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -60,19 +61,13 @@ inline fs::path own_directory() {
 #endif
 }
 
-// macOS keeps writable data out of a signed .app bundle: when the launcher runs
-// from one, accounts, settings, logs and game data live under
-// ~/Library/Application Support/Tank Battles Recomp. A plain folder keeps its
-// data beside the player, as on the other platforms.
+// Mutable files remain outside the signed app, in its adjacent .data folder.
 inline fs::path data_directory(const fs::path& root) {
 #ifdef __APPLE__
-    const auto text = root.string();
-    if (text.find(".app/") != std::string::npos || (text.size() > 4 && text.compare(text.size() - 4, 4, ".app") == 0)) {
-        const char* home = std::getenv("HOME");
-        if (home && *home) return fs::path(home) / "Library/Application Support/Tank Battles Recomp/Player";
-    }
-#endif
+    return tb::portable::data_directory(root);
+#else
     return root;
+#endif
 }
 
 struct Folder {

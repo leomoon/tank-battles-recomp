@@ -14,7 +14,7 @@ Download your platform's builder from [GitHub Releases](https://github.com/leomo
 2. Select your decrypted `EBOOT.elf`, or supply your scetool-format SELF keys under **Advanced** so the builder can decrypt it. Add your `.rap` under **Advanced** if your unlock uses license type 2. [Input details](docs/BUILD_FROM_SOURCE.md#what-you-need)
 3. Choose **Install to**, click **Build**, then click **Play** when it finishes.
 
-On a Mac the builder creates **Tank Battles Recomp.app** (default `~/Games`). Move or rename it freely. Your game files, saves, settings, accounts and logs are kept in `~/Library/Application Support/Tank Battles Recomp/Player` (logs also in `~/Library/Logs/Tank Battles Recomp` for direct runs), never inside the app; remembered passwords are stored in your login Keychain. The app is signed locally (ad hoc), which is different from a downloaded, notarized app. Keep the data folder private.
+On a Mac the builder creates **Tank Battles Recomp.app** and a **Tank Battles Recomp.data** folder beside it (default `~/Games`). The `.data` folder contains your game files, saves, settings, account records and logs. Keep the app and its matching `.data` folder together when moving them; if you rename the app, rename the `.data` folder to match. Remembered passwords are stored in your login Keychain. The app is signed locally (ad hoc), which is different from a downloaded, notarized app.
 
 To play again, open **Play Tank Battles** (`Play Tank Battles.exe` on Windows) in the folder you chose. Keep or move the whole folder together. It contains your game, saves, and settings, so keep it private. Rebuilding into the same folder preserves your saves and settings.
 

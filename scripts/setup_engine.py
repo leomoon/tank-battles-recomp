@@ -466,7 +466,8 @@ def run_setup(args, config, reporter: Reporter) -> Path | None:
             sources.update(content)
             player_folder.assemble(output, sources, identity)
         if getattr(args, "migrate_saves_from", None):
-            player_folder.migrate(Path(args.migrate_saves_from).expanduser().resolve(), output)
+            player_folder.migrate(Path(args.migrate_saves_from).expanduser().resolve(),
+                                  player_folder.data_root(output) if app else output)
         reporter.stage("assemble", "done")
         launcher = player_folder.launcher_path(output)
         print(f"[setup] Ready. Play with: {launcher}")
