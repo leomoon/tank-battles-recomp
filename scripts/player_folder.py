@@ -20,6 +20,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 
 from install_layout import sha256
@@ -38,14 +40,59 @@ def executable_name(name: str) -> str:
     return name + (".exe" if os.name == "nt" else "")
 
 
+MACOS = sys.platform == "darwin"
+APP_LAUNCHER = "Contents/MacOS/Play Tank Battles"
+APP_MANIFEST = "Contents/player-manifest.json"
+APP_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Tank Battles</string>
+<key>CFBundleDisplayName</key><string>Tank Battles</string>
+<key>CFBundleIdentifier</key><string>to.lmx.play.tank-battles</string>
+<key>CFBundleExecutable</key><string>Play Tank Battles</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>0.1.0</string>
+<key>LSMinimumSystemVersion</key><string>{minimum}</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict></plist>
+"""
+
+
+def is_app(output: Path) -> bool:
+    """A macOS player is an .app bundle; its game data and saves live in the user's Application Support."""
+    return MACOS and Path(output).suffix == ".app"
+
+
+def data_root() -> Path:
+    """Where an .app keeps game content, saves, settings, accounts and logs (never inside the bundle)."""
+    return Path.home() / "Library/Application Support/Tank Battles Recomp/Player"
+
+
 def launcher_name() -> str:
-    return executable_name("Play Tank Battles")
+    return APP_LAUNCHER if MACOS else executable_name("Play Tank Battles")
 
 
-def build_outputs(build_dir: Path, multi_config: bool) -> dict[str, Path]:
+def build_outputs(build_dir: Path, multi_config: bool, app: bool = False) -> dict[str, Path]:
     build_dir = Path(build_dir) / ("Release" if multi_config else "")
-    outputs = {f"player/{executable_name('TankBattlesRecomp')}": build_dir / executable_name("TankBattlesRecomp"),
-               launcher_name(): build_dir / executable_name("PlayTankBattles")}
+    if app:
+        outputs = {"Contents/MacOS/player/TankBattlesRecomp": build_dir / "TankBattlesRecomp",
+                   APP_LAUNCHER: build_dir / "PlayTankBattles"}
+        # The consumer build stages the runtime's libraries and driver description beside the build folder.
+        staged = build_dir.parent
+        for path in sorted((staged / "Frameworks").glob("*.dylib")):
+            outputs[f"Contents/Frameworks/{path.name}"] = path
+        driver = staged / "Resources/vulkan/icd.d/MoltenVK_icd.json"
+        if driver.is_file():
+            outputs["Contents/Resources/vulkan/icd.d/MoltenVK_icd.json"] = driver
+        if not any(name.startswith("Contents/Frameworks/") for name in outputs):
+            raise ValueError("The build has no bundled runtime libraries to put in the app; build with the builder's runtime bundle.")
+    else:
+        outputs = {f"player/{executable_name('TankBattlesRecomp')}": build_dir / executable_name("TankBattlesRecomp"),
+                   launcher_name(): build_dir / executable_name("PlayTankBattles")}
     missing = [str(path) for path in outputs.values() if not path.is_file()]
     if missing:
         raise ValueError(f"The build did not produce {missing[0]}; run setup again.")
@@ -66,8 +113,12 @@ def content_files(title: Path, exdata: Path, title_id: str) -> dict[str, Path]:
     return files
 
 
+def manifest_path(output: Path) -> str:
+    return APP_MANIFEST if is_app(output) else MANIFEST
+
+
 def read_manifest(output: Path) -> dict | None:
-    path = output / MANIFEST
+    path = output / manifest_path(output)
     if not path.is_file():
         return None
     manifest = json.loads(path.read_text())
@@ -79,6 +130,8 @@ def read_manifest(output: Path) -> dict | None:
 def check_output(output: Path) -> dict | None:
     """Refuse to mix the player into a folder that holds anything else."""
     manifest = read_manifest(output) if output.exists() else None
+    if is_app(output):
+        return manifest   # The data folder is checked on its own when it is assembled.
     if manifest is None and output.exists() and any(output.iterdir()):
         raise ValueError(f"{output} is not empty and is not a Tank Battles player folder. Choose a new or empty folder.")
     return manifest
@@ -101,8 +154,10 @@ def migrate(source_game: Path, output: Path, log=print) -> list[str]:
     return copied
 
 
-def assemble(output: Path, sources: dict[str, Path], identity: dict, log=print) -> dict:
+def assemble(output: Path, sources: dict[str, Path], identity: dict, log=print, manifest_name: str | None = None,
+             directories: tuple[str, ...] = ("online", "logs", "game/dev_hdd1")) -> dict:
     output = Path(output).resolve()
+    manifest_name = manifest_name or manifest_path(output)
     previous = check_output(output)
     output.mkdir(parents=True, exist_ok=True)
     files = {}
@@ -129,11 +184,11 @@ def assemble(output: Path, sources: dict[str, Path], identity: dict, log=print) 
     for name in (previous or {}).get("files", {}):
         if name not in files:
             (output / name).unlink(missing_ok=True)
-    for directory in ("online", "logs", "game/dev_hdd1"):
+    for directory in directories:
         (output / directory).mkdir(parents=True, exist_ok=True)
     manifest = dict(format=FORMAT, kind="tank-battles-player", built_utc=datetime.now(timezone.utc).isoformat(),
                     files=files, **identity)
-    path = output / MANIFEST
+    path = output / manifest_name
     temporary = path.with_name(".manifest.json.tmp")
     temporary.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     os.replace(temporary, path)
@@ -141,6 +196,40 @@ def assemble(output: Path, sources: dict[str, Path], identity: dict, log=print) 
     return manifest
 
 
+def assemble_app(app: Path, sources: dict[str, Path], content: dict[str, Path], identity: dict,
+                 minimum_macos: str, log=print) -> dict:
+    """Tank Battles.app (executables, libraries) plus game content kept in Application Support.
+
+    Content, saves, settings, accounts and logs are written during play, so they stay out of
+    the bundle: its signature remains valid and it can be moved or replaced freely."""
+    app = Path(app).resolve()
+    data = data_root()
+    if data.exists() and read_manifest_at(data) is None and any(p.name not in ("game", "online", "logs") for p in data.iterdir()):
+        raise ValueError(f"{data} holds files that are not a Tank Battles player's data. Move them aside.")
+    manifest = assemble(app, sources, identity, log, APP_MANIFEST, directories=())
+    contents = app / "Contents"
+    (contents / "Resources").mkdir(parents=True, exist_ok=True)
+    (contents / "Info.plist").write_text(APP_PLIST.format(minimum=minimum_macos))
+    from app_icon import write_icns
+    with tempfile.TemporaryDirectory() as work:
+        write_icns(contents / "Resources/AppIcon.icns", Path(work))
+    assemble(data, content, identity, log, "player-data-manifest.json")
+    # A local, ad-hoc seal: it lets Gatekeeper-free local launches validate the bundle. A
+    # distributed player would need a Developer ID signature and notarization instead.
+    result = subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError("Signing the app failed: " + result.stderr.strip())
+    log(f"[player] Signed {app.name} locally; game data is in {data}")
+    return manifest
+
+
+def read_manifest_at(root: Path) -> dict | None:
+    path = Path(root) / "player-data-manifest.json"
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
 def default_output() -> Path:
+    if MACOS:
+        return Path.home() / "Games" / "Tank Battles Recomp.app"
     base = Path(os.environ.get("USERPROFILE") or Path.home()) if os.name == "nt" else Path.home()
     return base / "Games" / "Tank Battles Recomp"

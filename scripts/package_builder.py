@@ -34,6 +34,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_resources  # noqa: E402
 import package_gtk  # noqa: E402
+from app_icon import png  # noqa: E402
 import toolchain as toolchains  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,31 +105,6 @@ def resources(args) -> None:
     print(f"[builder] resources ready in {output}")
 
 
-def png(size: int = 256) -> bytes:
-    """An original, simple tank icon, drawn here so no artwork file is needed."""
-    pixels = bytearray()
-    for y in range(size):
-        pixels.append(0)
-        for x in range(size):
-            u, v = x / size, y / size
-            color = (24, 38, 54, 255)
-            if 0.18 < u < 0.82 and 0.52 < v < 0.72:
-                color = (92, 128, 70, 255)                        # hull
-            if 0.32 < u < 0.64 and 0.38 < v < 0.54:
-                color = (110, 150, 84, 255)                       # turret
-            if 0.62 < u < 0.92 and 0.43 < v < 0.48:
-                color = (110, 150, 84, 255)                       # barrel
-            if 0.16 < u < 0.84 and 0.70 < v < 0.80:
-                color = (40, 44, 48, 255)                         # tracks
-            if (0.06 > abs(v - 0.15) and 0.06 > abs(u - 0.5)):
-                color = (255, 199, 102, 255)                      # star
-            pixels.extend(color)
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
-            chunk(b"IDAT", zlib.compress(bytes(pixels), 9)) + chunk(b"IEND", b""))
-
-
 INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -168,16 +144,10 @@ def macapp(args) -> None:
                     "-o", str(contents / "MacOS/TankBattlesBuilder")], check=True)
     (contents / "Info.plist").write_text(INFO_PLIST.format(
         version="0.1.0", minimum=manifest["macos"]["deployment_target"]))
-    iconset = output.parent / (output.name + ".iconset")
-    iconset.mkdir()
-    try:
-        for size in (16, 32, 128, 256, 512):
-            small, large = png(size), png(size * 2)
-            (iconset / f"icon_{size}x{size}.png").write_bytes(small)
-            (iconset / f"icon_{size}x{size}@2x.png").write_bytes(large)
-        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(contents / "Resources/AppIcon.icns")], check=True)
-    finally:
-        shutil.rmtree(iconset, ignore_errors=True)
+    import tempfile
+    from app_icon import write_icns
+    with tempfile.TemporaryDirectory() as work:
+        write_icns(contents / "Resources/AppIcon.icns", Path(work))
     # The bundle's runtime and toolchain files are verified by their own digests, so seal the
     # outer bundle only; re-signing nested files would change those bytes.
     subprocess.run(["codesign", "--force", "--sign", args.identity or "-", str(output)], check=True)

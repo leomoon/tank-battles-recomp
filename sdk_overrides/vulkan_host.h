@@ -76,7 +76,7 @@ static void tb_vk_bundled_driver(void)
     if (!tb_vk_executable_dir(exe, sizeof exe)) return;
     static const char* const where[] = {
         "%s/../Resources/vulkan/icd.d/MoltenVK_icd.json", "%s/vulkan/icd.d/MoltenVK_icd.json",
-        "%s/../vulkan/icd.d/MoltenVK_icd.json" };
+        "%s/../vulkan/icd.d/MoltenVK_icd.json", "%s/../../Resources/vulkan/icd.d/MoltenVK_icd.json" };
     for (size_t i = 0; i < sizeof where / sizeof where[0]; i++) {
         snprintf(json, sizeof json, where[i], exe);
         char real[PATH_MAX];
@@ -96,10 +96,11 @@ static void* tb_vulkan_dlopen(const char* unused, int flags)
         tb_vk_bundled_driver();
         handle = tb_vk_try(explicit_path, flags);
     } else {
-        char exe[PATH_MAX], dirs[8][PATH_MAX];
+        char exe[PATH_MAX], dirs[10][PATH_MAX];
         size_t count = 0;
         if (tb_vk_executable_dir(exe, sizeof exe)) {
             snprintf(dirs[count++], PATH_MAX, "%s/../Frameworks", exe);
+            snprintf(dirs[count++], PATH_MAX, "%s/../../Frameworks", exe);   /* Contents/MacOS/player/ inside an .app */
             snprintf(dirs[count++], PATH_MAX, "%s/../lib", exe);
             snprintf(dirs[count++], PATH_MAX, "%s/lib", exe);
             snprintf(dirs[count++], PATH_MAX, "%s", exe);

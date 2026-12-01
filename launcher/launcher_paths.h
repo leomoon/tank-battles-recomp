@@ -69,7 +69,7 @@ inline fs::path data_directory(const fs::path& root) {
     const auto text = root.string();
     if (text.find(".app/") != std::string::npos || (text.size() > 4 && text.compare(text.size() - 4, 4, ".app") == 0)) {
         const char* home = std::getenv("HOME");
-        if (home && *home) return fs::path(home) / "Library/Application Support/Tank Battles Recomp";
+        if (home && *home) return fs::path(home) / "Library/Application Support/Tank Battles Recomp/Player";
     }
 #endif
     return root;

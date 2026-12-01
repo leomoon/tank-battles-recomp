@@ -449,15 +449,22 @@ def run_setup(args, config, reporter: Reporter) -> Path | None:
     player = player_executable(build_dir, args)
     if output:
         reporter.stage("assemble", "started")
-        sources = player_folder.build_outputs(build_dir, getattr(args, "multi_config", False))
-        sources.update(player_folder.content_files(port.resolve(config["paths"]["vfs_root"]),
-                                                   port.resolve(config["paths"]["hdd0_root"]) / "home/00000001/exdata",
-                                                   config["game"]["title_id"]))
+        app = player_folder.is_app(output)
+        sources = player_folder.build_outputs(build_dir, getattr(args, "multi_config", False), app)
+        content = player_folder.content_files(port.resolve(config["paths"]["vfs_root"]),
+                                              port.resolve(config["paths"]["hdd0_root"]) / "home/00000001/exdata",
+                                              config["game"]["title_id"])
         try:
             source = port.LAYOUT.source_commit()
         except ValueError:
             source = None
-        player_folder.assemble(output, sources, dict(source_commit=source, title_id=config["game"]["title_id"]))
+        identity = dict(source_commit=source, title_id=config["game"]["title_id"])
+        if app:
+            runtime = json.loads((Path(args.selected_runtime_bundle) / "manifest.json").read_text())["build"]
+            player_folder.assemble_app(output, sources, content, identity, runtime["minimum_macos"])
+        else:
+            sources.update(content)
+            player_folder.assemble(output, sources, identity)
         if getattr(args, "migrate_saves_from", None):
             player_folder.migrate(Path(args.migrate_saves_from).expanduser().resolve(), output)
         reporter.stage("assemble", "done")

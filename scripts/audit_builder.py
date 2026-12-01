@@ -3,7 +3,9 @@
     audit_builder.py PATH [--source COMMIT] [--json REPORT]
 
 PATH is an extracted builder (an AppImage's squashfs-root, or Builder.exe
---extract output) or Builder.exe itself. Every file is inspected, not only the
+--extract output), Builder.exe itself, or a macOS "Tank Battles Builder.app"
+(its Contents/Resources is audited, and its Mach-O files, runpaths, dependency
+closure, architectures and code signature are checked as well). Every file is inspected, not only the
 ones package.json lists:
 
 - package.json, the runtime bundle and the toolchain verify, and the source
@@ -75,6 +77,41 @@ def files_of(path: Path):
             yield info.filename, archive.read(info)
 
 
+MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
+
+
+def audit_macos_app(app: Path, problems: list[str]) -> None:
+    """Mach-O architectures, runpaths and dependency closure, plus the bundle's seal."""
+    import subprocess
+    import macos_bundle
+    resources = app / "Contents/Resources"
+    main = sorted(p.name for p in (app / "Contents/MacOS").glob("*"))
+    if main != ["TankBattlesBuilder"]:
+        problems.append(f"unexpected executables in Contents/MacOS: {main}")
+    else:
+        archs = macos_bundle.architectures(app / "Contents/MacOS/TankBattlesBuilder")
+        if archs != ["arm64"]:
+            problems.append(f"launcher architectures {archs}, need arm64 only")
+    manifest = resources / "runtime/manifest.json"
+    if manifest.is_file():
+        build = json.loads(manifest.read_text())["build"]
+        try:
+            macos_bundle.verify(resources / "runtime", build.get("minimum_macos"))
+        except ValueError as error:
+            problems.append(f"runtime Mach-O audit: {error}")
+    else:
+        problems.append("runtime/manifest.json is missing")
+    # The staged tools are pinned upstream binaries (CMake and Ninja are universal);
+    # each must contain a native arm64 slice and Python must not be Intel-only.
+    for tool in ("toolchain/python/bin/python3", "toolchain/cmake/bin/cmake", "toolchain/ninja"):
+        path = resources / tool
+        if not path.is_file() or "arm64" not in macos_bundle.architectures(path):
+            problems.append(f"{tool} has no arm64 slice")
+    result = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], capture_output=True, text=True)
+    if result.returncode:
+        problems.append("code signature is invalid: " + result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "code signature is invalid")
+
+
 def inspect(name: str, data: bytes | Path, problems: list[str]) -> None:
     lower = name.lower()
     parts = set(PurePosixPath(lower).parts[:-1])
@@ -92,7 +129,7 @@ def inspect(name: str, data: bytes | Path, problems: list[str]) -> None:
     if name.startswith("toolchain/"):
         return   # Pinned, verified upstream archives; scanning 30k files gains nothing.
     blob = data.read_bytes() if isinstance(data, Path) else data
-    if not trusted and (blob.startswith(b"\x7fELF") or (blob.startswith(b"MZ") and not gtk_dll)):
+    if not trusted and (blob.startswith(b"\x7fELF") or blob.startswith(MACHO_MAGICS) or (blob.startswith(b"MZ") and not gtk_dll)):
         problems.append(f"executable outside the verified runtime/toolchain: {name}")
     if PRIVATE_KEY.search(blob):
         problems.append(f"private key: {name}")
@@ -117,6 +154,10 @@ def archive_members_from_bytes(blob: bytes) -> list[str]:
 def audit(path: Path, source: str | None = None) -> dict:
     path = Path(path).resolve()
     problems: list[str] = []
+    app = None
+    if path.suffix == ".app" and (path / "Contents/Resources").is_dir():
+        app, path = path, path / "Contents/Resources"
+        audit_macos_app(app, problems)
     count = 0
     package = None
     gtk_files = {}

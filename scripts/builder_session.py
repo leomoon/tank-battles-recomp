@@ -231,6 +231,9 @@ def open_path(path: Path) -> None:
 
 
 def play(output: Path) -> None:
+    if sys.platform == "darwin" and output.suffix == ".app":
+        subprocess.Popen(["open", str(output)])      # Launch Services, as a double-click does
+        return
     launcher = output / launcher_name()
     options = {"cwd": str(output)}
     if os.name == "nt":

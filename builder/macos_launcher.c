@@ -22,6 +22,8 @@ int main(int argc, char** argv)
     slash = strrchr(real, '/');                /* .../Contents */
     if (!slash) return 1;
     *slash = 0;
+    /* Every child Python inherits this: bytecode must never be written into the sealed app. */
+    setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
     char python[PATH_MAX], script[PATH_MAX];
     snprintf(python, sizeof python, "%s/Resources/toolchain/python/bin/python3", real);
     snprintf(script, sizeof script, "%s/Resources/scripts/builder_app.py", real);
