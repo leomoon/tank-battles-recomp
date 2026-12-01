@@ -139,5 +139,54 @@ class WrapperTests(unittest.TestCase):
             self.assertEqual(run("a b", "-c"), ["c++", "a", "b", "-c"][:1] + ["a", "b", "-c"])
 
 
+class DownloadTests(unittest.TestCase):
+    url = "https://github.com/AppImage/type2-runtime/releases/download/pinned/runtime-x86_64"
+
+    def expired(self):
+        return toolchain.urllib.error.HTTPError(self.url, 618, "jwt:expired", {}, io.BytesIO())
+
+    def test_expired_redirect_is_refreshed_and_verified(self):
+        from unittest.mock import patch
+        payload = b"pinned asset"
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+                toolchain.urllib.request, 'urlopen', side_effect=[self.expired(), io.BytesIO(payload)]) as opened:
+            path = toolchain.fetch_one(temp, self.url, digest)
+            self.assertEqual(path.read_bytes(), payload)
+            first, second = [call.args[0].full_url for call in opened.call_args_list]
+            self.assertEqual(first, self.url)
+            self.assertTrue(second.startswith(self.url + '?_tb_retry='))
+            self.assertEqual(toolchain.fetch_one(temp, self.url, digest), path)
+            self.assertEqual(opened.call_count, 2)
+
+    def test_expired_redirect_retries_are_bounded_and_cleaned(self):
+        from unittest.mock import patch
+        digest = hashlib.sha256(b"pinned").hexdigest()
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+                toolchain.urllib.request, 'urlopen', side_effect=[self.expired(), self.expired(), self.expired()]) as opened:
+            with self.assertRaises(toolchain.urllib.error.HTTPError):
+                toolchain.fetch_one(temp, self.url, digest)
+            self.assertEqual(opened.call_count, 3)
+            self.assertFalse(any(p.is_file() for p in Path(temp).rglob('*')))
+
+    def test_refreshed_asset_must_still_match_digest(self):
+        from unittest.mock import patch
+        digest = hashlib.sha256(b"pinned").hexdigest()
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+                toolchain.urllib.request, 'urlopen', side_effect=[self.expired(), io.BytesIO(b"tampered")]):
+            with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
+                toolchain.fetch_one(temp, self.url, digest)
+            self.assertFalse(any(p.is_file() for p in Path(temp).rglob('*')))
+
+    def test_other_errors_are_not_retried(self):
+        from unittest.mock import patch
+        for url, code in [(self.url, 404), ('https://example.com/file', 618)]:
+            with self.subTest(url=url, code=code), patch.object(toolchain.urllib.request, 'urlopen',
+                    side_effect=toolchain.urllib.error.HTTPError(url, code, 'error', {}, io.BytesIO())) as opened:
+                with self.assertRaises(toolchain.urllib.error.HTTPError):
+                    toolchain.open_download(url)
+                self.assertEqual(opened.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

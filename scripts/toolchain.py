@@ -45,6 +45,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -103,6 +106,27 @@ def cached(cache, digest):
     return Path(cache) / digest[:2] / digest
 
 
+def open_download(url):
+    # GitHub's release redirect can be served from a stale cache with an
+    # expired signed asset URL (HTTP 618). Request a fresh redirect from the
+    # original release URL; never alter the pinned digest or retry bad bytes.
+    original = urllib.parse.urlsplit(url)
+    github_release = original.hostname == "github.com" and "/releases/download/" in original.path
+    for attempt in range(3):
+        request_url = url
+        if attempt:
+            query = original.query + ("&" if original.query else "") + f"_tb_retry={time.time_ns()}-{attempt}"
+            request_url = urllib.parse.urlunsplit(original._replace(query=query))
+        request = urllib.request.Request(request_url, headers={
+            "User-Agent": "tank-battles-toolchain", "Cache-Control": "no-cache"})
+        try:
+            return urllib.request.urlopen(request, timeout=120)
+        except urllib.error.HTTPError as error:
+            error.close()
+            if not github_release or error.code != 618 or attempt == 2:
+                raise
+
+
 def fetch_one(cache, url, digest):
     path = cached(cache, digest)
     if path.is_file() and sha256(path) == digest:
@@ -110,8 +134,7 @@ def fetch_one(cache, url, digest):
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".download-")
     try:
-        request = urllib.request.Request(url, headers={"User-Agent": "tank-battles-toolchain"})
-        with os.fdopen(descriptor, "wb") as stream, urllib.request.urlopen(request, timeout=120) as response:
+        with os.fdopen(descriptor, "wb") as stream, open_download(url) as response:
             shutil.copyfileobj(response, stream, 1 << 20)
         actual = sha256(temporary)
         if actual != digest:
