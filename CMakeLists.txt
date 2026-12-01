@@ -1,4 +1,20 @@
 cmake_minimum_required(VERSION 3.20)
+# macOS support targets Apple Silicon only. These must be set before project()
+# so the compiler, the SDK runtime and every dependency agree on one slice and
+# one deployment target. Override on the command line to experiment.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(TB_MACOS_MINIMUM_VERSION "14.0" CACHE STRING "Minimum supported macOS version (Apple Silicon)")
+    if(NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Native Apple Silicon only" FORCE)
+    endif()
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "${TB_MACOS_MINIMUM_VERSION}" CACHE STRING "macOS deployment target" FORCE)
+    endif()
+    if(NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+        message(FATAL_ERROR "Only native arm64 macOS builds are supported (CMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}). Intel and universal binaries are out of scope.")
+    endif()
+endif()
+
 project(TankBattlesRecomp
     VERSION 0.1.0
     LANGUAGES C CXX
@@ -505,6 +521,12 @@ else()
         COMPILE_OPTIONS "${tb_title_warnings};-ffp-contract=off")
 endif()
 
+if(APPLE)
+    find_package(SDL2 CONFIG REQUIRED)
+    # iconv lives in libiconv on macOS, not in libc.
+    find_package(Iconv REQUIRED)
+endif()
+
 # Host code sees only the title-independent lifter ABI, never a game's declarations.
 foreach(tb_host_target tank_battles_host tank_battles_boot)
     target_include_directories(${tb_host_target} PRIVATE ${TB_ABI_DIR} ${PS3RECOMP_DIR}/include
@@ -514,6 +536,10 @@ foreach(tb_host_target tank_battles_host tank_battles_boot)
     target_compile_options(${tb_host_target} PRIVATE $<TARGET_PROPERTY:${PROJECT_NAME},COMPILE_OPTIONS>)
     target_compile_definitions(${tb_host_target} PRIVATE $<TARGET_PROPERTY:${PROJECT_NAME},COMPILE_DEFINITIONS>)
     target_link_libraries(${tb_host_target} PUBLIC ps3recomp_runtime)
+    if(APPLE)
+        # Homebrew's prefix is not a default include/link path on macOS.
+        target_link_libraries(${tb_host_target} PUBLIC SDL2::SDL2 Iconv::Iconv)
+    endif()
     if(WIN32)
         target_compile_definitions(${tb_host_target} PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
         target_compile_definitions(ps3recomp_runtime PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)

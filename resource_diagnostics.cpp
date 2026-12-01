@@ -9,6 +9,7 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#include <fcntl.h>
 #endif
 
 namespace {
@@ -44,6 +45,9 @@ extern "C" void tb_resource_read(int host_fd, uint64_t offset, const void* data,
     DWORD count=GetFinalPathNameByHandleW((HANDLE)_get_osfhandle(host_fd),wide,4096,FILE_NAME_NORMALIZED);
     if(!count || count>=4096 || !WideCharToMultiByte(CP_UTF8,0,wide,-1,path,sizeof path,NULL,NULL))return;
     for(char* p=path;*p;++p)if(*p=='\\')*p='/';
+#elif defined(__APPLE__)
+    // macOS has no /proc; F_GETPATH asks the kernel for the descriptor's path.
+    if(fcntl(host_fd,F_GETPATH,path)==-1)return;
 #else
     char proc[64];snprintf(proc,sizeof proc,"/proc/self/fd/%d",host_fd);
     auto n=readlink(proc,path,sizeof(path)-1);if(n<=0)return;path[n]=0;

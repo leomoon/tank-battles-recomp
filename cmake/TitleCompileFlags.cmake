@@ -34,14 +34,20 @@ function(tb_title_compile_flags target)
         set(prefix "")
     endif()
     set(flags "${prefix}-fwrapv" "${prefix}-fno-strict-aliasing" "${prefix}-ffp-contract=off")
+    if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+        message(FATAL_ERROR "Darwin title code is built for arm64 only")
+    endif()
     if(TB_TITLE_ARCH)
         if(NOT TB_TITLE_ARCH MATCHES "^[A-Za-z0-9_.-]+$")
             message(FATAL_ERROR "Invalid TB_TITLE_ARCH: ${TB_TITLE_ARCH}")
         endif()
         list(APPEND flags "${prefix}-march=${TB_TITLE_ARCH}")
-    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$" AND NOT APPLE)
         list(APPEND flags "${prefix}-msse4.1")
     endif()
+    # Apple Silicon: NEON is part of the arm64 baseline, so the title code takes
+    # no ISA flag. The SPU helpers pick their NEON paths from __ARM_NEON, and
+    # -ffp-contract=off above stops clang's arm64 default of fusing a*b+c.
     # Profile-guided optimization of the locally compiled title code. The
     # profile is derived from the purchased game: keep it local, like the
     # translated sources, and regenerate it whenever they change.
