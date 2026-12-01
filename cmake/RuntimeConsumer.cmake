@@ -63,7 +63,7 @@ target_include_directories(TankBattlesRuntime INTERFACE
     "${TB_RUNTIME_ROOT}/include" "${TB_RUNTIME_ROOT}/sdk/include"
     "${TB_RUNTIME_ROOT}/sdk/runtime/spu" "${TB_RUNTIME_ROOT}/sdk/runtime/platform"
     "${TB_RUNTIME_ROOT}/sdk/runtime/memory" "${TB_RUNTIME_ROOT}/sdk/libs/video")
-if(tb_bundle_toolchain)
+if(tb_bundle_toolchain AND NOT APPLE)
     # Every dependency comes from the bundle's own static, relocatable CMake packages.
     set(tb_deps "${TB_RUNTIME_ROOT}/deps")
     list(PREPEND CMAKE_FIND_ROOT_PATH "${tb_deps}")
@@ -100,24 +100,31 @@ if(tb_bundle_toolchain)
 elseif(APPLE)
     cmake_minimum_required(VERSION 3.24)   # $<LINK_LIBRARY:WHOLE_ARCHIVE,...> quotes paths with spaces
     set(tb_deps "${TB_RUNTIME_ROOT}/deps")
-    file(GLOB tb_spirv_cross "${tb_deps}/lib/libspirv-cross-*.a")
-    foreach(library libSDL2-2.0.0 libglslang.16 libSPIRV.16 libglslang-default-resource-limits.16 libSPIRV-Tools libSPIRV-Tools-opt libSDL3 libvulkan.1 libMoltenVK)
-        if(NOT EXISTS "${tb_deps}/lib/${library}.dylib")
-            message(FATAL_ERROR "Runtime dependency is missing from the bundle: ${library}.dylib")
-        endif()
-    endforeach()
+    # Link every bundled static archive and dynamic library except the ones loaded by
+    # name at run time (the Vulkan loader, MoltenVK, SDL3 behind sdl2-compat).
+    file(GLOB tb_static_libraries "${tb_deps}/lib/*.a")
+    file(GLOB tb_dynamic_libraries "${tb_deps}/lib/*.dylib")
+    list(FILTER tb_dynamic_libraries EXCLUDE REGEX "/(libvulkan[^/]*|libMoltenVK|libSDL3[^/]*|libSDL2[^/]*)[.]dylib$")
+    file(GLOB tb_sdl2_dylib "${tb_deps}/lib/libSDL2-2.0*.dylib")
+    list(GET tb_sdl2_dylib 0 tb_sdl2_dylib)
+    if(NOT tb_sdl2_dylib OR NOT tb_static_libraries)
+        message(FATAL_ERROR "Runtime dependencies are missing from the bundle (SDL2 and the shader libraries)")
+    endif()
+    if(NOT EXISTS "${tb_deps}/lib/libMoltenVK.dylib" AND NOT EXISTS "${tb_deps}/lib/libvulkan.1.dylib")
+        message(FATAL_ERROR "The bundle carries neither MoltenVK nor a Vulkan loader")
+    endif()
     find_package(Threads REQUIRED)
     find_package(Iconv REQUIRED)
     find_package(CURL 7.77 REQUIRED)    # the system's libcurl: public RPCN trust uses the macOS keychain
     # SDL2 comes from the bundle, never from the build machine's prefixes.
     add_library(SDL2::SDL2 SHARED IMPORTED GLOBAL)
-    set_target_properties(SDL2::SDL2 PROPERTIES IMPORTED_LOCATION "${tb_deps}/lib/libSDL2-2.0.0.dylib"
-        IMPORTED_SONAME "@rpath/libSDL2-2.0.0.dylib" INTERFACE_INCLUDE_DIRECTORIES "${tb_deps}/include/SDL2;${tb_deps}/include")
+    get_filename_component(tb_sdl2_name "${tb_sdl2_dylib}" NAME)
+    set_target_properties(SDL2::SDL2 PROPERTIES IMPORTED_LOCATION "${tb_sdl2_dylib}"
+        IMPORTED_SONAME "@rpath/${tb_sdl2_name}" INTERFACE_INCLUDE_DIRECTORIES "${tb_deps}/include/SDL2;${tb_deps}/include")
     target_include_directories(TankBattlesRuntime INTERFACE "${tb_deps}/include/SDL2" "${tb_deps}/include")
     target_link_libraries(TankBattlesRuntime INTERFACE "${TB_RUNTIME_ROOT}/lib/${tb_boot}"
         "$<LINK_LIBRARY:WHOLE_ARCHIVE,${TB_RUNTIME_ROOT}/lib/${tb_host}>" "${TB_RUNTIME_ROOT}/lib/${tb_runtime}"
-        ${tb_spirv_cross} "${tb_deps}/lib/libglslang.16.dylib" "${tb_deps}/lib/libSPIRV.16.dylib"
-        "${tb_deps}/lib/libglslang-default-resource-limits.16.dylib" SDL2::SDL2
+        ${tb_static_libraries} ${tb_dynamic_libraries} SDL2::SDL2
         "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
         "-framework ApplicationServices" "-framework Security" "-framework CoreFoundation"
         Threads::Threads CURL::libcurl Iconv::Iconv ${CMAKE_DL_LIBS} m
@@ -126,14 +133,18 @@ elseif(APPLE)
     # executable (Frameworks/ and Resources/ next to its folder), where the
     # player finds them without any Homebrew path.
     function(tb_stage_runtime_libraries target)
+        # Static archives are link-time only; only dynamic libraries are staged beside the player.
+        set(tb_staged_archives "")
+        foreach(archive IN LISTS tb_static_libraries)
+            get_filename_component(archive_name "${archive}" NAME)
+            list(APPEND tb_staged_archives "$<TARGET_FILE_DIR:${target}>/../Frameworks/${archive_name}")
+        endforeach()
         set(frameworks "$<TARGET_FILE_DIR:${target}>/../Frameworks")
         set(icd "$<TARGET_FILE_DIR:${target}>/../Resources/vulkan/icd.d")
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${frameworks}" "${icd}"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${tb_deps}/lib" "${frameworks}"
-            COMMAND "${CMAKE_COMMAND}" -E rm -f ${frameworks}/libspirv-cross-c.a ${frameworks}/libspirv-cross-core.a
-                ${frameworks}/libspirv-cross-cpp.a ${frameworks}/libspirv-cross-glsl.a ${frameworks}/libspirv-cross-hlsl.a
-                ${frameworks}/libspirv-cross-msl.a ${frameworks}/libspirv-cross-reflect.a ${frameworks}/libspirv-cross-util.a
+            COMMAND "${CMAKE_COMMAND}" -E rm -f ${tb_staged_archives}
             COMMAND "${CMAKE_COMMAND}" -E echo "{\"file_format_version\":\"1.0.0\",\"ICD\":{\"library_path\":\"../../../Frameworks/libMoltenVK.dylib\",\"api_version\":\"1.4.0\"}}" > "${icd}/MoltenVK_icd.json"
             VERBATIM)
     endfunction()

@@ -9,6 +9,7 @@ NOTICES.txt and the Windows GTK4 runtime and third-party sources.
     package_builder.py appimage --appdir AppDir --runtime type2-runtime --output Builder.AppImage   (needs mksquashfs)
     package_builder.py stub     --toolchain T --output BuilderStub.exe                              (Linux-hosted Zig)
     package_builder.py exe      --resources R --stub BuilderStub.exe --output Builder.exe
+    package_builder.py macapp   --resources R --toolchain T --output "Tank Battles Builder.app" [--zip Builder-macOS.zip]
 
 The AppImage starts AppRun, which runs the staged Python with the builder
 window. `Builder.AppImage --appimage-extract` unpacks it where FUSE is not
@@ -63,13 +64,18 @@ def notices(target: str) -> str:
              "This builder contains no game content. It compiles your own copy of the game on your computer.", "",
              "Build tools:"]
     for name, tool in manifest["tools"].items():
-        lines.append(f"  {name} {tool['version']} - {tool['licence']} - {tool[target]['url']}")
+        if target in tool:
+            lines.append(f"  {name} {tool['version']} - {tool['licence']} - {tool[target]['url']}")
+    if target == "macos":
+        compiler = manifest["macos"]["compiler"]
+        lines.append(f"  Apple clang and macOS SDK - Apple licence, NOT included - from the Command Line Tools ({compiler['install']})")
     lines += ["", "Python packages (lifter):"]
     for name, wheel in manifest["wheels"].items():
-        lines.append(f"  {name} {wheel['version']}")
+        if target in wheel or "any" in wheel:
+            lines.append(f"  {name} {wheel['version']}")
     lines += ["", "Libraries linked into players (licence texts in runtime/licences/):"]
     for name, source in manifest["sources"].items():
-        if target in source.get("targets", ["linux", "windows"]):
+        if target in toolchains.source_targets(source):
             lines.append(f"  {name} {source['version']} - {source['licence']} - {source['url']}")
     if target == "windows":
         lines += package_gtk.notices()
@@ -121,6 +127,66 @@ def png(size: int = 256) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
             chunk(b"IDAT", zlib.compress(bytes(pixels), 9)) + chunk(b"IEND", b""))
+
+
+INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Tank Battles Builder</string>
+<key>CFBundleDisplayName</key><string>Tank Battles Builder</string>
+<key>CFBundleIdentifier</key><string>to.lmx.play.tank-battles-builder</string>
+<key>CFBundleExecutable</key><string>TankBattlesBuilder</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>{version}</string>
+<key>CFBundleVersion</key><string>{version}</string>
+<key>LSMinimumSystemVersion</key><string>{minimum}</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+"""
+
+
+def macapp(args) -> None:
+    """Tank Battles Builder.app: a small native launcher that runs the staged Python builder window."""
+    resources, output = Path(args.resources).resolve(), Path(args.output).resolve()
+    toolchain = Path(args.toolchain).resolve()
+    identity = toolchains.verify(toolchain)
+    if identity["host"] != "macos":
+        raise SystemExit("The macOS builder needs a staged macos toolchain")
+    if output.exists():
+        raise SystemExit(f"{output} exists; use a fresh bundle path")
+    package = json.loads((resources / "package.json").read_text())
+    contents = output / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    shutil.copytree(resources, contents / "Resources", symlinks=True)
+    prerequisite = identity["prerequisite"]
+    manifest = toolchains.load_manifest()
+    # A real Mach-O main executable, so the bundle seals and launches like any Mac app.
+    subprocess.run([prerequisite["clang"], "-arch", "arm64", f"-mmacosx-version-min={manifest['macos']['deployment_target']}",
+                    "-isysroot", prerequisite["sdk"], "-O2", str(ROOT / "builder/macos_launcher.c"),
+                    "-o", str(contents / "MacOS/TankBattlesBuilder")], check=True)
+    (contents / "Info.plist").write_text(INFO_PLIST.format(
+        version="0.1.0", minimum=manifest["macos"]["deployment_target"]))
+    iconset = output.parent / (output.name + ".iconset")
+    iconset.mkdir()
+    try:
+        for size in (16, 32, 128, 256, 512):
+            small, large = png(size), png(size * 2)
+            (iconset / f"icon_{size}x{size}.png").write_bytes(small)
+            (iconset / f"icon_{size}x{size}@2x.png").write_bytes(large)
+        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(contents / "Resources/AppIcon.icns")], check=True)
+    finally:
+        shutil.rmtree(iconset, ignore_errors=True)
+    # The bundle's runtime and toolchain files are verified by their own digests, so seal the
+    # outer bundle only; re-signing nested files would change those bytes.
+    subprocess.run(["codesign", "--force", "--sign", args.identity or "-", str(output)], check=True)
+    print(f"[builder] {output} (source {package['source_commit']}, signed {'with ' + args.identity if args.identity else 'ad hoc'})")
+    if args.zip:
+        zip_path = Path(args.zip).resolve()
+        zip_path.unlink(missing_ok=True)
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(output), str(zip_path)], check=True)
+        print(f"[builder] {zip_path} ({zip_path.stat().st_size >> 20} MB)")
 
 
 def appdir(args) -> None:
@@ -233,6 +299,7 @@ def provenance(args) -> None:
     (output / "provenance.json").write_text(json.dumps(record, indent=2) + "\n")
     (output / "NOTICES-linux.txt").write_text(notices("linux"))
     (output / "NOTICES-windows.txt").write_text(notices("windows"))
+    (output / "NOTICES-macos.txt").write_text(notices("macos"))
     print(f"[builder] provenance for {len(artifacts)} artifacts in {output}")
 
 
@@ -240,13 +307,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("resources")
-    command.add_argument("--target", choices=("linux", "windows"), required=True)
+    command.add_argument("--target", choices=("linux", "windows", "macos"), required=True)
     for name in ("--runtime-bundle", "--toolchain", "--cache", "--output"):
         command.add_argument(name, required=True)
     command.add_argument("--source")
     command = commands.add_parser("appdir")
     command.add_argument("--resources", required=True)
     command.add_argument("--output", required=True)
+    command = commands.add_parser("macapp")
+    for name in ("--resources", "--toolchain", "--output"):
+        command.add_argument(name, required=True)
+    command.add_argument("--zip")
+    command.add_argument("--identity", help="Developer ID Application identity (default: ad hoc signature)")
     command = commands.add_parser("appimage")
     for name in ("--appdir", "--runtime", "--output"):
         command.add_argument(name, required=True)
@@ -262,7 +334,7 @@ def main() -> int:
     command.add_argument("--source", required=True)
     command.add_argument("--output", required=True)
     args = parser.parse_args()
-    {"provenance": provenance, "resources": resources, "appdir": appdir, "appimage": appimage, "stub": stub, "exe": exe}[args.command](args)
+    {"provenance": provenance, "resources": resources, "appdir": appdir, "appimage": appimage, "stub": stub, "exe": exe, "macapp": macapp}[args.command](args)
     return 0
 
 

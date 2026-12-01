@@ -383,20 +383,10 @@ def main():
            CELL_AUDIO_BLOCK_SAMPLES * 4 ? CELL_AUDIO_BLOCK_SAMPLES : 0;'''
    after='''    /* A device may consume partial guest blocks. Reserve room for the
      * entire next block, so submission cannot exceed the four-block bound. */
-#ifdef __APPLE__
-    /* CoreAudio pulls a 1024-sample buffer at a time (see the open below), so
-     * keep eight blocks queued or every pull would find the queue short. */
     return SDL_GetQueuedAudioSize(s_sdl_audio_dev) / (2 * sizeof(float)) <=
-           CELL_AUDIO_BLOCK_SAMPLES * 7 ? CELL_AUDIO_BLOCK_SAMPLES : 0;
-#else
-    return SDL_GetQueuedAudioSize(s_sdl_audio_dev) / (2 * sizeof(float)) <=
-           CELL_AUDIO_BLOCK_SAMPLES * 3 ? CELL_AUDIO_BLOCK_SAMPLES : 0;
-#endif'''
+           CELL_AUDIO_BLOCK_SAMPLES * 3 ? CELL_AUDIO_BLOCK_SAMPLES : 0;'''
    if text.count(before)!=1:raise SystemExit('Audio queue capacity anchor mismatch')
    text=text.replace(before,after,1)
-   open_before='    want.samples  = CELL_AUDIO_BLOCK_SAMPLES;'
-   if text.count(open_before)!=1:raise SystemExit('Audio device buffer anchor mismatch')
-   text=text.replace(open_before,'#ifdef __APPLE__\n    want.samples  = CELL_AUDIO_BLOCK_SAMPLES * 4; /* 5 ms buffers crackle under CoreAudio */\n#else\n'+open_before+'\n#endif',1)
    begin=text.index('#ifdef _WIN32\nstatic unsigned long long g_audio_underruns;')
    end=text.index('\nstatic int audio_start_mix_thread',begin)
    text=text[:begin]+'#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/audio_clock.inc')+'"\n'+text[end:]

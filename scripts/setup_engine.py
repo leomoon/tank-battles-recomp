@@ -331,6 +331,14 @@ def available_memory_mb() -> int | None:
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
                 return status.ullAvailPhys >> 20
             return None
+        if sys.platform == "darwin":
+            # No /proc/meminfo: free + inactive + speculative pages from vm_stat.
+            text = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, check=True).stdout
+            page = int(text.split("page size of ")[1].split()[0])
+            pages = {key: int(value.strip().rstrip(".")) for key, value in
+                     (line.split(":", 1) for line in text.splitlines()[1:] if ":" in line)}
+            usable = pages["Pages free"] + pages.get("Pages inactive", 0) + pages.get("Pages speculative", 0)
+            return usable * page >> 20
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemAvailable:"):
                 return int(line.split()[1]) >> 10

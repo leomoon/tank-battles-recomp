@@ -29,6 +29,8 @@ STAGE_SYMBOLS = {"waiting": "  ", "started": "> ", "reused": "= ", "done": "+ ",
 def settings_path() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") / "TankBattlesRecomp"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library/Application Support/Tank Battles Recomp"
     else:
         config = os.environ.get("XDG_CONFIG_HOME")
         base = (Path(config) if config and Path(config).is_absolute() else Path.home() / ".config") / "tank-battles-recomp"
@@ -222,6 +224,8 @@ class BuilderSession:
 def open_path(path: Path) -> None:
     if os.name == "nt":
         os.startfile(str(path))  # noqa: S606 - opens the user's own folder
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

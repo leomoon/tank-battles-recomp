@@ -56,12 +56,14 @@ endif()
         exe_suffix='.exe' if identity['host']=='windows' else ''
         cmake_exe=tc/'cmake/bin'/('cmake'+exe_suffix)
         python=tc/'python'/('python.exe' if identity['host']=='windows' else 'bin/python3')
-        target='windows' if target_windows else 'linux'
+        target='windows' if target_windows else 'macos' if identity['host']=='macos' else 'linux'
+        toolchain_file='clang-macos.cmake' if target=='macos' else f'zig-{target}.cmake'
         configure=[cmake_exe,'-S',out,'-B',out/'build','-G','Ninja','-DCMAKE_BUILD_TYPE=Release',
                    '-DCMAKE_MAKE_PROGRAM='+str(tc/('ninja'+exe_suffix)),
-                   '-DCMAKE_TOOLCHAIN_FILE='+str(tc/'cmake'/f'zig-{target}.cmake'),'-DPython3_EXECUTABLE='+str(python)]
+                   '-DCMAKE_TOOLCHAIN_FILE='+str(tc/'cmake'/toolchain_file),'-DPython3_EXECUTABLE='+str(python)]
         # Only staged tools are reachable; a runner's own compilers cannot satisfy the build.
-        env={'PATH':os.pathsep.join(str(p) for p in (tc/'bin',tc/'cmake/bin',python.parent)),
+        system_path=[Path('/usr/bin'),Path('/bin')] if identity['host']=='macos' else []
+        env={'PATH':os.pathsep.join(str(p) for p in (tc/'bin',tc/'cmake/bin',python.parent,*system_path)),
              'ZIG_GLOBAL_CACHE_DIR':str(out/'zig-cache'),'ZIG_LOCAL_CACHE_DIR':str(out/'zig-cache'),
              'HOME':str(out),'TMPDIR':str(out),'TEMP':str(out),'TMP':str(out),
              **{k:os.environ[k] for k in ('SYSTEMROOT','WINDIR','COMSPEC') if k in os.environ}}

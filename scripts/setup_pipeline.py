@@ -5,6 +5,7 @@ import hashlib
 import inspect
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 
@@ -54,8 +55,8 @@ def packaged_inputs(args):
         if root:
             identities[name] = digest(Path(root) / filename)
             if name == "toolchain":
-                host = "windows" if os.name == "nt" else "linux"
-                toolchain_file = Path(root) / "cmake" / f"zig-{host}.cmake"
+                host = "windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"
+                toolchain_file = Path(root) / "cmake" / ("clang-macos.cmake" if host == "macos" else f"zig-{host}.cmake")
                 identities["toolchain_file"] = digest(toolchain_file)
     return identities
 

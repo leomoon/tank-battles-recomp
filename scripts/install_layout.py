@@ -36,6 +36,8 @@ def default_workspace() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
         return base / "TankBattlesRecomp/workspace"
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/Tank Battles Recomp/workspace"
     base = os.environ.get("XDG_DATA_HOME")
     base = Path(base) if base and Path(base).is_absolute() else Path.home() / ".local/share"
     return base / "tank-battles-recomp/workspace"
@@ -127,7 +129,7 @@ class Toolchain:
         self.ninja = self.root / ("ninja" + suffix)
         self.python = self.root / "python" / ("python.exe" if windows else "bin/python3")
         self.target = self.identity["host"]
-        self.toolchain_file = self.root / "cmake" / f"zig-{self.target}.cmake"
+        self.toolchain_file = self.root / "cmake" / ("clang-macos.cmake" if self.target == "macos" else f"zig-{self.target}.cmake")
         missing = [p for p in (self.cmake, self.ninja, self.toolchain_file) if not p.is_file()]
         if missing:
             raise ValueError(f"Incomplete builder toolchain, missing {missing[0]}")
@@ -141,5 +143,8 @@ class Toolchain:
         if os.name == "nt":
             system = Path(base.get("SYSTEMROOT", r"C:\Windows"))
             path += [system / "System32", system]
+        elif self.target == "macos":
+            # xcrun, codesign, lipo and install_name_tool live in /usr/bin; Homebrew's prefix stays out.
+            path += [Path("/usr/bin"), Path("/bin")]
         return dict(keep, PATH=os.pathsep.join(map(str, path)),
                     ZIG_GLOBAL_CACHE_DIR=str(cache), ZIG_LOCAL_CACHE_DIR=str(cache))

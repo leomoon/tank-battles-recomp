@@ -6,6 +6,16 @@
  * keep the guest cursor paced at 48 kHz independently of those device bursts.
  */
 #include "../host_services.h"
+/* Windows and macOS devices consume in bursts, so the guest cursor follows the
+ * 48 kHz wall clock instead of the device queue. macOS: CoreAudio pulls whole
+ * device periods, and queue-driven pacing would refill and mix several blocks
+ * back to back, then starve the guest producer between bursts. */
+#if defined(_WIN32) || defined(__APPLE__)
+#define TB_AUDIO_PACED 1
+#endif
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 #ifdef _WIN32
 static unsigned __stdcall audio_mix_thread_func(void* arg)
 #else
@@ -14,6 +24,15 @@ static void* audio_mix_thread_func(void* arg)
 {
     (void)arg;
     printf("[cellAudio] Mixing thread started\n");
+#ifdef __APPLE__
+    /* The game's own threads keep every core busy; the mixer has a 5.3 ms deadline. */
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    if (audio_backend_room() >= 0) {
+        const float silence[CELL_AUDIO_BLOCK_SAMPLES * 2] = {0};
+        audio_backend_submit(silence, CELL_AUDIO_BLOCK_SAMPLES);
+        audio_backend_submit(silence, CELL_AUDIO_BLOCK_SAMPLES);
+    }
+#endif
 #ifdef _WIN32
     /* Restore Windows audio scheduling lost when the SDK loop was replaced.
      * The render and guest workers must not delay this 5.333 ms deadline. */
@@ -46,21 +65,21 @@ static void* audio_mix_thread_func(void* arg)
         const int room=audio_backend_room();
         if (room>=0 && room<CELL_AUDIO_BLOCK_SAMPLES) {audio_backend_wait();continue;}
         const u64 now=tb_host_now();
-#ifdef _WIN32
+#ifdef TB_AUDIO_PACED
         /* Even a late wake just before the next deadline must give the guest
          * producer a chance to run before consuming its following block. */
         if (last_mix && now-last_mix<CELL_AUDIO_BLOCK_SAMPLES*1000000000ull/CELL_AUDIO_SAMPLE_RATE/2) {
             tb_host_sleep_us(1000);continue;
         }
 #endif
-#ifdef _WIN32
+#ifdef TB_AUDIO_PACED
         {
 #else
         if (room<0) {
 #endif
             const u64 due=start+blocks*CELL_AUDIO_BLOCK_SAMPLES*1000000000ull/CELL_AUDIO_SAMPLE_RATE;
             if (now<due) {tb_host_sleep_us(1000);continue;}
-#ifdef _WIN32
+#ifdef TB_AUDIO_PACED
             /* A late wake must not be followed by back-to-back guest reads.
              * Resume from now; never invent consumption for missed periods. */
             if (now-due>CELL_AUDIO_BLOCK_SAMPLES*1000000000ull/CELL_AUDIO_SAMPLE_RATE)

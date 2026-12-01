@@ -62,7 +62,7 @@ def verify(root, source=None, abi=None):
             raise ValueError('Runtime file hash mismatch: '+name)
     if sha(root/'include/ppu_recomp.h')!=manifest['abi_sha256']:
         raise ValueError('Runtime ABI header mismatch')
-    if manifest['build'].get('system')=='Darwin':
+    if manifest.get('build',{}).get('system')=='Darwin':
         verify_darwin(root,manifest)
     return manifest
 
@@ -156,9 +156,15 @@ def pack(args):
         if info.get('platform')!='macos-arm64':
             raise ValueError('Dependency tree is not a macos-arm64 prefix from scripts/macos_bundle.py stage')
         for path in sorted(deps.rglob('*')):
-            if path.is_file():
-                if path.is_symlink():raise ValueError('Unexpected dependency payload: '+str(path))
-                copy(path,'deps/'+path.relative_to(deps).as_posix())
+            relative=path.relative_to(deps)
+            # Versioned dylib symlinks, CMake package files and pkg-config files describe the
+            # build machine; the consumer finds libraries by file name.
+            if path.is_symlink() or not path.is_file() or 'cmake' in relative.parts or 'pkgconfig' in relative.parts:
+                continue
+            if path.suffix in {'.exe','.elf','.edat','.rap','.rif','.pkg','.self'}:
+                raise ValueError('Unexpected dependency payload: '+str(path))
+            if True:
+                copy(path,'deps/'+relative.as_posix())
                 if path.suffix=='.dylib':(out/'deps'/path.relative_to(deps)).chmod(0o755)
         names={p.name for p in (out/'deps/lib').glob('*.dylib')}
         for tool in (out/'bin').iterdir():

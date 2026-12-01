@@ -29,9 +29,14 @@ def run_tk_window(session: BuilderSession, self_test: bool) -> int:
     root.title("Tank Battles Builder")
     # Many Linux sessions report 96 DPI whatever the screen; size text for the
     # actual height as well, so a 4K desktop does not get tiny type.
-    dpi = root.winfo_fpixels("1i")
-    factor = max(dpi / 96, root.winfo_screenheight() / 1080)
-    root.tk.call("tk", "scaling", 96 * factor / 72)
+    if sys.platform == "darwin":
+        # Aqua sizes everything in points and scales for Retina itself; Tk's reported
+        # 72 dpi must not shrink the window.
+        factor = 1.0
+    else:
+        dpi = root.winfo_fpixels("1i")
+        factor = max(dpi / 96, root.winfo_screenheight() / 1080)
+        root.tk.call("tk", "scaling", 96 * factor / 72)
     root.geometry(f"{int(760 * factor)}x{int(620 * factor)}")
     root.minsize(int(640 * factor), int(520 * factor))
     saved = session.saved

@@ -23,15 +23,35 @@ class ManifestTests(unittest.TestCase):
                 self.assertRegex(tool[host]["sha256"], r"^[0-9a-f]{64}$", name)
         for name, wheel in manifest["wheels"].items():
             hosts = [h for h in wheel if h != "version"]
-            self.assertTrue(hosts == ["any"] or sorted(hosts) == ["linux", "windows"], name)
+            self.assertTrue(hosts == ["any"] or sorted(hosts) == ["linux", "macos", "windows"], name)
             for host in hosts:
                 self.assertRegex(wheel[host]["sha256"], r"^[0-9a-f]{64}$", name)
+            if "macos" in wheel:
+                self.assertRegex(wheel["macos"]["file"], r"macosx_\d+_\d+_(arm64|universal2)", name)
         for name, source in manifest["sources"].items():
             self.assertRegex(source["sha256"], r"^[0-9a-f]{64}$", name)
             self.assertTrue(source["licence"], name)
         for name, item in manifest["packaging"].items():
             self.assertTrue(item["url"].startswith("https://"), name)
             self.assertRegex(item["sha256"], r"^[0-9a-f]{64}$", name)
+
+    def test_macos_tools_and_sources_are_pinned_for_apple_silicon(self):
+        manifest = toolchain.load_manifest()
+        for name in ("cmake", "ninja", "python"):
+            self.assertRegex(manifest["tools"][name]["macos"]["sha256"], r"^[0-9a-f]{64}$", name)
+        self.assertIn("aarch64-apple-darwin", manifest["tools"]["python"]["macos"]["url"])
+        self.assertNotIn("macos", manifest["tools"]["zig"])      # the compiler is Apple's, never bundled
+        macos = manifest["macos"]
+        self.assertEqual(macos["architecture"], "arm64")
+        self.assertRegex(macos["deployment_target"], r"^\d+\.\d+$")
+        self.assertEqual(macos["compiler"]["kind"], "apple-command-line-tools")
+        for name in ("spirv_cross", "moltenvk"):
+            self.assertEqual(manifest["sources"][name]["targets"], ["macos"])
+            self.assertRegex(manifest["sources"][name]["sha256"], r"^[0-9a-f]{64}$", name)
+        self.assertNotIn("macos", toolchain.source_targets(manifest["sources"]["curl"]))   # the system's libcurl
+        names = {name for name, _, _ in toolchain.entries(manifest, "macos", sources=True)}
+        self.assertTrue({"cmake", "ninja", "python", "source:sdl2", "source:moltenvk"} <= names)
+        self.assertFalse(any(n in names for n in ("zig", "source:openssl", "source:curl")))
 
     def test_lifter_requirements_are_all_pinned(self):
         manifest = toolchain.load_manifest()

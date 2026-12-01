@@ -55,7 +55,8 @@ def selected_runtime(args):
     toolchain = Toolchain(chosen) if chosen else None
     if toolchain and not bundle:
         raise ValueError("--toolchain builds players from a runtime bundle; also pass --runtime-bundle")
-    if toolchain and toolchain.target != ("windows" if os.name == "nt" else "linux"):
+    host_name = "windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"
+    if toolchain and toolchain.target != host_name:
         raise ValueError(f"The selected toolchain runs on {toolchain.target}, not this system")
     # Only the Visual Studio route (Windows bundle without a builder toolchain) is multi-config.
     args.multi_config = bool(os.name == "nt" and bundle and not toolchain)
@@ -218,6 +219,16 @@ def setup_tools(args):
         from toolchain import verify
         try:
             identity = verify(toolchain.root)
+            if identity["host"] == "macos":
+                # The Apple compiler and SDK are the one prerequisite a macOS builder cannot carry.
+                from toolchain import macos_prerequisites
+                needed = macos_prerequisites()
+                recorded = identity["prerequisite"]
+                if (needed["clang_version"], needed["sdk_version"]) != (recorded["clang_version"], recorded["sdk_version"]):
+                    return [dict(name="Apple Command Line Tools", path=needed["developer_dir"], status="error",
+                                 action="The Apple compiler or SDK changed since this builder was set up "
+                                        f"(clang {recorded['clang_version']} / SDK {recorded['sdk_version']} -> "
+                                        f"{needed['clang_version']} / {needed['sdk_version']}). Download the builder again.")]
             return [dict(name="Builder toolchain", path=str(toolchain.root), status="ok", action="",
                          detail=identity.get("zig"))]
         except (OSError, ValueError) as error:

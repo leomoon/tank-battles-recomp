@@ -23,6 +23,10 @@
       "windows": {
         "url": "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip",
         "sha256": "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c"
+      },
+      "macos": {
+        "url": "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-macos-universal.tar.gz",
+        "sha256": "e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d"
       }
     },
     "ninja": {
@@ -35,6 +39,10 @@
       "windows": {
         "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
         "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65"
+      },
+      "macos": {
+        "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip",
+        "sha256": "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b"
       }
     },
     "python": {
@@ -47,6 +55,10 @@
       "windows": {
         "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.13.18%2B20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
         "sha256": "2e0fed09d48989f64c9305da9ff2d37a41c0d13ab2aa6283405b2b620dfbf805"
+      },
+      "macos": {
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.13.18%2B20261110-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "7a2384641584ab9984221fcb0fc9265df465922af71be71410529e2a9c3f0540"
       }
     }
   },
@@ -62,6 +74,11 @@
         "file": "capstone-5.0.9-py3-none-win_amd64.whl",
         "url": "https://files.pythonhosted.org/packages/50/e6/6f06fdb6a9ed32b2f7cd9c036b92d5324112c3ef7080f2c71efc367d40dd/capstone-5.0.9-py3-none-win_amd64.whl",
         "sha256": "732cedbbb56d42e723f14d7af6387f1454194a820b4b96b56d1e53f865ef85d0"
+      },
+      "macos": {
+        "file": "capstone-5.0.9-py3-none-macosx_11_0_arm64.whl",
+        "url": "https://files.pythonhosted.org/packages/42/9a/4eecfbc94961cda70301fd13de69042be1943bee456e37bc1369840601b1/capstone-5.0.9-py3-none-macosx_11_0_arm64.whl",
+        "sha256": "fc269c5082e17d7f9f265cd6980e2fdc6ab572df913951d76db0357e06b8001d"
       }
     },
     "pycryptodome": {
@@ -75,6 +92,11 @@
         "file": "pycryptodome-4.5.0-cp39-abi3-win_amd64.whl",
         "url": "https://files.pythonhosted.org/packages/61/04/471045179e76295f5da06e8d1f167054a360d418a90cd3218ed10f99975f/pycryptodome-4.5.0-cp39-abi3-win_amd64.whl",
         "sha256": "b05fed07d07d69c5205689293c3b71a21b8bb4c6f4bb964d1c2d24dfdf22433d"
+      },
+      "macos": {
+        "file": "pycryptodome-4.5.0-cp39-abi3-macosx_10_9_universal2.whl",
+        "url": "https://files.pythonhosted.org/packages/33/73/d1058461b29c5092cea78316a033918253223d8f64e928ba10b59e72a75b/pycryptodome-4.5.0-cp39-abi3-macosx_10_9_universal2.whl",
+        "sha256": "081af2cbd5d85ff282b0f22013b60bd87b7507d87790e0227e42050880adb1d4"
       }
     },
     "construct": {
@@ -149,13 +171,21 @@
       "version": "8.23.0",
       "licence": "curl",
       "url": "https://github.com/curl/curl/releases/download/curl-8_23_0/curl-8.23.0.tar.xz",
-      "sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5"
+      "sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
+      "targets": [
+        "linux",
+        "windows"
+      ]
     },
     "openssl": {
       "version": "3.6.5",
       "licence": "Apache-2.0",
       "url": "https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz",
-      "sha256": "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
+      "sha256": "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98",
+      "targets": [
+        "linux",
+        "windows"
+      ]
     },
     "libiconv": {
       "version": "1.18",
@@ -166,6 +196,26 @@
       "targets": [
         "windows"
       ]
+    },
+    "spirv_cross": {
+      "version": "vulkan-sdk-1.4.363.0",
+      "licence": "Apache-2.0",
+      "url": "https://github.com/KhronosGroup/SPIRV-Cross/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz",
+      "sha256": "f708982e88b763ef5b0394ed468fc2c3628f68cdab89f2e7a946cd628c04e721",
+      "pinned": "digest recorded at pin time",
+      "targets": [
+        "macos"
+      ]
+    },
+    "moltenvk": {
+      "version": "1.4.2",
+      "licence": "Apache-2.0",
+      "url": "https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar",
+      "sha256": "f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e",
+      "pinned": "upstream prebuilt release (universal); thinned to arm64 and re-signed when staged",
+      "targets": [
+        "macos"
+      ]
     }
   },
   "packaging": {
@@ -174,6 +224,25 @@
       "licence": "MIT",
       "url": "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
       "sha256": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+    }
+  },
+  "macos": {
+    "deployment_target": "14.0",
+    "architecture": "arm64",
+    "compiler": {
+      "kind": "apple-command-line-tools",
+      "why": "The Apple SDK (AppKit, Metal, Security and the system libraries) is not redistributable, so the compiler and SDK come from Apple's Command Line Tools; nothing else on the machine (Homebrew, Xcode) is consulted.",
+      "install": "xcode-select --install",
+      "minimum_clang": "15"
+    },
+    "redistribution": {
+      "cmake": "BSD-3-Clause",
+      "ninja": "Apache-2.0",
+      "python": "PSF-2.0 and bundled notices",
+      "moltenvk": "Apache-2.0",
+      "sdl2": "Zlib",
+      "glslang": "BSD-3/Apache-2.0/MIT per upstream",
+      "spirv_cross": "Apache-2.0"
     }
   }
 }

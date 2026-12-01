@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the runtime's third-party dependencies as static libraries with the staged Zig.
 
-  python scripts/build_runtime_deps.py --toolchain DIR --cache DIR --target linux|windows --prefix DIR [--work DIR]
+  python scripts/build_runtime_deps.py --toolchain DIR --cache DIR --target linux|windows|macos --prefix DIR [--work DIR]
 
 Sources are the pinned, SHA-256-verified archives in ci/toolchain/manifest.json
 (fetch them with `scripts/toolchain.py fetch --sources`). Every library is
@@ -16,7 +16,13 @@ machine's /usr/include), copied into a private include directory; glibc
 headers always come from Zig's own glibc 2.31 baseline. The build host supplies
 pkg-config and wayland-scanner to generate SDL2's Wayland protocol bindings.
 
-This runs on a Linux CI machine for both targets. It needs Perl and make for
+macOS (Apple Silicon, run on a Mac): the same pinned sources are built with the Command Line Tools
+clang named by the staged cmake/clang-macos.cmake, against the manifest's deployment target. SDL2,
+glslang, SPIRV-Tools and SPIRV-Cross are built here; MoltenVK is the pinned upstream release,
+thinned to arm64 and re-signed. libcurl and libiconv are the system's. The result is a prefix
+whose Mach-O files scripts/macos_bundle.py verifies.
+
+This runs on a Linux CI machine for the Linux and Windows targets. It needs Perl and make for
 OpenSSL and libiconv; those are build-machine tools, never shipped.
 """
 from __future__ import annotations
@@ -30,9 +36,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from toolchain import TARGETS, cached, load_manifest, manifest_digest, safe_extract, verify  # noqa: E402
+from toolchain import TARGETS, cached, source_targets, load_manifest, manifest_digest, safe_extract, verify  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+BUILD_TARGETS = sorted((*TARGETS, "macos"))
 LINUX_HEADER_SETS = ("X11", "pulse", "alsa", "libudev.h", "GL", "EGL", "KHR", "xkbcommon",
                      "wayland-client.h", "wayland-client-core.h", "wayland-client-protocol.h",
                      "wayland-cursor.h", "wayland-egl.h", "wayland-egl-core.h",
@@ -50,14 +57,14 @@ class Builder:
         verify(self.toolchain)
         self.cache = Path(cache)
         self.target = target
-        self.triple = TARGETS[target]
+        self.triple = TARGETS.get(target)
         self.prefix = Path(prefix).resolve()
         self.work = Path(work).resolve()
         self.manifest = load_manifest()
         exe = ".exe" if os.name == "nt" else ""
         self.cmake = self.toolchain / "cmake/bin" / f"cmake{exe}"
         self.ninja = self.toolchain / f"ninja{exe}"
-        self.toolchain_file = self.toolchain / "cmake" / f"zig-{target}.cmake"
+        self.toolchain_file = self.toolchain / "cmake" / ("clang-macos.cmake" if target == "macos" else f"zig-{target}.cmake")
         self.headers = None
         if target == "linux":
             self.headers = self.work / "system-headers"
@@ -70,6 +77,10 @@ class Builder:
                     raise ValueError(f"Missing build-machine header set {source}; install the Wayland, X11, OpenGL, EGL, xkbcommon, PulseAudio, ALSA and udev development headers")
                 (shutil.copytree if source.is_dir() else shutil.copy2)(source, self.headers / name)
         self.env = dict(os.environ)
+        if target == "macos":
+            # Only the staged tools and the system's: Homebrew's prefixes are not searched.
+            self.env["PATH"] = os.pathsep.join([str(self.toolchain / "cmake/bin"), str(self.toolchain), "/usr/bin", "/bin"])
+            self.triple = json.loads((self.toolchain / "toolchain.json").read_text())["targets"]["macos"]
         self.env["ZIG_GLOBAL_CACHE_DIR"] = str(self.work / "zig-cache")
         self.env["ZIG_LOCAL_CACHE_DIR"] = str(self.work / "zig-cache")
 
@@ -96,6 +107,9 @@ class Builder:
         # (Wayland, X11, ALSA, PulseAudio, udev) and never links them; only for it may
         # find_library see the build machine. Headers and glibc stay Zig's.
         roots = f"{self.prefix};/" if system_libraries else str(self.prefix)
+        if self.target == "macos":
+            # System frameworks live in the recorded SDK; Homebrew's prefix is never a root.
+            roots = f"{self.prefix};{json.loads((self.toolchain / 'toolchain.json').read_text())['prerequisite']['sdk']}"
         if system_libraries and Path("/usr/lib/x86_64-linux-gnu").is_dir():
             # Debian/Ubuntu keep them in the multiarch directory, which CMake
             # searches only when the compiler reports an architecture; Zig does not.
@@ -179,7 +193,68 @@ class Builder:
         if missing:
             raise ValueError("SDL2 was configured without required backends: " + ", ".join(missing))
 
+    def moltenvk(self):
+        """The pinned upstream release, thinned to arm64 and re-signed, with a driver description."""
+        archive = cached(self.cache, self.manifest["sources"]["moltenvk"]["sha256"])
+        destination = self.work / "src/moltenvk"
+        if not destination.exists():
+            safe_extract(archive, destination, strip_top=False)
+        found = sorted(destination.rglob("dynamic/dylib/macOS/libMoltenVK.dylib"))
+        if not found:
+            raise ValueError("The MoltenVK release does not contain dynamic/dylib/macOS/libMoltenVK.dylib")
+        lib = self.prefix / "lib"
+        lib.mkdir(parents=True, exist_ok=True)
+        target = lib / "libMoltenVK.dylib"
+        run(["lipo", found[0], "-thin", "arm64", "-output", target])
+        run(["install_name_tool", "-id", "@rpath/libMoltenVK.dylib", target])
+        run(["codesign", "--force", "--sign", "-", target])
+        icd = self.prefix / "share/vulkan/icd.d"
+        icd.mkdir(parents=True, exist_ok=True)
+        (icd / "MoltenVK_icd.json").write_text(json.dumps(
+            {"file_format_version": "1.0.0", "ICD": {"library_path": "../../../lib/libMoltenVK.dylib", "api_version": "1.4.0"}},
+            indent=2) + "\n")
+        notices = self.prefix / "share/licenses/moltenvk"
+        notices.mkdir(parents=True, exist_ok=True)
+        license_files = sorted(destination.rglob("MoltenVK/LICENSE"))
+        if license_files:
+            shutil.copy2(license_files[0], notices / "LICENSE")
+
+    def build_macos(self):
+        self.prefix.mkdir(parents=True, exist_ok=True)
+        self.cmake_project("vulkan_headers", ["-DVULKAN_HEADERS_ENABLE_TESTS=OFF", "-DVULKAN_HEADERS_ENABLE_MODULE=OFF"])
+        self.cmake_project("spirv_headers", ["-DSPIRV_HEADERS_ENABLE_TESTS=OFF"])
+        self.cmake_project("spirv_tools", ["-DSPIRV-Headers_SOURCE_DIR=" + str(self.source("spirv_headers")),
+                                           "-DSPIRV_SKIP_TESTS=ON", "-DSPIRV_SKIP_EXECUTABLES=ON",
+                                           "-DSPIRV_WERROR=OFF", "-DSPIRV_TOOLS_BUILD_STATIC=ON"])
+        self.drop_spirv_tools_shared()
+        self.cmake_project("glslang", ["-DENABLE_OPT=ON", "-DALLOW_EXTERNAL_SPIRV_TOOLS=ON", "-DGLSLANG_TESTS=OFF",
+                                       "-DENABLE_GLSLANG_BINARIES=OFF", "-DENABLE_HLSL=ON", "-DGLSLANG_ENABLE_INSTALL=ON"])
+        self.cmake_project("spirv_cross", ["-DSPIRV_CROSS_CLI=OFF", "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
+                                           "-DSPIRV_CROSS_SHARED=OFF", "-DSPIRV_CROSS_STATIC=ON"])
+        # SDL2 stays a dylib: the player and launcher load it from Frameworks/ beside them.
+        self.cmake_project("sdl2", ["-DSDL_SHARED=ON", "-DSDL_STATIC=OFF", "-DSDL_TEST=OFF",
+                                    "-DCMAKE_INSTALL_NAME_DIR=@rpath", "-DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON"])
+        self.moltenvk()
+        for path in (self.prefix / "lib").glob("*.dylib"):
+            run(["codesign", "--force", "--sign", "-", path])
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import macos_bundle
+        mac = self.manifest["macos"]
+        report = macos_bundle.verify(self.prefix, mac["deployment_target"])
+        identity = {"schema": 1, "platform": "macos-arm64", "target": "macos", "triple": self.triple,
+                    "deployment_target": mac["deployment_target"], "minimum_macos": report["minimum_macos"],
+                    "prerequisite": json.loads((self.toolchain / "toolchain.json").read_text())["prerequisite"],
+                    "manifest_sha256": manifest_digest(),
+                    "libraries": sorted(p.name for p in (self.prefix / "lib").glob("*.dylib")),
+                    "sources": {name: {"version": entry["version"], "sha256": entry["sha256"], "licence": entry["licence"]}
+                                for name, entry in self.manifest["sources"].items() if "macos" in source_targets(entry)},
+                    "redistribution": mac["redistribution"]}
+        (self.prefix / "deps.json").write_text(json.dumps(identity, indent=2) + "\n")
+        print(f"[deps] macos dependencies installed in {self.prefix}", flush=True)
+
     def build_all(self):
+        if self.target == "macos":
+            return self.build_macos()
         self.prefix.mkdir(parents=True, exist_ok=True)
         self.cmake_project("vulkan_headers", ["-DVULKAN_HEADERS_ENABLE_TESTS=OFF", "-DVULKAN_HEADERS_ENABLE_MODULE=OFF"])
         self.cmake_project("spirv_headers", ["-DSPIRV_HEADERS_ENABLE_TESTS=OFF"])
@@ -213,7 +288,7 @@ class Builder:
                     "manifest_sha256": manifest_digest(),
                     "sources": {name: {"version": entry["version"], "sha256": entry["sha256"], "licence": entry["licence"]}
                                 for name, entry in self.manifest["sources"].items()
-                                if self.target in entry.get("targets", ("linux", "windows"))}}
+                                if self.target in source_targets(entry)}}
         (self.prefix / "deps.json").write_text(json.dumps(identity, indent=2) + "\n")
         print(f"[deps] {self.target} dependencies installed in {self.prefix}", flush=True)
 
@@ -222,7 +297,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--toolchain", required=True)
     parser.add_argument("--cache", required=True)
-    parser.add_argument("--target", choices=sorted(TARGETS), required=True)
+    parser.add_argument("--target", choices=BUILD_TARGETS, required=True)
     parser.add_argument("--prefix", required=True)
     parser.add_argument("--work", help="Scratch directory (default: next to the prefix)")
     parser.add_argument("--system-headers", default="/usr/include")
