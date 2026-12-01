@@ -139,6 +139,7 @@ def pack(args):
     for path in (ROOT/'licenses').glob('*.txt'):
         copy(path,'licences/attributions/'+path.name)
     copy(ROOT/'cmake/RuntimeConsumer.cmake','cmake/RuntimeConsumer.cmake')
+    copy(ROOT/'cmake/RuntimeArchitecture.cmake','cmake/RuntimeArchitecture.cmake')
     copy(ROOT/'scripts/runtime_bundle.py','tools/runtime_bundle.py')
     if metadata.get('system')=='Darwin':copy(ROOT/'scripts/macos_bundle.py','tools/macos_bundle.py')
     if not metadata.get('toolchain') and metadata.get('system')!='Darwin':

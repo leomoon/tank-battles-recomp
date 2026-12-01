@@ -44,4 +44,58 @@ class RuntimeBundle(unittest.TestCase):
         self.manifest['files']['../outside']='hash';self.write()
         with self.assertRaises(ValueError):verify(self.root)
 
+
+class RuntimeArchitecture(unittest.TestCase):
+    """Execute the shipped CMake checks for all platforms on any CI host."""
+    def check_architecture(self, system, bundle, consumer, *, bits=8,
+                           slices="arm64", deployment="14.0", expected=True):
+        import shutil
+        import subprocess
+        cmake = shutil.which('cmake')
+        if not cmake:
+            self.fail('CMake is required for runtime consumer architecture checks')
+        module = Path(__file__).resolve().parents[1] / 'cmake/RuntimeArchitecture.cmake'
+        manifest = json.dumps({'build': {'architecture': bundle,
+                                        'deployment_target': '14.0', 'minimum_macos': '14.0'}})
+        with tempfile.TemporaryDirectory() as temp:
+            script = Path(temp) / 'check.cmake'
+            script.write_text(f'''cmake_minimum_required(VERSION 3.20)
+set(APPLE {'TRUE' if system == 'Darwin' else 'FALSE'})
+set(CMAKE_SIZEOF_VOID_P {bits})
+set(CMAKE_SYSTEM_PROCESSOR "{consumer}")
+set(CMAKE_OSX_ARCHITECTURES "{slices}")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "{deployment}")
+set(tb_manifest [==[{manifest}]==])
+include("{module.as_posix()}")
+''')
+            result = subprocess.run([cmake, '-P', str(script)], capture_output=True, text=True)
+        if expected:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('mismatch', result.stderr)
+
+    def test_linux_windows_x64_aliases(self):
+        for system in ('Linux', 'Windows'):
+            for bundle in ('x86_64', 'AMD64', 'amd64'):
+                for consumer in ('x86_64', 'AMD64', 'amd64'):
+                    with self.subTest(system=system, bundle=bundle, consumer=consumer):
+                        self.check_architecture(system, bundle, consumer)
+
+    def test_linux_windows_reject_incompatible_architecture(self):
+        for system in ('Linux', 'Windows'):
+            for bundle, consumer, bits in [('arm64', 'x86_64', 8), ('x86_64', 'arm64', 8),
+                                           ('arm64', 'arm64', 8), ('x86_64', 'x86_64', 4)]:
+                with self.subTest(system=system, bundle=bundle, consumer=consumer, bits=bits):
+                    self.check_architecture(system, bundle, consumer, bits=bits, expected=False)
+
+    def test_macos_native_arm64(self):
+        for bundle in ('arm64', 'aarch64'):
+            self.check_architecture('Darwin', bundle, 'arm64')
+
+    def test_macos_reject_intel_universal_and_old_deployment(self):
+        self.check_architecture('Darwin', 'x86_64', 'arm64', expected=False)
+        self.check_architecture('Darwin', 'arm64', 'arm64', slices='arm64;x86_64', expected=False)
+        self.check_architecture('Darwin', 'arm64', 'arm64', deployment='13.0', expected=False)
+
 if __name__=='__main__':unittest.main()
