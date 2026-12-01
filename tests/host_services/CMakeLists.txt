@@ -151,3 +151,13 @@ else()
 endif()
 add_test(NAME sysnet_peer_transport COMMAND sysnet_fixture)
 set_tests_properties(sysnet_peer_transport PROPERTIES TIMEOUT 15)
+
+# Exercise the paced loop's silent fallback with deterministic coarse sleeps.
+# Build this POSIX fixture on Linux too, to catch macOS timing regressions early.
+if(NOT WIN32)
+    add_executable(audio_no_device_clock_fixture audio_no_device_clock.c)
+    target_include_directories(audio_no_device_clock_fixture PRIVATE "${PORT_ROOT}")
+    target_compile_options(audio_no_device_clock_fixture PRIVATE -UNDEBUG)
+    add_test(NAME audio_no_device_clock COMMAND audio_no_device_clock_fixture)
+    set_tests_properties(audio_no_device_clock PROPERTIES TIMEOUT 10)
+endif()

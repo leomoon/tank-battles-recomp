@@ -68,7 +68,7 @@ static void* audio_mix_thread_func(void* arg)
 #ifdef TB_AUDIO_PACED
         /* Even a late wake just before the next deadline must give the guest
          * producer a chance to run before consuming its following block. */
-        if (last_mix && now-last_mix<CELL_AUDIO_BLOCK_SAMPLES*1000000000ull/CELL_AUDIO_SAMPLE_RATE/2) {
+        if (room>=0 && last_mix && now-last_mix<CELL_AUDIO_BLOCK_SAMPLES*1000000000ull/CELL_AUDIO_SAMPLE_RATE/2) {
             tb_host_sleep_us(1000);continue;
         }
 #endif
@@ -80,9 +80,10 @@ static void* audio_mix_thread_func(void* arg)
             const u64 due=start+blocks*CELL_AUDIO_BLOCK_SAMPLES*1000000000ull/CELL_AUDIO_SAMPLE_RATE;
             if (now<due) {tb_host_sleep_us(1000);continue;}
 #ifdef TB_AUDIO_PACED
-            /* A late wake must not be followed by back-to-back guest reads.
-             * Resume from now; never invent consumption for missed periods. */
-            if (now-due>CELL_AUDIO_BLOCK_SAMPLES*1000000000ull/CELL_AUDIO_SAMPLE_RATE)
+            /* A physical device must not trigger back-to-back guest reads.
+             * Without a device, retain the monotonic fallback clock and its
+             * bounded catch-up even when the host coalesces short sleeps. */
+            if (now-due>(room>=0 ? CELL_AUDIO_BLOCK_SAMPLES*1000000000ull/CELL_AUDIO_SAMPLE_RATE : 50000000ull))
 #else
             if (now-due>50000000ull)
 #endif
