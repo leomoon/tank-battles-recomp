@@ -6,9 +6,7 @@
 #include <stdexcept>
 namespace tb::rpcn::relay {
 namespace {
-[[noreturn]] void invalid() {
-    throw std::runtime_error("Invalid RPCN relay frame");
-}
+[[noreturn]] void invalid() { throw std::runtime_error("Invalid RPCN relay frame"); }
 struct Reader {
     std::span<const unsigned char> b;
     uint64_t num(size_t n) {
@@ -179,16 +177,20 @@ Bytes allocation_identity(const Allocation &a) {
     return b;
 }
 Bytes seal(const Allocation &a, bool upstream, const Frame &f) {
-    if (f.kind < 1 || f.kind > 8 || f.payload.size() > 1126)
+    Bytes plaintext;
+    if (f.kind == 3)
+        put(plaintext, f.route_generation, 8);
+    plaintext.insert(plaintext.end(), f.payload.begin(), f.payload.end());
+    if (f.kind < 1 || f.kind > 8 || plaintext.size() > 1126)
         invalid();
     Bytes b{'R', 'L', 'Y', '1', 1, f.kind};
-    put(b, f.payload.size(), 2);
+    put(b, plaintext.size(), 2);
     auto id = allocation_identity(a);
     b.insert(b.end(), id.begin(), id.end());
     put(b, f.seq, 8);
     put(b, f.member.id, 2);
     put(b, f.member.generation, 8);
-    auto data = crypt(a, upstream, true, b, f.payload);
+    auto data = crypt(a, upstream, true, b, plaintext);
     b.insert(b.end(), data.begin(), data.end());
     return b;
 }
@@ -210,6 +212,11 @@ Frame open(const Allocation &a, bool upstream, std::span<const unsigned char> b)
     auto data = r.take(n);
     auto tag = r.take(16);
     f.payload = crypt(a, upstream, false, b.first(58), data, tag);
+    if (f.kind == 3) {
+        Reader decoded{f.payload};
+        f.route_generation = decoded.num(8);
+        f.payload = {decoded.b.begin(), decoded.b.end()};
+    }
     return f;
 }
 bool ReplayWindow::accept(uint64_t n) {

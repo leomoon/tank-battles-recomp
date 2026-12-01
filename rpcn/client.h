@@ -18,6 +18,7 @@ struct Status {
     std::string endpoint;
     ConnectionError error = ConnectionError::none;
     uint16_t relay_capabilities = 0;
+    std::string peer_host{};
 };
 
 enum class AccountAction { sign_in, create, request_reset, reset_password };

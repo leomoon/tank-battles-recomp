@@ -20,15 +20,11 @@ namespace {
 #ifdef _WIN32
 using Socket = SOCKET;
 constexpr Socket invalid = INVALID_SOCKET;
-void close_socket(Socket s) {
-    closesocket(s);
-}
+void close_socket(Socket s) { closesocket(s); }
 #else
 using Socket = int;
 constexpr Socket invalid = -1;
-void close_socket(Socket s) {
-    close(s);
-}
+void close_socket(Socket s) { close(s); }
 #endif
 using Clock = std::chrono::steady_clock;
 struct Queue {
@@ -156,8 +152,18 @@ int32_t peer_queue_receive(void *buffer, uint32_t size, bool peek, PeerAddress &
     }
     return static_cast<int32_t>(count);
 }
-int64_t peer_queue_wake_socket() {
-    return static_cast<int64_t>(queue().reader);
+int64_t peer_queue_wake_socket() { return static_cast<int64_t>(queue().reader); }
+void peer_queue_discard(PeerAddress source) {
+    auto &q = queue();
+    std::lock_guard guard(q.mutex);
+    std::erase_if(q.packets, [&](const auto &p) {
+        if (p.source != source)
+            return false;
+        q.bytes -= p.payload.size();
+        return true;
+    });
+    if (q.packets.empty())
+        q.drain();
 }
 void peer_queue_clear() {
     auto &q = queue();

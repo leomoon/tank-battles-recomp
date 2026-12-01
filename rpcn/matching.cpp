@@ -574,7 +574,7 @@ bool pump_matching() {
     });
     pump_browser();
     for (const auto& packet:take_notifications()) {
-        if(packet.command>=0x7000){try{if(packet.command==0x7002)relay_revoked(packet.body);else if(packet.command==0x7000)relay_peer_ready(packet.body);else if(packet.command==0x7003)relay_peer_gone(packet.body);}catch(const std::exception&error){std::fprintf(stderr,"[rpcn-relay] %s\n",error.what());}continue;}
+        if(packet.command>=0x7000){try{if(packet.command==0x7002)relay_revoked(packet.body);else if(packet.command==0x7000)relay_peer_ready(packet.body);else if(packet.command==0x7001)relay_route_ack(packet.body);else if(packet.command==0x7003)relay_peer_gone(packet.body);}catch(const std::exception&error){std::fprintf(stderr,"[rpcn-relay] %s\n",error.what());}continue;}
         try {
             auto notice=room_notice(packet,identity.npid);
             auto ctx=std::find_if(contexts.begin(),contexts.end(),

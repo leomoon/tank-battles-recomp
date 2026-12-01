@@ -108,9 +108,12 @@ struct WssBinding::Impl {
         }
         if (b.size() < 36 || std::memcmp(b.data(), "RLD1", 4) ||
             member(std::span(b).subspan(14, 10)) != allocation.member ||
-            number(std::span(b).subspan(24, 8)) != 1 || number(std::span(b).subspan(32, 4)) != b.size() - 36)
+            number(std::span(b).subspan(32, 4)) != b.size() - 36)
             throw std::runtime_error("Invalid relay WSS datagram");
-        output.push_back({member(std::span(b).subspan(4, 10)), {b.begin() + 36, b.end()}});
+        output.push_back({member(std::span(b).subspan(4, 10)),
+                          {b.begin() + 36, b.end()},
+                          Clock::now(),
+                          number(std::span(b).subspan(24, 8))});
     }
 };
 WssBinding::WssBinding(Allocation a, std::string ca) : impl_(std::make_unique<Impl>(std::move(a))) {
@@ -167,14 +170,14 @@ WssBinding::WssBinding(Allocation a, std::string ca) : impl_(std::make_unique<Im
 }
 WssBinding::~WssBinding() = default;
 bool WssBinding::ready() const { return impl_->authenticated; }
-bool WssBinding::send(Member target, std::span<const unsigned char> payload) {
+bool WssBinding::send(Member target, std::span<const unsigned char> payload, uint64_t route_generation) {
     auto &i = *impl_;
     if (!ready() || payload.size() > 65507 || i.outgoing.size() >= 16)
         return false;
     Bytes b{'R', 'L', 'D', '1'};
     member(b, i.allocation.member);
     member(b, target);
-    put(b, 1, 8);
+    put(b, route_generation, 8);
     put(b, payload.size(), 4);
     b.insert(b.end(), payload.begin(), payload.end());
     i.outgoing.push_back({std::move(b), CURLWS_BINARY});

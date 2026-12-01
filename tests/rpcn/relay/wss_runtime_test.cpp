@@ -13,7 +13,7 @@ std::string ca;
 std::atomic<unsigned> refreshes = 0;
 } // namespace
 namespace tb::rpcn {
-Status status() { return {State::online, "FixturePlayer", 1, "fixture", ConnectionError::none, 2}; }
+Status status() { return {State::online, "FixturePlayer", 1, "fixture", ConnectionError::none, 3}; }
 Relationships relationships() {
     Relationships r;
     r.generation = 1;

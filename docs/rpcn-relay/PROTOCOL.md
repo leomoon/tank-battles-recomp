@@ -1,6 +1,6 @@
 # RPCN relay extension version 1
 
-Status: the local development server and player implement negotiated allocations and forced UDP relay gameplay, including a completed three-player public match. WSS and automatic selection remain pending; production has not been deployed. Server base: `leomoon/rpcn` commit `7a3c3c480d54d7b51a7a231655c778821097ee4e`. Client baseline: `59ceae5`. Check these pins when integrating; the specification does not enable the transport.
+Status: the local development server and player implement negotiated allocations and forced UDP relay gameplay, including a completed three-player public match. The WSS backend and player pass native TLS fixtures; automatic route selection is undergoing Step 10 gameplay and recovery validation. Production has not been deployed. Server base: `leomoon/rpcn` commit `7a3c3c480d54d7b51a7a231655c778821097ee4e`. Client baseline: `59ceae5`. Check these pins when integrating; the specification does not enable the transport.
 
 ## Compatibility and discovery
 
@@ -30,8 +30,8 @@ Reserve request IDs 0x7000 allocate, 0x7001 refresh, 0x7002 release and 0x7003 r
 | Release reply | empty success payload; repeated release by the same session is idempotent |
 | Route select request | allocation ID, epoch, target member identity, route generation, u8 route (1 direct, 2 relay); allocation transport binding determines UDP/WSS |
 | Route select reply | target member identity, route generation; receipt alone does not activate the guest |
-| Peer ready notification | own allocation ID, epoch, peer member identity, u64 route generation, u16-sized peer NPID (maximum 16 bytes); both peers authorized and bound |
-| Route acknowledgment notification | peer member identity, route generation, selected route; server commits only after matching selections by both members |
+| Peer ready notification | own allocation ID, epoch, peer member identity, u64 route generation, u16-sized peer NPID (maximum 16 bytes); both peers authorized; identity discovery is independent of relay binding, while relay route selection requires both bindings |
+| Route acknowledgment notification | recipient allocation ID and epoch, peer member identity, route generation, selected route; route 0 requests renegotiation, and routes 1/2 commit only after matching selections by both members |
 | Peer departed notification | recipient allocation ID, epoch, departed member identity; discard its routing/queued data and require a fresh handshake for a replacement generation |
 | Revoked notification | allocation ID, epoch, u8 reason (1 leave, 2 logout, 3 expiry, 4 room closed, 5 removed, 6 shutdown) |
 
@@ -45,7 +45,7 @@ Separate server fields are `relay_udp_bind`, `relay_udp_public_host`, `relay_udp
 
 ## UDP envelope
 
-Envelope: `"RLY1", u8(version=1), u8(type), u16(ciphertext length), allocation ID, epoch, u64(sequence), target member identity`, then ciphertext and a 16-byte ChaCha20-Poly1305 tag. Authenticate the entire header as associated data. Types: 1 bind, 2 bind acknowledgment, 3 data, 4 ping, 5 pong, 6 challenge, 7 challenge response, 8 close. Fixed header size is 58 bytes; outer payload maximum starts at 1200 bytes, leaving 1126 bytes for encrypted content. Nonce is the direction's four-byte prefix followed by the sequence encoded little-endian. Replacing allocation keys is mandatory before counter reuse/exhaustion. A replay window permits bounded reordering. The server re-encrypts under the destination allocation key and puts the authenticated original sender member identity in the target/sender slot on downstream packets.
+Envelope: `"RLY1", u8(version=1), u8(type), u16(ciphertext length), allocation ID, epoch, u64(sequence), target member identity`, then ciphertext and a 16-byte ChaCha20-Poly1305 tag. Authenticate the entire header as associated data. Types: 1 bind, 2 bind acknowledgment, 3 data, 4 ping, 5 pong, 6 challenge, 7 challenge response, 8 close. Fixed header size is 58 bytes; outer payload maximum starts at 1200 bytes, leaving 1126 bytes for encrypted content. DATA plaintext starts with an authenticated u64 route generation, leaving 1118 bytes for the guest datagram. Nonce is the direction's four-byte prefix followed by the sequence encoded little-endian. Replacing allocation keys is mandatory before counter reuse/exhaustion. A replay window permits bounded reordering. The server re-encrypts under the destination allocation key and puts the authenticated original sender member identity in the target/sender slot on downstream packets.
 
 Bind/challenge bodies contain a random 16-byte challenge. Echoes prove return reachability before forwarding. Control target identity is zero; data targets a current room member. Never update a source endpoint before authentication and challenge validation. Fragmentation is not defined yet: reject guest packets exceeding the negotiated UDP limit until Step 7 measures and specifies bounded reassembly, or select WSS once implemented. Never silently truncate a guest datagram.
 
@@ -78,3 +78,11 @@ Step 8 verifies the server backend using isolated sockets. Secure player WSS con
 The player bounds fragment reassembly to 65,543 bytes, preserves empty datagrams, handles interleaved ping/pong frames and uses a 16-message queue with a one-second age limit. A disconnected stream requests a fresh allocation ticket before reconnecting, with at most two reconnect attempts per allocation. Room, login and server changes cancel the transport and guest queue. The shared per-pair logical address remains the source returned to the guest. Automatic direct-versus-relay route agreement is still Step 10.
 
 Linux native fixtures validate the player against both a TLS fault fixture and the actual Rust backend behind a TLS proxy. The macOS dependency recipe now includes pinned curl/OpenSSL, with system certificate trust preserved. Windows/macOS packaged fixture execution remains a required Step 13 check; Linux execution does not establish those platform results.
+
+## Route agreement and recovery
+
+Direct and relay candidates use independent bidirectional peer handshakes. The player prefers a verified direct path and gives it a 1.5-second head start before proposing a ready relay path. Both members must select the same route and generation over authenticated RPCN control before gameplay uses it. Route acknowledgments include the recipient allocation epoch. Conflicts trigger a new generation, and repeated proposals recover dropped notifications. Candidate handshake packets use generation zero; gameplay requires the committed generation.
+
+The guest keeps the same logical address across route changes. Direct packets are translated at the adapter boundary, and relay datagrams retain their authenticated member identity. Each peer has an eight-second initial setup deadline. Retired route packets and queued data fail generation checks. An immediate direct send failure starts recovery and admits traffic to a bounded queue, with a one-second maximum age, while a replacement route is agreed. It does not expose the first native send error as a completed peer disconnection. Unrecoverable transport or allocation failure clears the queue and identity.
+
+Local multi-process fixtures bind distinct loopback addresses through the developer-only `TB_RPCN_PEER_BIND_IP` setting. Each can then use port 3658, matching stock RPCN's same-NAT port assumption. `TB_TEST_BLOCK_DIRECT_FILE` belongs only to the test preload driver and can interrupt direct sends without changing host networking. These fixtures do not establish real cross-network NAT compatibility; that remains a Step 14 check.

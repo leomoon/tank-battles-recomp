@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 /* Each fixture still accepts normal input, but a shared physical controller
  * must operate only the focused test window. SDL deliberately supports
@@ -76,7 +77,9 @@ ssize_t sendto(int fd, const void *data, size_t size, int flags, const struct so
                socklen_t length) {
     ssize_t (*real)(int, const void *, size_t, int, const struct sockaddr *, socklen_t) =
         dlsym(RTLD_NEXT, "sendto");
-    if (getenv("TB_TEST_INPUT_FILE") && to && length >= sizeof(struct sockaddr_in) &&
+    const char *block_file=getenv("TB_TEST_BLOCK_DIRECT_FILE");
+    const int blocked=!getenv("TB_TEST_ALLOW_DIRECT") || (block_file && access(block_file,F_OK)==0);
+    if (getenv("TB_TEST_INPUT_FILE") && blocked && to && length >= sizeof(struct sockaddr_in) &&
         to->sa_family == AF_INET) {
         const struct sockaddr_in *address = (const struct sockaddr_in *)to;
         if (ntohl(address->sin_addr.s_addr) != 0x7f000002 || ntohs(address->sin_port) != 3657) {

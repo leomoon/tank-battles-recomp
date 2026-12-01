@@ -70,6 +70,12 @@ void reordered_handshake() {
 }
 
 int main() {
+    { // A relay-only session must not depend on discovery DNS or an IPv4 control endpoint.
+        tb::rpcn::PeerUdp no_discovery("RelayOnly",99,"not-resolved.invalid",0,"127.0.0.1",0);
+        assert(no_discovery.usable() && no_discovery.local().port && !no_discovery.mapped().port);
+        assert(no_discovery.pump().empty());
+    }
+
     reordered_handshake();
     PeerUdp first("PeerAlpha",1,"127.0.0.1",9,"127.0.0.1",0);
     PeerUdp second("PeerBeta",2,"127.0.0.1",9,"127.0.0.1",0);

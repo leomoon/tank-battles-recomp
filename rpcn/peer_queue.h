@@ -11,4 +11,5 @@ int32_t peer_queue_receive(void *, uint32_t, bool peek, PeerAddress &,
                            std::optional<PeerAddress> connected = {});
 int64_t peer_queue_wake_socket();
 void peer_queue_clear();
+void peer_queue_discard(PeerAddress);
 } // namespace tb::rpcn

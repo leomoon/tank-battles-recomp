@@ -39,6 +39,7 @@ struct Frame {
     uint64_t seq = 0;
     Member member;
     Bytes payload;
+    uint64_t route_generation = 1;
 };
 uint16_t greeting(std::span<const unsigned char>, bool negotiated);
 Endpoints endpoints(std::span<const unsigned char>);

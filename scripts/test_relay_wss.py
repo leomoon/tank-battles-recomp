@@ -49,10 +49,11 @@ def frame(body, opcode=2, final=True):
     return head + body
 
 
-def allocation(url):
+def allocation(url, udp=False):
     string = lambda value: struct.pack('<H', len(value)) + value.encode()
-    return (b'\0' + b'a' * 16 + b'b' * 16 + struct.pack('<QHQIIHHH', 1, 1, 1, 60, 65507, 1200, 2, 2)
-            + string('') + struct.pack('<H', 0) + string(url) + b'k' * 64 + b'p' * 8
+    flags = 3 if udp else 2
+    return (b'\0' + b'a' * 16 + b'b' * 16 + struct.pack('<QHQIIHHH', 1, 1, 1, 60, 65507, 1200, flags, flags)
+            + string('127.0.0.1' if udp else '') + struct.pack('<H', 9 if udp else 0) + string(url) + b'k' * 64 + b'p' * 8
             + struct.pack('<H', 32) + b't' * 32)
 
 
@@ -143,7 +144,7 @@ def main():
                 thread.start()
                 hostname = '127.0.0.1' if mode == 'wrong-host' else 'localhost'
                 reply = root / 'allocation.bin'
-                reply.write_bytes(allocation(f'wss://{hostname}:{port}/custom-relay'))
+                reply.write_bytes(allocation(f'wss://{hostname}:{port}/custom-relay', udp=mode == 'reconnect'))
                 ca = root / ('wrong.pem' if mode == 'wrong-ca' else 'good.pem')
                 result = subprocess.run([args.runtime_runner if mode == 'reconnect' else args.runner, str(reply), str(ca)], capture_output=True, text=True, timeout=10)
                 thread.join(timeout=10)

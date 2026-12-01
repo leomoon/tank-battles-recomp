@@ -328,6 +328,7 @@ CURLcode relay_alpn(CURL*,void* context,void*) {
 class Connection {
 public:
     uint16_t relay_flags=0;
+    std::string peer_host;
     Connection(const Profile& profile, WorkerStopToken stop) : stop_(stop) {
         handle_.reset(curl_easy_init());
         if (!handle_) throw std::runtime_error("Could not allocate RPCN TLS connection");
@@ -373,6 +374,8 @@ public:
         }
 #endif
         require_ok(curl_easy_perform(easy));
+        char *remote_ip=nullptr;require_ok(curl_easy_getinfo(easy,CURLINFO_PRIMARY_IP,&remote_ip));
+        if(remote_ip)peer_host=remote_ip;
         const auto hello = receive(Clock::now() + 5s);
         if (hello.type != Packet::server_info || hello.command || hello.id)
             throw std::runtime_error("Invalid RPCN greeting");
@@ -660,9 +663,9 @@ Login connect_and_login(const Profile& profile, const WorkerStopToken& stop) {
 }
 
 void set_status(State state, std::string npid = {}, uint64_t user_id = 0, std::string endpoint = {},
-                ConnectionError error = ConnectionError::none, uint16_t relay_flags=0) {
+                ConnectionError error = ConnectionError::none, uint16_t relay_flags=0, std::string peer_host={}) {
     std::lock_guard guard(state_lock);
-    session_status = {state, std::move(npid), user_id, std::move(endpoint), error, relay_flags};
+    session_status = {state, std::move(npid), user_id, std::move(endpoint), error, relay_flags, std::move(peer_host)};
     if (state == State::offline) {
         for (auto& pending : requests) pending.completion.set_value({});
         requests.clear();
@@ -679,7 +682,7 @@ bool launch_worker(const Profile& profile) {
             auto failure = ConnectionError::none;
             try {
                 auto [connection, user_id] = connect_and_login(profile, stop);
-                set_status(State::online, profile.npid, user_id, profile.endpoint, ConnectionError::none, connection->relay_flags);
+                set_status(State::online, profile.npid, user_id, profile.endpoint, ConnectionError::none, connection->relay_flags, connection->peer_host);
                 fprintf(stderr, "[rpcn] Signed in to %s as %s\n", profile.endpoint.c_str(), profile.npid.c_str());
                 connection->serve();
             } catch (const std::exception& error) {

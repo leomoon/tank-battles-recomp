@@ -40,3 +40,11 @@ systemctl --user stop rpcn-relay-local
 ```
 
 The native socket/handshake/TLS/queue suite is available through `ctest --test-dir /tmp/rpcn-relay-checks --output-on-failure` after configuring and building `tests/rpcn` there. `python3 scripts/test_relay_input.py` separately verifies focused physical controls and targeted background injection without requiring a physical controller.
+
+## Mixed routes and recovery
+
+The gameplay helper accepts `--routes A=auto,B=udp,C=auto` for a three-player public room. It binds the peer sockets to separate loopback addresses, permits ordinary direct UDP for automatic peers and keeps forced peers behind the test direct-traffic blocker. All windows remain ungrouped and physical controller input stays confined to the focused fixture window.
+
+Creating `A.block-direct` inside the fixture directory blocks A's direct sends while its connected relay socket keeps working. Remove that file to restore direct sends. Use this only during controlled testing: the current gameplay must recover through a new route generation, retain its logical peer address and avoid a disconnection callback. The native `relay_route_runtime` fixture covers immediate send failure and stale packets; `relay_remote_recovery` covers a remote generation change after an established session has exceeded the initial setup deadline.
+
+Restarting the fixture server deliberately disconnects the RPCN control sessions. Announce this before doing it and never classify a simultaneous menu or map-transition failure as independent evidence. No network fault injection should run while the user is manually checking rematches or level changes.

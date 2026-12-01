@@ -9,6 +9,7 @@ struct Datagram {
     Member sender;
     Bytes payload;
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
+    uint64_t route_generation = 1;
 };
 // Owned and pumped by one worker. This socket is never handed to sysNet.
 class UdpBinding {
@@ -20,7 +21,7 @@ class UdpBinding {
     ~UdpBinding();
     UdpBinding(const UdpBinding &) = delete;
     bool ready() const;
-    bool send(Member, std::span<const unsigned char>);
+    bool send(Member, std::span<const unsigned char>, uint64_t route_generation = 1);
     std::vector<Datagram> pump();
 };
 class WssBinding {
@@ -32,13 +33,28 @@ class WssBinding {
     ~WssBinding();
     WssBinding(const WssBinding &) = delete;
     bool ready() const;
-    bool send(Member, std::span<const unsigned char>);
+    bool send(Member, std::span<const unsigned char>, uint64_t route_generation = 1);
     std::vector<Datagram> pump();
 };
 } // namespace tb::rpcn::relay
 namespace tb::rpcn {
+struct RelayRouteInfo {
+    PeerAddress logical{};
+    uint8_t route = 0;
+    uint32_t latency = 0;
+};
+using RelayDirectSender = int32_t (*)(const void *, uint32_t, PeerAddress, uint64_t);
 #ifdef TB_RPCN_RELAY_OPENSSL
 bool relay_forced();
+bool relay_enabled();
+void relay_route_ack(std::span<const unsigned char>);
+void relay_begin_peer(const std::string &);
+void relay_suspend_peer(const std::string &);
+void relay_candidate(const std::string &, PeerAddress, bool, uint32_t);
+RelayRouteInfo relay_route_info(const std::string &);
+void relay_set_direct_sender(RelayDirectSender);
+bool relay_direct_current(PeerAddress, uint64_t);
+void relay_ingest(PeerAddress, std::span<const unsigned char>);
 void relay_peer_ready(std::span<const unsigned char>);
 void relay_peer_gone(std::span<const unsigned char>);
 std::vector<std::string> relay_take_departed();
@@ -56,6 +72,15 @@ int32_t relay_send(const void *, uint32_t, PeerAddress);
 std::optional<PeerAddress> relay_install_peer(std::string, relay::Member);
 void relay_revoked(std::span<const unsigned char> body);
 #else
+inline bool relay_enabled() { return false; }
+inline void relay_route_ack(std::span<const unsigned char>) {}
+inline void relay_begin_peer(const std::string &) {}
+inline void relay_suspend_peer(const std::string &) {}
+inline void relay_candidate(const std::string &, PeerAddress, bool, uint32_t) {}
+inline RelayRouteInfo relay_route_info(const std::string &) { return {}; }
+inline void relay_set_direct_sender(RelayDirectSender) {}
+inline bool relay_direct_current(PeerAddress, uint64_t) { return false; }
+inline void relay_ingest(PeerAddress, std::span<const unsigned char>) {}
 inline bool relay_forced() { return false; }
 inline void relay_peer_ready(std::span<const unsigned char>) {}
 inline void relay_peer_gone(std::span<const unsigned char>) {}
