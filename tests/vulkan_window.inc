@@ -127,6 +127,36 @@ int main(void)
     assert(extent_changes > 0);
     puts("PASS: real window presents the textured scene and follows resizes");
 
+    /* Borderless fullscreen (the production F11 / Cmd+F path) and back. */
+    assert(SDL_SetWindowFullscreen(s_vk.window, SDL_WINDOW_FULLSCREEN_DESKTOP) == 0);
+    tb_win_pump(1500);
+    tb_win_present(target);
+    tb_win_pump(100);
+    tb_win_present(target);
+    tb_win_check_extent("fullscreen");
+    assert(SDL_GetWindowFlags(s_vk.window) & SDL_WINDOW_FULLSCREEN_DESKTOP);
+    assert(rsx_vulkan_backend_presented_center() == 0xffff0000u);
+    assert(SDL_SetWindowFullscreen(s_vk.window, 0) == 0);
+    tb_win_pump(1500);
+    tb_win_present(target);
+    tb_win_pump(100);
+    tb_win_present(target);
+    tb_win_check_extent("windowed again");
+    assert(!(SDL_GetWindowFlags(s_vk.window) & SDL_WINDOW_FULLSCREEN_DESKTOP));
+    puts("PASS: borderless fullscreen and back keep presenting at the drawable size");
+
+    /* Minimized: presenting is skipped without error; restoring recreates the swapchain. */
+    SDL_MinimizeWindow(s_vk.window);
+    tb_win_pump(1000);
+    tb_win_present(target);
+    SDL_RestoreWindow(s_vk.window);
+    tb_win_pump(1500);
+    tb_win_present(target);
+    tb_win_pump(100);
+    tb_win_present(target);
+    tb_win_check_extent("restored");
+    puts("PASS: minimize and restore keep the swapchain usable");
+
     vk_eng_texture_release(NULL, texture);
     vk_eng_color_target_release(NULL, target);
     vk_eng_pipeline_release(NULL, pipeline);
