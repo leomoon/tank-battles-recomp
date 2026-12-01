@@ -159,7 +159,7 @@ std::vector<Datagram> UdpBinding::pump() {
     if (!i.resolved)
         return result;
     auto now = Clock::now();
-    if (i.bound && now - i.heard > std::chrono::seconds(2)) {
+    if (i.bound && now - i.heard > std::chrono::seconds(15)) {
         i.bound = false;
         i.next = now;
     }

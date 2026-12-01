@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <thread>
 using namespace tb::rpcn::relay;
 int main(int argc, char **argv) {
     Routes routes;
@@ -75,6 +76,14 @@ int main(int argc, char **argv) {
         while (!binding.ready() && std::chrono::steady_clock::now() < deadline)
             binding.pump();
         assert(binding.ready());
+        // Lobby traffic can be silent until the five-second keepalive. Do not
+        // invalidate a healthy binding and spuriously switch the whole allocation to WSS.
+        const auto idle_until=std::chrono::steady_clock::now()+std::chrono::seconds(6);
+        while(std::chrono::steady_clock::now()<idle_until) {
+            binding.pump();
+            assert(binding.ready());
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
     }
     std::cout << "PASS: relay wire authentication, replay window and binding\n";
 }
