@@ -123,6 +123,25 @@ static int native_filter(const void* packet, uint32_t size, const uint8_t ip[4],
     return 1;
 }
 static void native_close(void) { ++native_closed; }
+static char queued_bytes[65536];
+static uint32_t queued_size;
+static uint8_t queued_ip[4];
+static uint16_t queued_port;
+static int queued;
+static host_socket_t queue_reader=HOST_INVALID_SOCKET,queue_writer=HOST_INVALID_SOCKET;
+static void queue_open(void){
+    struct sockaddr_in address={0};address.sin_family=AF_INET;address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    queue_reader=socket(AF_INET,SOCK_DGRAM,0);queue_writer=socket(AF_INET,SOCK_DGRAM,0);assert(bind(queue_reader,(struct sockaddr*)&address,sizeof(address))==0);
+    socklen_t length=sizeof(address);assert(getsockname(queue_reader,(struct sockaddr*)&address,&length)==0);assert(connect(queue_writer,(struct sockaddr*)&address,sizeof(address))==0);set_nonblocking(queue_reader,1);queued=0;
+}
+static int64_t queue_wake(void){return (int64_t)queue_reader;}
+static void queue_enqueue(const void*data,uint32_t size,const uint8_t ip[4],uint16_t port){assert(!queued);memcpy(queued_bytes,data,size);queued_size=size;memcpy(queued_ip,ip,4);queued_port=port;queued=1;assert(send(queue_writer,"x",1,0)==1);}
+static int32_t queue_receive(void*data,uint32_t size,int peek,uint8_t ip[4],uint16_t*port,const uint8_t*peer,uint16_t peer_port){
+    if(!queued)return NP_PEER_WOULD_BLOCK;
+    if(peer&&(memcmp(peer,queued_ip,4)||peer_port!=queued_port)){queued=0;char token;recv(queue_reader,&token,1,0);return NP_PEER_WOULD_BLOCK;}
+    uint32_t n=size<queued_size?size:queued_size;memcpy(data,queued_bytes,n);memcpy(ip,queued_ip,4);*port=queued_port;
+    if(!peek){queued=0;char token;assert(recv(queue_reader,&token,1,0)==1);}return (int32_t)n;
+}
 static int32_t routed_error;
 static unsigned routed_packets;
 static int32_t native_send(const void* bytes,uint32_t size,const uint8_t ip[4],uint16_t port){
@@ -145,9 +164,10 @@ static void* delayed_abort(void* argument)
 
 static void test_native_transport(void)
 {
-    static const np_peer_transport transport = {NP_PEER_TRANSPORT_ABI, take_native_socket, native_filter, native_close, native_send, NULL};
+    static const np_peer_transport transport = {NP_PEER_TRANSPORT_ABI, take_native_socket, native_filter, native_close, native_send, NULL, queue_receive, queue_enqueue, queue_wake};
     np_set_peer_transport(&transport);
     for (unsigned finalizing = 0; finalizing < 2; ++finalizing) {
+        queue_open();
         struct sockaddr_in local = {0};
         local.sin_family = AF_INET;
         local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -202,7 +222,16 @@ static void test_native_transport(void)
         routed_error=NP_PEER_WOULD_BLOCK;assert((uint32_t)call("send",guest,BUF,5,0,0,0)==(SYS_NET_RET_BASE|SYS_NET_EWOULDBLOCK));
         routed_error=NP_PEER_TOO_LARGE;assert((uint32_t)call("sendto",guest,BUF,5,0,ADDR_A,16)==(SYS_NET_RET_BASE|SYS_NET_EMSGSIZE));
         routed_error=NP_PEER_UNREACHABLE;assert((uint32_t)call("send",guest,BUF,5,0,0,0)==(SYS_NET_RET_BASE|SYS_NET_EHOSTUNREACH));
-        routed_error=0;assert(C3("connect",guest,ADDR_B,16)==0);
+        routed_error=0;
+        const uint8_t logical_ip[4]={198,18,0,16};queue_enqueue("relay",5,logical_ip,3658);
+        vm_write32(POLLFD,guest);vm_write16(POLLFD+4,SYS_NET_POLLIN);vm_write16(POLLFD+6,0);
+        assert(C3("socketpoll",POLLFD,1,1000)==1);assert(vm_read16(POLLFD+6)&SYS_NET_POLLIN);
+        memset(vm_base+RSET,0,128);vm_write32(RSET+(guest/32)*4,1u<<(guest%32));vm_write64(TV,0);vm_write64(TV+8,100000);
+        assert(call("socketselect",guest+1,RSET,0,0,TV,0)==1);assert(vm_read32(RSET+(guest/32)*4)&(1u<<(guest%32)));
+        assert(call("recvfrom",guest,BUF,3,SYS_NET_MSG_PEEK,ADDR_A,LEN)==3);assert(!memcmp(vm_base+BUF,"rel",3));
+        assert(call("recv",guest,BUF,64,0,0,0)==5);assert(!memcmp(vm_base+BUF,"relay",5));
+        queue_enqueue("",0,logical_ip,3658);assert(call("recv",guest,BUF,64,0,0,0)==0);
+        assert(C3("connect",guest,ADDR_B,16)==0);
         vm_write32(OPT, 0);
         assert(C5("setsockopt", guest, SYS_NET_SOL_SOCKET, SYS_NET_SO_NBIO, OPT, 4) == 0);
         vm_write32(OPT, 750);
@@ -229,6 +258,7 @@ static void test_native_transport(void)
         else assert(C1("socketclose", guest) == 0);
         assert(native_closed == finalizing + 1 && s_p2p_dgram == -1 && !s_sender);
         assert(!s_sockets[guest].in_use);
+        host_closesocket(queue_reader);host_closesocket(queue_writer);queue_reader=queue_writer=HOST_INVALID_SOCKET;
     }
     np_set_peer_transport(NULL);
 }

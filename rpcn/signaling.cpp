@@ -1,5 +1,6 @@
 #include "signaling.h"
 #include "relay_transport.h"
+#include "peer_queue.h"
 #include "external/ps3recomp/libs/network/np_peer_transport.h"
 #include "matching_data.h"
 #include "peer_udp.h"
@@ -193,7 +194,7 @@ template<Op op> void handler(ppu_context* c) {
 }
 }
 void reset_signaling() {
-    std::lock_guard guard(lock);contexts.clear();connections.clear();callbacks.clear();udp.reset();
+    std::lock_guard guard(lock);contexts.clear();connections.clear();callbacks.clear();udp.reset();peer_queue_clear();
 }
 void pump_signaling() {
     using namespace std::chrono_literals;
@@ -271,6 +272,7 @@ void register_signaling() {
         [] {
             std::lock_guard guard(lock);
             if (udp) udp->socket_closed();
+            relay_reset();peer_queue_clear();
             for (auto& [id,connection]:connections) {
                 connection.endpoint={};
                 if (connection.status) {
@@ -283,7 +285,15 @@ void register_signaling() {
             PeerAddress destination;std::copy_n(ip,4,destination.ip.begin());destination.port=port;
             return relay_send(data,len,destination);
         },
-        [](const uint8_t ip[4],uint16_t)->int {return ip[0]==198&&(ip[1]==18||ip[1]==19);}
+        [](const uint8_t ip[4],uint16_t)->int {return ip[0]==198&&(ip[1]==18||ip[1]==19);},
+        [](void* data,uint32_t len,int peek,uint8_t ip[4],uint16_t* port,const uint8_t* connected,uint16_t connected_port)->int32_t {
+            PeerAddress source;std::optional<PeerAddress> filter;
+            if(connected){PeerAddress peer;std::copy_n(connected,4,peer.ip.begin());peer.port=connected_port;filter=peer;}
+            auto result=peer_queue_receive(data,len,peek!=0,source,filter);
+            if(result>=0){std::copy(source.ip.begin(),source.ip.end(),ip);*port=source.port;}return result;
+        },
+        [](const void* data,uint32_t len,const uint8_t ip[4],uint16_t port){PeerAddress source;std::copy_n(ip,4,source.ip.begin());source.port=port;peer_queue_push(source,{static_cast<const unsigned char*>(data),len});},
+        []()->int64_t{return peer_queue_wake_socket();}
     };
     np_set_peer_transport(&transport);
     struct Binding {const char* name;tank_battles_override_fn handler;};

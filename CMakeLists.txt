@@ -370,6 +370,7 @@ set(TB_HOST_SOURCES
     rpcn/matching_room.cpp
     rpcn/signaling.cpp
     rpcn/peer_udp.cpp
+    rpcn/peer_queue.cpp
     offline_network_probe.cpp
     entitlement_edat.c
     asset_probe.cpp

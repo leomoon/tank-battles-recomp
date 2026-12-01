@@ -1,4 +1,5 @@
 #include "peer_udp.h"
+#include "peer_queue.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -237,7 +238,7 @@ std::vector<PeerEvent> PeerUdp::pump() {
                                     reinterpret_cast<sockaddr*>(&from),&size);
         if (received<0) break;
         const auto source=endpoint(from);
-        impl->consume(packet.data(),static_cast<uint32_t>(received),source);
+        if(!impl->consume(packet.data(),static_cast<uint32_t>(received),source))peer_queue_push(source,{packet.data(),static_cast<size_t>(received)});
     }
     std::vector<PeerEvent> events;
     events.swap(impl->events);

@@ -714,7 +714,9 @@ int32_t sys_net_bnet_recv(int32_t s, void* buf, uint32_t len, int32_t flags)
  * join the thread before that receiver closes its own socket. */
 static int32_t wait_peer_receive(net_socket_slot* slot, int32_t flags, uint64_t deadline)
 {
-    host_pollfd pollfd = { slot->host_fd, POLLIN, 0 };
+    host_pollfd descriptors[2] = {{slot->host_fd,POLLIN,0},{HOST_INVALID_SOCKET,POLLIN,0}};
+    unsigned count=1;
+    if(s_peer_transport->wake_socket){int64_t wake=s_peer_transport->wake_socket();if(wake>=0){descriptors[1].fd=(host_socket_t)wake;count=2;}}
     for (;;) {
         if (atomic_exchange(&slot->abort_receive, 0)) return fail(SYS_NET_EINTR);
         if (slot->nonblocking) return 0;
@@ -724,7 +726,7 @@ static int32_t wait_peer_receive(net_socket_slot* slot, int32_t flags, uint64_t 
             if (now >= deadline) return fail(SYS_NET_EWOULDBLOCK);
             if (deadline - now < (uint64_t)wait_ms) wait_ms = (int)(deadline - now);
         }
-        const int ready = host_poll(&pollfd, 1, wait_ms);
+        const int ready = host_poll(descriptors,count,wait_ms);
         if (ready < 0) return host_fail();
         if (ready > 0) return atomic_exchange(&slot->abort_receive, 0) ? fail(SYS_NET_EINTR) : 0;
         if (!wait_ms) return fail(SYS_NET_EWOULDBLOCK);
@@ -742,26 +744,39 @@ int32_t sys_net_bnet_recvfrom(int32_t s, void* buf, uint32_t len, int32_t flags,
     if (len && !buf) return fail(SYS_NET_EFAULT);
     net_socket_slot* slot = &s_sockets[s];
     const int native_transport = uses_native_peer_udp(s);
+    const int decoded_queue=native_transport && s_peer_transport->receive && s_peer_transport->enqueue;
     const uint64_t deadline = native_transport && slot->receive_timeout_ms
         ? GetTickCount64() + slot->receive_timeout_ms : 0;
 
     /* psnr's own packets (probe replies, peers' punches) are consumed here;
      * the title only ever sees its own traffic. */
     do {
+        if(decoded_queue){
+            if(atomic_exchange(&slot->abort_receive,0))return fail(SYS_NET_EINTR);
+            uint8_t ip[4];uint16_t port=0;
+            n=s_peer_transport->receive(GUEST_PTR(EA(buf),void*),len,(flags&SYS_NET_MSG_PEEK)!=0,ip,&port,
+                slot->native_connected?(const uint8_t*)&slot->native_peer.sin_addr:NULL,ntohs(slot->native_peer.sin_port));
+            if(n>=0){memset(&a,0,sizeof(a));a.sin_family=AF_INET;memcpy(&a.sin_addr,ip,4);a.sin_port=htons(port);break;}
+            if(n!=NP_PEER_WOULD_BLOCK)return native_peer_result(n);
+        }
         if (native_transport) {
             const int32_t ready = wait_peer_receive(slot, flags, deadline);
             if (ready) return ready;
         } else if (would_block(s, flags, POLLIN)) return fail(SYS_NET_EWOULDBLOCK);
+        if(decoded_queue){
+            host_pollfd physical={slot->host_fd,POLLIN,0};
+            if(host_poll(&physical,1,0)<=0){if(slot->nonblocking||(flags&SYS_NET_MSG_DONTWAIT))return fail(SYS_NET_EWOULDBLOCK);continue;}
+        }
         memset(&a, 0, sizeof(a));
         alen = sizeof(a);
         n = recvfrom(s_sockets[s].host_fd, native_transport ? transport_packet : GUEST_PTR(EA(buf), char*),
                      native_transport ? (int)sizeof(transport_packet) : (int)len,
-                     host_recv_flags(flags), (struct sockaddr*)&a, &alen);
+                     host_recv_flags(flags) & (decoded_queue?~MSG_PEEK:~0), (struct sockaddr*)&a, &alen);
         if (n == HOST_SOCKET_ERROR) return host_fail();
-        if (native_transport && n > 0) {
+        if (native_transport && n >= 0) {
             if (s_peer_transport->filter(transport_packet, (uint32_t)n,
                                         (const uint8_t*)&a.sin_addr, ntohs(a.sin_port))) {
-                if (host_recv_flags(flags) & MSG_PEEK) {
+                if (!decoded_queue && (host_recv_flags(flags) & MSG_PEEK)) {
                     alen=sizeof(a);
                     recvfrom(s_sockets[s].host_fd, transport_packet, sizeof(transport_packet),
                              host_recv_flags(flags) & ~MSG_PEEK, (struct sockaddr*)&a, &alen);
@@ -769,6 +784,7 @@ int32_t sys_net_bnet_recvfrom(int32_t s, void* buf, uint32_t len, int32_t flags,
                 n=0;
                 continue;
             }
+            if(decoded_queue){s_peer_transport->enqueue(transport_packet,(uint32_t)n,(const uint8_t*)&a.sin_addr,ntohs(a.sin_port));continue;}
             if ((uint32_t)n>len) n=(int)len;
             if (n > 0) memcpy(vm_base + EA(buf), transport_packet, (size_t)n);
         }
@@ -952,8 +968,8 @@ int32_t sys_net_bnet_getpeername(int32_t s, sys_net_sockaddr* addr, uint32_t* ad
  * reaching the host (WSAPoll rejects the whole call over one bad handle). */
 static int run_poll(const int32_t* gfd, const short* gev, short* grev, int n, int timeout_ms)
 {
-    host_pollfd hp[NET_POLL_MAX];
-    int map[NET_POLL_MAX], nh = 0, nval = 0;
+    host_pollfd hp[NET_POLL_MAX*2];
+    int map[NET_POLL_MAX*2], nh = 0, nval = 0;
 
     for (int i = 0; i < n; i++) {
         grev[i] = 0;
@@ -964,6 +980,9 @@ static int run_poll(const int32_t* gfd, const short* gev, short* grev, int n, in
         if (gev[i] & SYS_NET_POLLOUT) hp[nh].events |= POLLOUT;
         hp[nh].revents = 0;
         map[nh++] = i;
+        if((gev[i]&SYS_NET_POLLIN)&&uses_native_peer_udp(gfd[i])&&s_peer_transport->wake_socket){
+            int64_t wake=s_peer_transport->wake_socket();if(wake>=0){hp[nh].fd=(host_socket_t)wake;hp[nh].events=POLLIN;hp[nh].revents=0;map[nh++]=i;}
+        }
     }
     int relayed = 0;
     for (int i = 0; i < n; i++)
@@ -983,8 +1002,8 @@ static int run_poll(const int32_t* gfd, const short* gev, short* grev, int n, in
         if (h & POLLHUP)  rv |= SYS_NET_POLLHUP;
         if (h & POLLNVAL) rv |= SYS_NET_POLLNVAL;
         if ((gev[map[k]] & SYS_NET_POLLIN) && relayed_pending(gfd[map[k]])) rv |= SYS_NET_POLLIN;
-        grev[map[k]] = rv;
-        if (rv) ready++;
+        if(rv&&!grev[map[k]])ready++;
+        grev[map[k]] |= rv;
     }
     return ready;
 }

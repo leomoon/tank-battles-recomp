@@ -1,5 +1,6 @@
 #include "relay_transport.h"
 #include "relay_routes.h"
+#include "peer_queue.h"
 #include "external/ps3recomp/libs/network/np_peer_transport.h"
 #include "client.h"
 #include "worker.h"
@@ -90,7 +91,8 @@ struct Runtime {
     if(udp){
         std::deque<relay::Datagram> sends;{std::lock_guard guard(mutex);bound=intent.revision==active.revision&&udp->ready();if(intent.revision==active.revision)sends.swap(outgoing);else outgoing.clear();}
         for(auto& datagram:sends)udp->send(datagram.sender,datagram.payload);
-        udp->pump();
+        auto queue_generation=peer_queue_generation();auto received=udp->pump();
+        for(const auto& datagram:received){std::optional<PeerAddress> source;{std::lock_guard guard(mutex);if(intent.revision==active.revision)source=routes.address(datagram.sender);}if(source)peer_queue_push(*source,datagram.payload,queue_generation);}
     }else{std::lock_guard guard(mutex);bound=false;outgoing.clear();}
    }catch(const std::exception&error){std::fprintf(stderr,"[rpcn-relay] %s\n",error.what());if(allocation)submit(Request::relay_release,relay::allocation_identity(*allocation));allocation.reset();udp.reset();pending={};}
    std::this_thread::sleep_for(10ms);
