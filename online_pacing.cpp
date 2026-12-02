@@ -117,13 +117,14 @@ struct RecoveryExperiment {
         // selects the original path for diagnostics, never a user setting.
         const char* value=getenv("TB_ONLINE_PACING");
         const bool on=!value || !*value || std::string(value)!="original";
-        if(value && *value && std::string(value)!="original" && std::string(value)!="recovery-render")
+        if(value && *value && std::string(value)!="original" && std::string(value)!="recovery-render" && std::string(value)!="catchup-render")
             fprintf(stderr,"[online pacing] unknown comparison option; using recovery rendering\n");
         fprintf(stderr,"[online pacing] %s\n",on?"guarded recovery rendering enabled":"original rendering selected");
         return on;
     }();
     std::mutex mutex;
-    tb_pacing_recovery::RenderState state;
+    const bool catchup=[] {const char* p=getenv("TB_ONLINE_PACING");return p && std::string(p)=="catchup-render";}();
+    tb_pacing_recovery::RenderState state{catchup?6u:1u};
 };
 RecoveryExperiment& recovery() {static auto* value=new RecoveryExperiment;return *value;}
 }

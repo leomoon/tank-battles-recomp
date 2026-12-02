@@ -17,3 +17,11 @@ class PacketReport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'trace';p.write_text('1 4 8 ab\n')
             with self.assertRaises(ValueError):load(p)
+
+    def test_external_delivery_excludes_ambiguous_repeated_payloads(self):
+        rows=[(1,1,2,'repeat'),(2,1,2,'repeat'),(3,1,3,'unique')]
+        targets=[(10,2,2,'repeat'),(11,2,3,'unique')]
+        value=match(rows,targets,True)
+        self.assertEqual(value['matched'],1)
+        self.assertEqual(value['excluded_nonunique_or_unmatched'],2)
+        self.assertEqual(value['milliseconds']['mean'],8e-6)

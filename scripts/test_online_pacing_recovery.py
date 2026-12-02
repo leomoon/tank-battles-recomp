@@ -46,6 +46,21 @@ int main() {
  s=seed();auto generation=s.generation;s.reset();assert(s.generation==generation+1 && !s.consume(102,101,true,true));
  s.role(44,55);s.observe(3,4,1,0,101,true);s.request(3,1,0,101);s.advance(4,1);assert(s.consume(1,102,true,true));
  s=seed();s.role(33,0);s.observe(1,2,102,101,100,true);s.request(1,102,101,100);assert(!s.consume(102,101,true,true));
+ for(unsigned gap=1;gap<=6;++gap) {
+  RenderState candidate(6);candidate.role(33,16);candidate.observe(1,2,100+gap,100,100,true);
+  candidate.request(1,100+gap,100,101);candidate.advance(2,101);
+  assert(candidate.consume(101,102,true,true));assert(!candidate.consume(101,103,true,true));
+ }
+ RenderState candidate(6);candidate.role(33,16);candidate.observe(1,2,106,100,100,true);
+ candidate.request(1,106,100,101);candidate.advance(2,102);assert(!candidate.consume(102,102,true,true)); // No two-frame jumps.
+ candidate.reset();assert(candidate.maximum_gap==6);candidate.role(33,16);candidate.observe(1,2,107,100,100,true);
+ candidate.request(1,107,100,101);candidate.advance(2,101);assert(!candidate.consume(101,102,true,true)); // Bounded backlog.
+ candidate.reset();candidate.role(33,16);candidate.observe(1,2,103,100,100,true);
+ candidate.request(1,103,100,101);candidate.advance(2,101);assert(candidate.consume(101,102,true,true));
+ candidate.observe(1,2,103,101,110,true);candidate.request(1,103,101,111);candidate.advance(2,102);
+ assert(candidate.consume(102,112,true,true)); // Distinct real advance within same fresh snapshot.
+ candidate.observe(1,2,103,102,50000100,true);candidate.request(1,103,102,50000101);candidate.advance(2,103);
+ assert(!candidate.consume(103,50000102,true,true)); // Duplicates never refresh freshness.
  RenderState unknown;unknown.observe(1,2,102,101,100,true);unknown.request(1,102,101,100);assert(!unknown.consume(102,101,true,true));
  s=seed();s.observe(1,2,103,102,101,false);assert(!s.consume(102,101,true,true));
 }

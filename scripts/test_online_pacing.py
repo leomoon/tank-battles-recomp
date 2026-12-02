@@ -122,6 +122,12 @@ int main(int argc,char** argv) {
   c.gpr[7]=0x10122;c.gpr[29]=1;tb_pacing_experiment(&c,17);if(c.gpr[29]!=1)return 34;
   tb_pacing_experiment(&c,15);request(1);tb_pacing_experiment(&c,15);
   c.gpr[7]=0x10122;c.gpr[29]=1;tb_pacing_experiment(&c,17);if(c.gpr[29]!=1)return 35;
+  tb_pacing_experiment(&c,15);request(2);vm_write32(0x14020,102);c.gpr[3]=0x14000;tb_pacing_experiment(&c,19);
+  c.gpr[7]=0x10122;c.gpr[29]=1;
+  const auto candidate_before=c;memcpy(saved,memory,sizeof(memory));tb_pacing_experiment(&c,17);
+  const bool catchup=getenv("TB_ONLINE_PACING") && !strcmp(getenv("TB_ONLINE_PACING"),"catchup-render");
+  if(c.gpr[29]!=(catchup?0:1))return 36;
+  c.gpr[29]=1;if(memcmp(&c,&candidate_before,sizeof(c)) || memcmp(saved,memory,sizeof(memory)))return 37;
   return 0;
  }
  ppu_context c{};c.gpr[31]=0x10000;c.gpr[30]=0x11000;c.gpr[11]=1234;c.fpr[0]=999;c.fpr[1]=888;c.cr=128;
@@ -191,7 +197,7 @@ int main(int argc,char** argv) {
  def test_disabled_creates_no_output_and_preserves_guest(self):
   self.assertFalse(self.run_fixture('off',False).exists())
  def test_release_default_and_original_control_scope_mutation(self):
-  for option in (None,'','original','0','1','stale-phase','recovery-no-wait','recovery-render-typo','recovery-render'):
+  for option in (None,'','original','0','1','stale-phase','recovery-no-wait','recovery-render-typo','recovery-render','catchup-render'):
    env={k:v for k,v in os.environ.items() if not k.startswith(('TB_PACING_','TB_EXPERIMENTAL_','TB_ONLINE_PACING'))}
    if option is not None:env['TB_ONLINE_PACING']=option
    subprocess.run([str(self.exe),'render-candidate'],env=env,check=True)
