@@ -13,6 +13,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -150,6 +151,9 @@ UdpBinding::~UdpBinding() = default;
 bool UdpBinding::ready() const {
     return impl_->bound && Clock::now() - impl_->heard < std::chrono::seconds(15);
 }
+int64_t UdpBinding::wait_socket() const {
+    return impl_->resolved && impl_->socket != invalid ? static_cast<int64_t>(impl_->socket) : -1;
+}
 bool UdpBinding::send(Member to, std::span<const unsigned char> data, uint64_t route_generation) {
     return ready() && data.size() <= 1118 && impl_->send(3, to, data, route_generation);
 }
@@ -224,8 +228,127 @@ struct PairSelection {
     Clock::time_point begin = Clock::now(), retry{};
     std::future<Reply> pending;
 };
+#ifdef _WIN32
+using relay_socket = SOCKET;
+constexpr relay_socket relay_invalid_socket = INVALID_SOCKET;
+#else
+using relay_socket = int;
+constexpr relay_socket relay_invalid_socket = -1;
+#endif
+
+// Wakes the relay worker from another thread: a loopback UDP socket connected
+// to itself, so one portable handle is both the signal and the waitable.
+struct WakeSocket {
+    relay_socket fd = relay_invalid_socket;
+    WakeSocket() {
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t length = sizeof address;
+        fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd == relay_invalid_socket || ::bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0 ||
+            ::getsockname(fd, reinterpret_cast<sockaddr *>(&address), &length) != 0 ||
+            ::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0) {
+            close();
+            return;
+        }
+#ifdef _WIN32
+        u_long mode = 1;
+        ioctlsocket(fd, FIONBIO, &mode);
+#else
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+#endif
+    }
+    ~WakeSocket() { close(); }
+    void close() {
+        if (fd != relay_invalid_socket) {
+#ifdef _WIN32
+            closesocket(fd);
+#else
+            ::close(fd);
+#endif
+            fd = relay_invalid_socket;
+        }
+    }
+    void notify() const {
+        if (fd != relay_invalid_socket) {
+            const char byte = 1;
+            (void)::send(fd, &byte, 1, 0);   // A full buffer already means "awake".
+        }
+    }
+    void drain() const {
+        char bytes[64];
+        if (fd != relay_invalid_socket)
+            while (::recv(fd, bytes, sizeof bytes, 0) > 0) {
+            }
+    }
+};
+
+// Developer comparisons only: TB_RELAY_WORKER=poll restores the earlier fixed
+// 10 ms polling loop. TB_RELAY_WORKER_CONTROL names a file whose content "poll"
+// selects it during a running session, so both schedules can be measured in one
+// match. Called only from the worker thread.
+bool relay_worker_polls() {
+    static const bool polls = [] {
+        const char *mode = std::getenv("TB_RELAY_WORKER");
+        return mode && std::string_view(mode) == "poll";
+    }();
+    static const char *control = std::getenv("TB_RELAY_WORKER_CONTROL");
+    if (polls || !control || !*control)
+        return polls;
+    static bool selected = false;
+    static auto checked = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now - checked >= std::chrono::milliseconds(250)) {
+        checked = now;
+        char text[8]{};
+        if (FILE *file = std::fopen(control, "rb")) {
+            const auto count = std::fread(text, 1, sizeof text - 1, file);
+            std::fclose(file);
+            const bool next = count >= 4 && std::string_view(text, 4) == "poll";
+            if (next != selected)
+                std::fprintf(stderr, "[rpcn-relay] worker schedule: %s\n", next ? "10 ms polling" : "event-driven");
+            selected = next;
+        }
+    }
+    return selected;
+}
+
+// Blocks until a datagram can be read, the worker is woken, or `limit` passes.
+void wait_for_work(const WakeSocket &wake, int64_t transport, std::chrono::milliseconds limit) {
+    if (relay_worker_polls() || wake.fd == relay_invalid_socket) {
+        std::this_thread::sleep_for(limit);
+        return;
+    }
+#ifdef _WIN32
+    WSAPOLLFD fds[2]{};
+    fds[0].fd = wake.fd;
+    fds[0].events = POLLRDNORM;
+    ULONG count = 1;
+    if (transport >= 0) {
+        fds[1].fd = static_cast<SOCKET>(transport);
+        fds[1].events = POLLRDNORM;
+        count = 2;
+    }
+    (void)WSAPoll(fds, count, static_cast<INT>(limit.count()));
+#else
+    pollfd fds[2]{};
+    fds[0].fd = wake.fd;
+    fds[0].events = POLLIN;
+    nfds_t count = 1;
+    if (transport >= 0) {
+        fds[1].fd = static_cast<int>(transport);
+        fds[1].events = POLLIN;
+        count = 2;
+    }
+    (void)::poll(fds, count, static_cast<int>(limit.count()));
+#endif
+    wake.drain();
+}
+
 struct Runtime {
     std::mutex mutex;
+    WakeSocket wake;
     Intent intent;
     std::optional<std::pair<relay::Id, relay::Id>> identity;
     std::optional<PeerAddress> local;
@@ -256,6 +379,7 @@ struct Runtime {
     }
     ~Runtime() {
         worker.request_stop();
+        wake.notify();
         if (worker.joinable())
             worker.join();
     }
@@ -272,6 +396,7 @@ struct Runtime {
         bool binding_reported = false;
         uint64_t session = 0;
         while (!stop.stop_requested()) {
+            bool handed_off = false;   // Datagrams queued in a binding that flushes in pump().
             Intent next;
             std::deque<relay::Id> removed;
             {
@@ -521,6 +646,7 @@ struct Runtime {
                         else
                             outgoing.clear();
                     }
+                    handed_off = !sends.empty();
                     for (auto &datagram : sends) {
                         if(relay_metrics_enabled())relay_metric(0,std::chrono::duration<double,std::micro>(Clock::now()-datagram.created).count(),sends.size());
                         if (Clock::now() - datagram.created >= 1s)
@@ -628,7 +754,15 @@ struct Runtime {
                              static_cast<unsigned long long>(large));
                 report = Clock::now() + 10s;
             }
-            std::this_thread::sleep_for(10ms);
+            // Event-driven: a received datagram or a game send wakes the worker at
+            // once, so relaying adds no polling delay. Timers keep a 10 ms ceiling.
+            bool backlog;
+            {
+                std::lock_guard guard(mutex);
+                backlog = (!outgoing.empty() && bound) || handed_off;
+            }
+            wait_for_work(wake, wss ? wss->wait_socket() : udp ? udp->wait_socket() : -1,
+                          backlog ? 0ms : 10ms);
         }
         if (allocation)
             submit(Request::relay_release, relay::allocation_identity(*allocation));
@@ -916,6 +1050,7 @@ int32_t relay_send(const void *data, uint32_t len, PeerAddress destination) {
     const uint64_t generation = control ? 0 : pair != r.pairs.end() ? pair->second.generation : 1;
     relay_packet_trace(0,payload.data(),payload.size());
     r.outgoing.push_back({*member, std::move(payload), Clock::now(), generation});
+    r.wake.notify();
     return static_cast<int32_t>(len);
 }
 void relay_enter_room(std::span<const unsigned char> title, uint64_t room) {
@@ -933,6 +1068,7 @@ void relay_enter_room(std::span<const unsigned char> title, uint64_t room) {
     r.bound = false;
     peer_queue_clear();
     r.intent = {{title.begin(), title.end()}, room, r.intent.revision + 1};
+    r.wake.notify();
 }
 void relay_leave_room(uint64_t room) {
     auto &r = runtime();
@@ -946,6 +1082,7 @@ void relay_leave_room(uint64_t room) {
         r.local.reset();
         r.outgoing.clear();
         r.bound = false;
+        r.wake.notify();
         peer_queue_clear();
         r.intent.room = 0;
         ++r.intent.revision;

@@ -21,6 +21,8 @@ class UdpBinding {
     ~UdpBinding();
     UdpBinding(const UdpBinding &) = delete;
     bool ready() const;
+    // The socket incoming datagrams arrive on, or -1 before resolution, for event waits.
+    int64_t wait_socket() const;
     bool send(Member, std::span<const unsigned char>, uint64_t route_generation = 1);
     std::vector<Datagram> pump();
 };
@@ -33,6 +35,7 @@ class WssBinding {
     ~WssBinding();
     WssBinding(const WssBinding &) = delete;
     bool ready() const;
+    int64_t wait_socket() const;
     bool send(Member, std::span<const unsigned char>, uint64_t route_generation = 1);
     std::vector<Datagram> pump();
 };

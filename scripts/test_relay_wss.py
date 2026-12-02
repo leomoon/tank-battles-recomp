@@ -68,7 +68,7 @@ def main():
             subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(root / f'{name}.key'),
                             '-out', str(root / f'{name}.pem'), '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost', '-days', '1'],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for mode in ('echo', 'wrong-host', 'wrong-ca', 'redirect', 'protocol', 'auth', 'text', 'oversize', 'stall', *(['reconnect'] if args.runtime_runner else [])):
+        for mode in ('echo', 'wrong-host', 'wrong-ca', 'redirect', 'protocol', 'auth', 'text', 'oversize', 'stall', *(['reconnect', 'latency'] if args.runtime_runner else [])):
             errors = []
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(root / 'good.pem', root / 'good.key')
@@ -79,7 +79,7 @@ def main():
                 port = listener.getsockname()[1]
                 def server():
                     try:
-                        if mode == 'reconnect':
+                        if mode in ('reconnect', 'latency'):
                             with listener.accept()[0] as raw, context.wrap_socket(raw, server_side=True) as first:
                                 first.settimeout(9)
                                 header = bytearray()
@@ -108,7 +108,7 @@ def main():
                                 assert not stream.recv(1), 'ticket sent before protocol validation'
                                 return
                             _, auth = read_frame(stream)
-                            assert auth == b'RLA1\x20\0' + (b'q' if mode == 'reconnect' else b't') * 32
+                            assert auth == b'RLA1\x20\0' + (b'q' if mode in ('reconnect', 'latency') else b't') * 32
                             if mode == 'stall':
                                 assert read_frame(stream)[0] == 136
                                 return
@@ -120,6 +120,15 @@ def main():
                                 return
                             if mode == 'oversize':
                                 stream.sendall(frame(b'z' * 65544))
+                                return
+                            if mode == 'latency':
+                                # Plain, immediate echoes: the runner times the worker's own scheduling.
+                                for _ in range(21):
+                                    opcode, data = read_frame(stream)
+                                    while opcode == 138:
+                                        opcode, data = read_frame(stream)
+                                    stream.sendall(frame(data[:4] + data[14:24] + data[4:14] + data[24:]))
+                                time.sleep(.05)
                                 return
                             for expected in ((4,) if mode == 'reconnect' else (0, 4096, 65507)):
                                 opcode, data = read_frame(stream)
@@ -144,14 +153,15 @@ def main():
                 thread.start()
                 hostname = '127.0.0.1' if mode == 'wrong-host' else 'localhost'
                 reply = root / 'allocation.bin'
-                reply.write_bytes(allocation(f'wss://{hostname}:{port}/custom-relay', udp=mode == 'reconnect'))
+                reply.write_bytes(allocation(f'wss://{hostname}:{port}/custom-relay', udp=mode in ('reconnect', 'latency')))
                 ca = root / ('wrong.pem' if mode == 'wrong-ca' else 'good.pem')
-                result = subprocess.run([args.runtime_runner if mode == 'reconnect' else args.runner, str(reply), str(ca)], capture_output=True, text=True, timeout=10)
+                runner = [args.runtime_runner] if mode in ('reconnect', 'latency') else [args.runner]
+                result = subprocess.run([*runner, str(reply), str(ca), *(['latency'] if mode == 'latency' else [])], capture_output=True, text=True, timeout=10)
                 thread.join(timeout=10)
                 assert not thread.is_alive(), mode
                 assert not errors, (mode, errors, result.stderr)
-                assert result.returncode == (0 if mode in ('echo', 'reconnect') else 3), (mode, result.stdout, result.stderr)
-                print(f'PASS: WSS {mode}', flush=True)
+                assert result.returncode == (0 if mode in ('echo', 'reconnect', 'latency') else 3), (mode, result.stdout, result.stderr)
+                print(f'PASS: WSS {mode}' + (f' ({result.stdout.strip()})' if mode == 'latency' else ''), flush=True)
 
 
 if __name__ == '__main__':

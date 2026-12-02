@@ -66,7 +66,8 @@ def main():
                  'TB_PACING_TRACE':str(directory/'pacing.jsonl'),'TB_PACING_TRIGGER':str(directory/'trigger'),
                  'TB_PACING_ROLE':'host' if x==args.host else 'invited','TB_PACING_SECONDS':'10','TB_PACING_REPEAT':'1',
                  'TB_PACING_FRAME_ONLY':'1','TB_FRAME_BUDGET':str(directory/'frame.trace'),
-                 'TB_FRAME_BUDGET_TRIGGER':str(directory/'frame.trigger'),'TB_FRAME_BUDGET_DELAY':'0','TB_FRAME_BUDGET_SECONDS':'10'}
+                 'TB_FRAME_BUDGET_TRIGGER':str(directory/'frame.trigger'),'TB_FRAME_BUDGET_DELAY':'0','TB_FRAME_BUDGET_SECONDS':'10',
+                 'TB_RELAY_WORKER_CONTROL':str(r/x/'worker.control')}
             if args.proxy_base:
                 env.update(TB_TEST_RELAY_PROXY=f'127.0.0.9:{args.proxy_base+ord(x)-ord("A")}',TB_TEST_RELAY_PORT=str(args.relay_port))
             subprocess.run(['systemd-run','--user','--collect','--unit=rpcn-dual-'+x.lower(),'--working-directory='+str(ROOT),

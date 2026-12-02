@@ -169,6 +169,13 @@ WssBinding::WssBinding(Allocation a, std::string ca) : impl_(std::make_unique<Im
         throw std::runtime_error("Cannot start relay WSS connection");
 }
 WssBinding::~WssBinding() = default;
+int64_t WssBinding::wait_socket() const {
+    curl_socket_t socket = CURL_SOCKET_BAD;
+    if (!impl_->easy || curl_easy_getinfo(impl_->easy.get(), CURLINFO_ACTIVESOCKET, &socket) != CURLE_OK ||
+        socket == CURL_SOCKET_BAD)
+        return -1;
+    return static_cast<int64_t>(socket);
+}
 bool WssBinding::ready() const { return impl_->authenticated; }
 bool WssBinding::send(Member target, std::span<const unsigned char> payload, uint64_t route_generation) {
     auto &i = *impl_;
