@@ -2,7 +2,7 @@
 import json,os,shutil,subprocess,tempfile,unittest
 from pathlib import Path
 from pacing_report import report
-from patch_online_pacing import patch_pacing,INCLUDE,PACING,CORRECTION,STORE,POLL,CALIBRATION,FRAME_SAMPLE,PHASE_REQUEST,ROLE_IDS,MAIN,RENDER_GATE,UPDATE_CALL,ADVANCE_CALL,INTERVAL,INTERVAL_SELECTED,INTERVAL_INPUT,INTERVAL_CALL
+from patch_online_pacing import RECEIVE_INTERVAL,RECEIVE_INTERVAL_STORE,patch_pacing,INCLUDE,PACING,CORRECTION,STORE,POLL,CALIBRATION,FRAME_SAMPLE,PHASE_REQUEST,ROLE_IDS,MAIN,RENDER_GATE,UPDATE_CALL,ADVANCE_CALL,INTERVAL,INTERVAL_SELECTED,INTERVAL_INPUT,INTERVAL_CALL
 
 ROOT=Path(__file__).resolve().parents[1]
 class PacingHooks(unittest.TestCase):
@@ -20,6 +20,7 @@ class PacingHooks(unittest.TestCase):
    bodies += [f'void func_{name}(ppu_context* ctx) {{\n    PPU_MM_SNAP\n'+extra+'}\n']
   bodies += [MAIN+ADVANCE_CALL+UPDATE_CALL+RENDER_GATE+'}\n']
   bodies += [INTERVAL+INTERVAL_SELECTED+INTERVAL_INPUT+'}\n']
+  bodies += [RECEIVE_INTERVAL+RECEIVE_INTERVAL_STORE+'}\n']
   for n,body in enumerate(bodies):(root/f'ppu_recomp_{n:03}.cpp').write_text(INCLUDE+body)
  def test_instruction_hooks_are_scoped_idempotent_and_register_neutral(self):
   with tempfile.TemporaryDirectory() as d:
@@ -34,7 +35,7 @@ class PacingHooks(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/'ppu_recomp_000.cpp';p.write_text('void fixture() {}\n');patch_pacing(d);self.assertEqual(p.read_text(),'void fixture() {}\n')
  def test_unexpected_missing_and_ambiguous_layouts_fail_before_edits(self):
-  for mutation in ('anchor','function','duplicate','format','audit_function','reset','extra_reset','calibration','phase','frame','role','lifecycle','advance'):
+  for mutation in ('anchor','function','duplicate','format','audit_function','reset','extra_reset','calibration','phase','frame','role','lifecycle','advance','receive_interval'):
    with self.subTest(mutation=mutation),tempfile.TemporaryDirectory() as d:
     root=Path(d);self.fixture(root)
     if mutation=='anchor':
@@ -51,6 +52,8 @@ class PacingHooks(unittest.TestCase):
      p=root/'ppu_recomp_004.cpp';p.write_text(p.read_text().replace(PHASE_REQUEST if mutation=='phase' else FRAME_SAMPLE,'        /* changed instruction */\n'))
     elif mutation=='role':
      p=root/'ppu_recomp_007.cpp';p.write_text(p.read_text().replace(ROLE_IDS,'        /* changed identity comparison */\n'))
+    elif mutation=='receive_interval':
+     p=root/'ppu_recomp_015.cpp';p.write_text(p.read_text().replace(RECEIVE_INTERVAL_STORE,'        /* changed receive store */\n'))
     elif mutation=='advance':
      p=root/'ppu_recomp_013.cpp';p.write_text(p.read_text().replace(ADVANCE_CALL,'        /* missing advance */\n'))
     elif mutation=='lifecycle':
@@ -82,10 +85,20 @@ inline void vm_write32(uint64_t p,uint32_t v){for(int i=0;i<4;++i)vm_base[p+i]=u
 #include <thread>
 #include <cstdio>
 #include <initializer_list>
+#include <cstdlib>
 uint8_t memory[0x20000]={};uint8_t* vm_base=memory;
 extern "C" void tb_pacing_hook(ppu_context*,unsigned);
 extern "C" void tb_pacing_experiment(ppu_context*,unsigned);
 int main(int argc,char** argv) {
+ if(argc>1 && !strcmp(argv[1],"repeat")) {
+  ppu_context c{};c.fpr[1]=.016;tb_pacing_hook(&c,0);
+  for(int i=0;i<270;++i) {
+   if(i==130) {c.fpr[1]=.020;FILE* f=fopen(getenv("TB_PACING_TRIGGER"),"wb");if(!f)return 9;fclose(f);}
+   tb_pacing_hook(&c,18);std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return 0;
+ }
+
  if(argc>1 && (!strcmp(argv[1],"render-candidate") || !strcmp(argv[1],"render-audit"))) {
   ppu_context c{};
   if(!strcmp(argv[1],"render-audit")) {tb_pacing_hook(&c,0);std::this_thread::sleep_for(std::chrono::milliseconds(50));}
@@ -140,8 +153,9 @@ int main(int argc,char** argv) {
   vm_write32(0x15000,0x3c888889);vm_write32(0x15004,0x3ca3d70a);
   vm_write32(0x18000-0x2548,0x3f000000);vm_write32(0x13040,0x3cac0831);
   vm_write32(0x14010,0x3cac0831);vm_write32(0x1400c,102);
+  c.gpr[27]=0x14000;c.gpr[26]=0x15004;c.fpr[12]=.020;c.fpr[13]=1.0/60.0;
   const auto interval_before=c;uint8_t interval_memory[sizeof(memory)];memcpy(interval_memory,memory,sizeof(memory));
-  for(unsigned op=20;op<=22;++op)tb_pacing_hook(&c,op);
+  for(unsigned op=20;op<=23;++op)tb_pacing_hook(&c,op);
   if(memcmp(&interval_before,&c,sizeof(c)) || memcmp(interval_memory,memory,sizeof(memory)))return 7;
   memset(memory,0,sizeof(memory));c=before;
  }
@@ -165,6 +179,15 @@ int main(int argc,char** argv) {
   if frame_only:env['TB_PACING_FRAME_ONLY']='1'
   subprocess.run([str(self.exe)]+(['overflow'] if overflow else ['early'] if early else ['audit'] if audit else []),env=env,check=True)
   return trace
+ def test_repeat_capture_rearms_and_clears_previous_events(self):
+  trace=self.root/'repeat.jsonl';trigger=self.root/'repeat.trigger';trigger.touch()
+  env={k:v for k,v in os.environ.items() if not k.startswith('TB_PACING_')}
+  env.update(TB_PACING_TRACE=str(trace),TB_PACING_TRIGGER=str(trigger),TB_PACING_SECONDS='1',TB_PACING_REPEAT='1')
+  subprocess.run([str(self.exe),'repeat'],env=env,check=True,timeout=10)
+  rows=[json.loads(line) for line in trace.read_text().splitlines()]
+  self.assertTrue(rows[0]['complete']);self.assertEqual(rows[0]['dropped'],0)
+  self.assertGreater(len(rows),50)
+  self.assertTrue(all(e['kind']==18 and e['interval_bits']==0x3ca3d70a for e in rows[1:]))
  def test_disabled_creates_no_output_and_preserves_guest(self):
   self.assertFalse(self.run_fixture('off',False).exists())
  def test_release_default_and_original_control_scope_mutation(self):
@@ -221,7 +244,7 @@ int main(int argc,char** argv) {
  def test_frame_only_capture_preserves_guest_and_retains_frame_events(self):
   rows=[json.loads(l) for l in self.run_fixture('frame-only',True,audit=True,frame_only=True).read_text().splitlines()]
   self.assertEqual(rows[0]['dropped'],0)
-  self.assertEqual({r['kind'] for r in rows[1:]},{1,2,3,6,7,8,9,11,12,18,20,21,22})
+  self.assertEqual({r['kind'] for r in rows[1:]},{1,2,3,6,7,8,9,11,12,18,20,21,22,23})
   interval={r['kind']:r for r in rows[1:] if r['kind'] in (20,21,22)}
   self.assertEqual(interval[20]['interval_bits'],0x3c888889)
   self.assertEqual(interval[21]['interval_bits'],0x3cac0831)

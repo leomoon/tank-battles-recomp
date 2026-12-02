@@ -21,6 +21,9 @@ INTERVAL_INPUT='        { uint32_t tmp = vm_read32(ctx->gpr[10] + 0x10); float f
 INTERVAL_CALL='        ctx->lr = 0x0016F070; func_0016D038(ctx); DRAIN_TRAMPOLINE(ctx);\n'
 ROLE_IDS='        ctx->gpr[7] = ctx->gpr[29] ^ ctx->gpr[3];\n'
 
+RECEIVE_INTERVAL='void func_00170F30(ppu_context* ctx) {\n    PPU_MM_SNAP\n'
+RECEIVE_INTERVAL_STORE='        { float ftmp = (float)ctx->fpr[1]; uint32_t tmp; memcpy(&tmp, &ftmp, 4); vm_write32(ctx->gpr[26] + 0x0, tmp); }\n'
+
 
 def patch_pacing(directory):
     paths=list(Path(directory).glob('ppu_recomp_*.cpp'))
@@ -28,7 +31,7 @@ def patch_pacing(directory):
     edits={}
     # Validate all present functions before writing any file. Small game-free
     # fixtures contain none; a partially present title is rejected.
-    signatures=[PACING,CORRECTION,INTERVAL,'void func_0093BD84(ppu_context* ctx) {\n    PPU_MM_SNAP\n','void func_0093BE84(ppu_context* ctx) {\n    PPU_MM_SNAP\n']
+    signatures=[RECEIVE_INTERVAL,PACING,CORRECTION,INTERVAL,'void func_0093BD84(ppu_context* ctx) {\n    PPU_MM_SNAP\n','void func_0093BE84(ppu_context* ctx) {\n    PPU_MM_SNAP\n']
     signatures+=['void func_0016DD64(ppu_context* ctx) {\n    PPU_MM_SNAP\n', 'void func_0015B0BC(ppu_context* ctx) {\n    PPU_MM_SNAP\n']
     signatures+=['void func_001D511C(ppu_context* ctx) {\n    PPU_MM_SNAP\n']
     signatures+=['void func_0015361C(ppu_context* ctx) {\n    PPU_MM_SNAP\n']
@@ -59,6 +62,8 @@ def patch_pacing(directory):
         elif sig==PACING:
             body=body.replace('        tb_pacing_experiment(ctx, 16);\n','')
             replacements=[(PACING,PACING+'    tb_pacing_hook(ctx, 0);\n'),(POLL,POLL.replace('        if (','        tb_pacing_hook(ctx, 1);\n        if (',1))]
+        elif sig==RECEIVE_INTERVAL:
+            replacements=[(RECEIVE_INTERVAL_STORE,RECEIVE_INTERVAL_STORE+'        tb_pacing_hook(ctx, 23);\n')]
         elif sig==INTERVAL:
             replacements=[(INTERVAL_SELECTED,INTERVAL_SELECTED+'        tb_pacing_hook(ctx, 20);\n'),(INTERVAL_INPUT,INTERVAL_INPUT+'        tb_pacing_hook(ctx, 22);\n')]
         elif sig==CORRECTION:

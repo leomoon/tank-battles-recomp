@@ -1,6 +1,6 @@
 import json,tempfile,unittest
 from pathlib import Path
-from pacing_report import report, frame_accounting, update_timing
+from pacing_report import report, frame_accounting, update_timing, received_intervals
 
 class PacingReportTests(unittest.TestCase):
  def write(self,root,**changes):
@@ -82,3 +82,16 @@ class FrameAccountingTests(unittest.TestCase):
   self.assertEqual(result['zero_correction_frames']['mean'],10.)
 
 if __name__=='__main__':unittest.main()
+
+class ReceivedIntervalTests(unittest.TestCase):
+ def test_received_value_and_lower_bound_are_distinguished(self):
+  import struct
+  def row(incoming,minimum,selected):
+   return dict(kind=23,ns=1,observed_float_us=incoming,deadline_guest_us=minimum,
+               interval_bits=struct.unpack('!I',struct.pack('!f',selected))[0])
+  value=received_intervals([row(.033,.016,.033),row(.010,.016,.016)])
+  self.assertEqual(value['minimum_selected'],1)
+  self.assertEqual(value['mismatches'],0)
+  self.assertEqual(received_intervals([row(.033,.016,.016)])['mismatches'],1)
+  with self.assertRaises(ValueError):received_intervals([row(float('nan'),.016,.016)])
+  self.assertIsNone(received_intervals([]))

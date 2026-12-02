@@ -30,7 +30,7 @@ struct Trace {
     std::thread worker;
     std::string path,trigger,role="unspecified";
     bool clock_only=false, frame_only=false;
-    uint64_t start=0,end=0;
+    std::atomic<uint64_t> start{0},end{0};
     Trace() {
         const char* value=getenv("TB_PACING_TRACE");
         if (!value || !*value) return;
@@ -48,14 +48,22 @@ struct Trace {
             if(tail && !*tail && parsed>=1 && parsed<=120) seconds=parsed;
         }
         events.reserve(32768);
-        worker=std::thread([this,seconds] {
+        const bool repeat=getenv("TB_PACING_REPEAT") && std::string(getenv("TB_PACING_REPEAT"))=="1";
+        worker=std::thread([this,seconds,repeat] {
             while(!stop.load(std::memory_order_relaxed)) {
                 std::error_code ec;
                 if(!start && std::filesystem::remove(std::filesystem::path(std::u8string(trigger.begin(),trigger.end())),ec)) {
+                    std::lock_guard guard(mutex);
+                    events.clear();dropped=0;tx=0;rx=0;
                     start=tb_host_now();end=start+uint64_t(seconds*1e9);
                     active.store(true,std::memory_order_release);
                 }
-                if(start && tb_host_now()>=end) break;
+                if(start && tb_host_now()>=end) {
+                    active.store(false,std::memory_order_release);
+                    flush();
+                    if(!repeat) return;
+                    start=0;end=0;
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
             active.store(false,std::memory_order_release);
@@ -82,13 +90,13 @@ struct Trace {
         fclose(file);
     }
     void push(Event e) {
-        if(frame_only && e.kind!=1 && e.kind!=2 && e.kind!=3 && e.kind!=9 && e.kind!=11 && e.kind!=14 && e.kind!=15 && e.kind!=16 && e.kind!=17 && e.kind!=18 && e.kind!=19 && e.kind!=20 && e.kind!=21 && e.kind!=22 && e.kind!=6 && e.kind!=7 && e.kind!=8 && e.kind!=12)return;
+        if(frame_only && e.kind!=1 && e.kind!=2 && e.kind!=3 && e.kind!=9 && e.kind!=11 && e.kind!=14 && e.kind!=15 && e.kind!=16 && e.kind!=17 && e.kind!=18 && e.kind!=19 && e.kind!=20 && e.kind!=21 && e.kind!=22 && e.kind!=23 && e.kind!=6 && e.kind!=7 && e.kind!=8 && e.kind!=12)return;
         e.ns=tb_host_now();
         if(e.ns<start || e.ns>end) return;
         e.tx=tx.load(std::memory_order_relaxed);e.rx=rx.load(std::memory_order_relaxed);
         std::unique_lock guard(mutex,std::try_to_lock);
         if(!guard.owns_lock()) {++dropped;return;}
-        if(!active.load(std::memory_order_acquire))return;
+        if(!active.load(std::memory_order_acquire) || e.ns<start || e.ns>end)return;
         if(events.size()==32768) {++dropped;return;}
         events.push_back(e);
     }
@@ -173,6 +181,7 @@ extern "C" void tb_pacing_experiment(ppu_context* c,unsigned op) {
 // 12: recovery phase requested; 13: incoming/local frame pair;
 // 14: title role-comparison identifiers.
 // 20/21/22: adaptive interval maximum, output and member timing input.
+// 23: received interval, minimum and selected pacing target (seconds).
 extern "C" void tb_pacing_hook(ppu_context* c,unsigned op) {
     auto& t=trace();
     if(!t.active.load(std::memory_order_acquire))return;
@@ -233,6 +242,12 @@ extern "C" void tb_pacing_hook(ppu_context* c,unsigned op) {
     } else if(op==21) {
         if(!valid(c->gpr[29]))return;
         e.kind=21;e.object=uint32_t(c->gpr[29]);e.interval_bits=vm_read32(e.object+0x40);
+    } else if(op==23) {
+        if(!valid(c->gpr[27]) || !valid(c->gpr[26]))return;
+        e.kind=23;e.object=uint32_t(c->gpr[27]);
+        e.interval_bits=vm_read32(c->gpr[26]);
+        e.observed_float_us=c->fpr[12]; // Received value, seconds (legacy field name).
+        e.deadline_guest_us=c->fpr[13]; // Original lower bound, seconds.
     } else if(op==22) {
         if(!valid(c->gpr[10]))return;
         e.kind=22;e.object=uint32_t(c->gpr[10]);e.interval_bits=vm_read32(e.object+0x10);

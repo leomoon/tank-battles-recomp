@@ -1,4 +1,5 @@
 #include "relay_transport.h"
+#include "relay_metrics.h"
 #include "client.h"
 #include "external/ps3recomp/libs/network/np_peer_transport.h"
 #include "peer_queue.h"
@@ -521,6 +522,7 @@ struct Runtime {
                             outgoing.clear();
                     }
                     for (auto &datagram : sends) {
+                        if(relay_metrics_enabled())relay_metric(0,std::chrono::duration<double,std::micro>(Clock::now()-datagram.created).count(),sends.size());
                         if (Clock::now() - datagram.created >= 1s)
                             continue;
                         bool allowed = datagram.route_generation == 0, retain = false, known = false;
@@ -543,7 +545,7 @@ struct Runtime {
                         if (transport_ready && allowed &&
                             (wss ? wss->send(datagram.sender, datagram.payload, datagram.route_generation)
                                  : udp->send(datagram.sender, datagram.payload, datagram.route_generation)))
-                            sent_bytes += datagram.payload.size();
+                            {relay_packet_trace(1,datagram.payload.data(),datagram.payload.size());sent_bytes += datagram.payload.size();}
                         else if (retain) {
                             std::lock_guard guard(mutex);
                             if (intent.revision == active.revision &&
@@ -912,6 +914,7 @@ int32_t relay_send(const void *data, uint32_t len, PeerAddress destination) {
     if (len)
         payload.assign(bytes, bytes + len);
     const uint64_t generation = control ? 0 : pair != r.pairs.end() ? pair->second.generation : 1;
+    relay_packet_trace(0,payload.data(),payload.size());
     r.outgoing.push_back({*member, std::move(payload), Clock::now(), generation});
     return static_cast<int32_t>(len);
 }

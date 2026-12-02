@@ -17,6 +17,24 @@ def update_timing(events):
              scope='Main update at 0x000E0DA8 only. First delta excluded because its preceding interval is outside this span.')
 
 
+def received_intervals(events):
+ """Original receive-path operands, all seconds despite legacy field names."""
+ rows=[e for e in events if e['kind']==23]
+ if not rows:return None
+ out=[]
+ for e in rows:
+  incoming=e['observed_float_us'];minimum=e['deadline_guest_us']
+  selected=struct.unpack('!f',struct.pack('!I',e['interval_bits']))[0]
+  if any(v is None or not math.isfinite(v) or v<0 for v in (incoming,minimum,selected)):
+   raise ValueError('Invalid received pacing interval')
+  expected=struct.unpack('!f',struct.pack('!f',max(incoming,minimum)))[0]
+  out.append(dict(ns=e['ns'],received_seconds=incoming,minimum_seconds=minimum,
+                  selected_seconds=selected,minimum_selected=incoming<minimum,
+                  matches_original=selected==expected))
+ return dict(calls=len(out),minimum_selected=sum(e['minimum_selected'] for e in out),
+             mismatches=sum(not e['matches_original'] for e in out),timeline=out)
+
+
 def frame_accounting(events, spans, base_ns):
  """Exclusive elapsed-time accounting, never add waits from different threads."""
  from frame_budget import Union, summary, frame_dependencies
@@ -128,6 +146,7 @@ def report(path, frame_budget=None, startup_log=None):
   if i>=0:after_receive.append((e['ns']-receives[i])/1e6)
  result['correction_since_latest_local_receive_ms']=stats(after_receive)
  result['main_update_timing']=update_timing(events)
+ result['received_interval_provenance']=received_intervals(events)
  result['lossless']=header['dropped']==0
  result['usable_timeline']=bool(header.get('complete') and result['lossless'] and (not frame_budget or frame_dropped==0))
  if frame_budget:result['frame_accounting']['usable_timeline']=result['usable_timeline']

@@ -1,4 +1,5 @@
 #include "peer_queue.h"
+#include "relay_metrics.h"
 #include "external/ps3recomp/libs/network/np_peer_transport.h"
 #ifdef _WIN32
 #include <winsock2.h>
@@ -119,8 +120,9 @@ bool peer_queue_push(PeerAddress source, std::span<const unsigned char> payload,
     std::lock_guard guard(q.mutex);
     if ((generation != UINT64_MAX && generation != q.generation) || payload.size() > 65507 ||
         q.packets.size() >= 256 || q.bytes + payload.size() > 1024 * 1024)
-        return false;
+        {relay_metric(2,0,q.packets.size());return false;}
     bool empty = q.packets.empty();
+    relay_packet_trace(2,payload.data(),payload.size());
     q.packets.push_back({source, {payload.begin(), payload.end()}, Clock::now()});
     q.bytes += payload.size();
     if (empty) {
@@ -135,7 +137,7 @@ int32_t peer_queue_receive(void *buffer, uint32_t size, bool peek, PeerAddress &
     std::lock_guard guard(q.mutex);
     while (!q.packets.empty() && (Clock::now() - q.packets.front().at > std::chrono::seconds(1) ||
                                   (connected && q.packets.front().source != *connected)))
-        q.discard();
+        {relay_metric(3,0,q.packets.size());q.discard();}
     if (q.packets.empty()) {
         q.drain();
         return NP_PEER_WOULD_BLOCK;
@@ -146,6 +148,8 @@ int32_t peer_queue_receive(void *buffer, uint32_t size, bool peek, PeerAddress &
     if (count)
         std::memcpy(buffer, p.payload.data(), count);
     if (!peek) {
+        relay_packet_trace(3,p.payload.data(),p.payload.size());
+        if(relay_metrics_enabled())relay_metric(1,std::chrono::duration<double,std::micro>(Clock::now()-p.at).count(),q.packets.size());
         q.discard();
         if (q.packets.empty())
             q.drain();
