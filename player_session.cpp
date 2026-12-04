@@ -1,3 +1,8 @@
+#include "diagnostics_policy.h"
+#include <vector>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#endif
 #include "player_session.h"
 #ifdef __APPLE__
 #include "portable_player_paths.h"
@@ -27,6 +32,31 @@
 
 void tb_player_session_begin()
 {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    // Run before guest workers or SDK constructors inspect trace selectors.
+    std::vector<std::string> remove;
+#ifdef _WIN32
+    char** environment = _environ;
+#elif defined(__APPLE__)
+    char** environment = *_NSGetEnviron();
+#else
+    extern char** environ;
+    char** environment = environ;
+#endif
+    for (char** item=environment; item && *item; ++item) {
+        std::string name(*item, strcspn(*item,"="));
+        if (tb_diagnostic_environment(name.c_str())) remove.push_back(name);
+    }
+    for (const auto& name:remove) {
+#ifdef _WIN32
+        _putenv_s(name.c_str(), "");
+#else
+        unsetenv(name.c_str());
+#endif
+    }
+    static char output_buffer[16384];
+    setvbuf(stdout, output_buffer, _IOFBF, sizeof output_buffer);
+#endif
     if (!getenv("PS3_VERBOSE")) {
 #ifdef _WIN32
         _putenv_s("PS3_VERBOSE", "0");

@@ -953,6 +953,9 @@ notify_scale:
    ]:
     text,n=re.subn('(^'+signature+r'[^{]*\{)',lambda m:m[0]+'\n    tb_frame_budget_count('+count+');',text,count=1,flags=re.M)
     if n!=1:raise SystemExit('Frame counter draw-engine anchor mismatch: '+signature)
+  if relative=='runtime/ppu/ppu_loader.cpp':
+   if text.count('    ps3_stdio_init();')!=1:raise SystemExit('SDK stdio init anchor mismatch')
+   text=text.replace('    ps3_stdio_init();','#if TB_DEVELOPER_DIAGNOSTICS\n    ps3_stdio_init();\n#endif')
   # Optional SDK selectors use the same production policy as port code.
   text=re.sub(r'(?<![\w])(?:std::)?getenv\(', 'tb_runtime_getenv(', text)
   text='#include "'+str(Path(__file__).resolve().parent.parent/'diagnostics_policy.h')+'"\n'+text

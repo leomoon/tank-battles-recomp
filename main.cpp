@@ -789,10 +789,11 @@ int tb_player_main(int argc, char** argv)
         if (auto set_info = (set_info_fn)(void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation"))
             set_info(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &throttling, sizeof throttling);
     }
-    setvbuf(stdout, NULL, _IONBF, 0);   /* unbuffered: do not lose prints on a kill */
 #endif
 
+#if TB_DEVELOPER_DIAGNOSTICS
     setvbuf(stdout, nullptr, _IONBF, 0);
+#endif
     tb_frame_budget_init();
     tank_battles_diagnostics_init();
     tank_battles_milestone("runner initialized");
@@ -888,6 +889,7 @@ int tb_player_main(int argc, char** argv)
 
     printf("\n[boot] dispatching entry OPD 0x%08X (stack top 0x%08X)\n\n",
            entry, STACK_TOP);
+    fflush(stdout); // Publish startup logs before guest execution.
 
     /* A title that reads its own stack bounds (to find data its parent left
      * below the top, say) gets the stack it really runs on. */
@@ -898,6 +900,7 @@ int tb_player_main(int argc, char** argv)
     int rc = run_guest(entry, STACK_TOP);
     if (rc != 0) tank_battles_report("guest entry returned failure");
     printf("\n[boot] ppu_run returned %d (entry function unwound)\n", rc);
+    fflush(stdout); fflush(stderr);
 
     /* A title that called sys_process_exit never reaches this line: that path
      * ends in the host exit(). Getting here means the entry function returned

@@ -20,7 +20,7 @@ static inline int tb_diagnostic_environment(const char* name)
         "TB_OFFLINE_TRACE", "TB_TRACE_NID", "TB_DIAGNOSTIC_TRIGGER", "TB_RENDER_PROFILE", "TB_GPU_TIMING", "TB_PACING_", "TB_RESOURCE_TRACE",
         "TB_INPUT_TRACE", "TB_RSX_TRACE", "TB_RSX_TEXTURE_CAPTURE",
         "TB_TEXTURE_DECODE_PROFILE", "TB_DEPTH_PATH_TRACE", "TB_LIFECYCLE_STATS",
-        "PS3_FTRACE", "PS3_HLE_TRACE", "PS3_HLE_ARGS", "PS3_HLE_TOP",
+        "PS3_VERBOSE", "PS3_STDIO_", "PS3_FTRACE", "PS3_HLE_TRACE", "PS3_HLE_ARGS", "PS3_HLE_TOP",
         "HLE_BT_", "SPURS_TRACE", "SPU_TRACE", "AUDIO_RATE", "AUDIO_PEAK"
     };
     static const char* const comparisons[] = {

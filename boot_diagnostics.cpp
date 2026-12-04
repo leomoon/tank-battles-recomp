@@ -57,6 +57,7 @@ void tank_battles_report(const char* reason) {
     tank_battles_vulkan_report();
     write_text("[diagnostic] reason="); write_text(reason);
     write_text(" milestone="); write_text(milestone.load()); write_text("\n");
+#if TB_DEVELOPER_DIAGNOSTICS
     write_text("[diagnostic] Last observed HLE boundaries, not a live guest-PC sample:\n");
     for (unsigned i=0; i<64; ++i) {
         auto& s = snapshots[i]; const auto before = s.sequence.load();
@@ -69,6 +70,9 @@ void tank_battles_report(const char* reason) {
         write_text(" lr="); write_hex(lr);
         write_text(" hle_nid="); write_hex(nid); write_text("\n");
     }
+#else
+    write_text("[diagnostic] optional HLE snapshots disabled in production\n");
+#endif
     errno = saved_errno;
 }
 #ifndef _WIN32
