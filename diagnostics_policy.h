@@ -1,0 +1,43 @@
+#pragma once
+/* Source builds retain diagnostics unless their build configuration says otherwise. */
+#ifndef TB_DEVELOPER_DIAGNOSTICS
+#define TB_DEVELOPER_DIAGNOSTICS 1
+#endif
+#if TB_DEVELOPER_DIAGNOSTICS != 0 && TB_DEVELOPER_DIAGNOSTICS != 1
+#error TB_DEVELOPER_DIAGNOSTICS must be 0 or 1
+#endif
+#include <stdlib.h>
+#include <string.h>
+
+/* Environment selectors for optional captures or diagnostic comparisons only.
+ * Gameplay state, authentication, strict execution and display preferences are
+ * deliberately absent. Keep runtime and consumer compilation on one policy. */
+static inline int tb_diagnostic_environment(const char* name)
+{
+    static const char* const prefixes[] = {
+        "TB_FRAME_BUDGET", "TB_FRAME_HISTORY", "TB_FRAME_ORDER_TRACE",
+        "TB_RENDER_PROFILE", "TB_GPU_TIMING", "TB_PACING_", "TB_RESOURCE_TRACE",
+        "TB_INPUT_TRACE", "TB_RSX_TRACE", "TB_RSX_TEXTURE_CAPTURE",
+        "TB_TEXTURE_DECODE_PROFILE", "TB_DEPTH_PATH_TRACE", "TB_LIFECYCLE_STATS",
+        "PS3_FTRACE", "PS3_HLE_TRACE", "PS3_HLE_ARGS", "PS3_HLE_TOP",
+        "HLE_BT_", "SPURS_TRACE", "SPU_TRACE", "AUDIO_RATE", "AUDIO_PEAK"
+    };
+    static const char* const comparisons[] = {
+        "TB_VK_ASYNC", "TB_VK_SUBMIT_MODE", "TB_VK_FENCE_POLL", "TB_VK_PRESENT_MODE",
+        "TB_PRESENT_THREAD", "TB_PRESENT_ON_VBLANK", "TB_VBLANK_HZ",
+        "TB_RAW_SPU_IDLE", "TB_ONLINE_PACING", "TB_TEXTURE_DECODE_MODE",
+        "TB_DRAW_REMAP_VERIFY", "TB_FRAME_GPU_TIMESTAMPS"
+    };
+    for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; ++i)
+        if (!strncmp(name, prefixes[i], strlen(prefixes[i]))) return 1;
+    for (size_t i = 0; i < sizeof comparisons / sizeof comparisons[0]; ++i)
+        if (!strcmp(name, comparisons[i])) return 1;
+    return 0;
+}
+static inline char* tb_runtime_getenv(const char* name)
+{
+#if !TB_DEVELOPER_DIAGNOSTICS
+    if (tb_diagnostic_environment(name)) return NULL;
+#endif
+    return getenv(name);
+}

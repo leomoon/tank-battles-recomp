@@ -1,0 +1,11 @@
+# Production diagnostics policy
+
+`TB_DEVELOPER_DIAGNOSTICS=1` preserves source-build diagnostic capability independently of optimization level. `0` selects production diagnostics. Tag-produced builders must carry policy 0 through their runtime archives and the consumer that builds the user's game. Manual builds can explicitly select diagnostic capability.
+
+`diagnostics_policy.h` owns the environment classification. Render/frame/pacing/resource/input/texture captures, SDK HLE/SPU traces and profiling-only performance comparisons are optional diagnostics. Production must ignore these selectors even if inherited from a shell, including `TB_GPU_TIMING=0`, which otherwise forces serial GPU submission. Normal display, controller, account and storage settings remain available. The FPS overlay, FXAA, rendering scale, native frame progression and timing, strict execution checks, input and channel wakeups remain gameplay features.
+
+The hot-path inventory includes `vulkan_diagnostics.cpp` atomic draw/pipeline counters; `rendering_profile.cpp` scopes and gameplay event recording; `frame_budget.cpp` timelines; `frame_history.cpp` scanout and readback captures; `resource_diagnostics.cpp` archive/input capture; `texture_decode.cpp` profiling; `online_pacing.cpp` trace collection alongside required recovery rendering; SDK-generated input, Vulkan, HLE, syscall and SPU traces in `scripts/instrument_sdk.py`; and the GPU timestamp, lifecycle, depth-cost and RSX capture includes under `sdk_overrides/`.
+
+Required state must be separated from diagnostic state. Examples include guest flip serials used for presentation/FPS and callback completion, render ownership/coherence counters, channel work/stop state, online recovery state and execution guards. Do not remove them merely because a trace also reports them. Shader/compiler errors, fatal execution reports, bounded startup configuration, controller connection changes and actionable network failures remain available in production logs.
+
+Existing source builds default to diagnostics-capable behavior. Production selection, archive metadata and tag enforcement are introduced incrementally by the release-diagnostics work. No performance gain is claimed until matched gameplay measurements have been collected.
