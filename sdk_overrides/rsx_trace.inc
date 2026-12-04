@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Opt-in frame-scoped RSX ingress diagnostics. Render-thread access only.
  * A request file contains a unique alphanumeric scene label. Capture starts
  * at the next guest flip notification and stops after three guest flip scopes.
@@ -22,7 +23,7 @@ static int tb_trace_write(const char* path, const void* data, size_t size)
 static void tb_trace_boundary(void)
 {
     if (!tb_trace.initialized) {
-        tb_trace.dir = getenv("TB_RSX_TRACE");
+        tb_trace.dir = tb_runtime_getenv("TB_RSX_TRACE");
         tb_trace.initialized = 1;
     }
     if (!tb_trace.dir || !*tb_trace.dir) return;

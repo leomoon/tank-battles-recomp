@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Owned by the present path. The next guest frame may write its display
  * surfaces while the host is presenting or resizing the completed frame. */
 static struct {
@@ -63,7 +64,7 @@ static const vk_image* tb_present_image(void)
 
 static int tb_present_full_capture(void)
 {
-    const char* history = getenv("TB_FRAME_HISTORY");
+    const char* history = tb_runtime_getenv("TB_FRAME_HISTORY");
     return s_vk.dump_path || (history && *history);
 }
 

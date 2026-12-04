@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 /* Bounded parking for Tank Battles' identified two-slot raw SPU worker. */
 #include "spu_context.h"
 #include "spu_lockstep.h"
@@ -48,7 +49,7 @@ static void tank_battles_spu_poll(spu_context* ctx)
 
 void tank_battles_spu_idle_init(void)
 {
-    const char* setting = getenv("TB_RAW_SPU_IDLE");
+    const char* setting = tb_runtime_getenv("TB_RAW_SPU_IDLE");
 /* The identified idle loop and bounded wake path are platform independent.
      * Keep original polling available for diagnostics on every host. */
     const int enabled = !setting || strcmp(setting, "0") != 0;

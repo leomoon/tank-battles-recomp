@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 #pragma once
 /* Linux-only, bounded, opt-in inclusive wall costs. Requested bytes include
  * cache hits and failed requests; they are not claimed as actual GPU traffic. */
@@ -19,7 +20,7 @@ static inline uint64_t tb_depth_cost_now(void) {
 }
 static inline int tb_depth_cost_enabled(void) {
     static int enabled=-1;
-    if(enabled<0)enabled=getenv("TB_DEPTH_PATH_TRACE")!=NULL;
+    if(enabled<0)enabled=tb_runtime_getenv("TB_DEPTH_PATH_TRACE")!=NULL;
     return enabled;
 }
 static inline void tb_depth_cost_end(tb_depth_cost_scope* s) {

@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Definitions for the GPU timestamp hooks declared in vulkan_frame_counters.inc.
  * Included once s_vk is defined. Active only while the frame-budget timeline is
  * enabled; TB_FRAME_GPU_TIMESTAMPS=0 keeps the counters but drops timestamps. */
@@ -20,7 +21,7 @@ static int tb_ts_usable(void)
     if (!tb_frame_budget_on()) return 0;
     if (tb_ts_state) return tb_ts_state > 0;
     tb_ts_state = -1;
-    const char* off = getenv("TB_FRAME_GPU_TIMESTAMPS");
+    const char* off = tb_runtime_getenv("TB_FRAME_GPU_TIMESTAMPS");
     if (off && !strcmp(off, "0")) return 0;
     VkPhysicalDeviceProperties props;
     pvkGetPhysicalDeviceProperties(s_vk.phys, &props);

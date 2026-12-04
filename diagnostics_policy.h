@@ -16,7 +16,8 @@ static inline int tb_diagnostic_environment(const char* name)
 {
     static const char* const prefixes[] = {
         "TB_FRAME_BUDGET", "TB_FRAME_HISTORY", "TB_FRAME_ORDER_TRACE",
-        "TB_RENDER_PROFILE", "TB_GPU_TIMING", "TB_PACING_", "TB_RESOURCE_TRACE",
+        "TB_GAMEPLAY_TIMING", "TB_HLE_INVENTORY", "TB_IMPORT_PROBE",
+        "TB_OFFLINE_TRACE", "TB_TRACE_NID", "TB_DIAGNOSTIC_TRIGGER", "TB_RENDER_PROFILE", "TB_GPU_TIMING", "TB_PACING_", "TB_RESOURCE_TRACE",
         "TB_INPUT_TRACE", "TB_RSX_TRACE", "TB_RSX_TEXTURE_CAPTURE",
         "TB_TEXTURE_DECODE_PROFILE", "TB_DEPTH_PATH_TRACE", "TB_LIFECYCLE_STATS",
         "PS3_FTRACE", "PS3_HLE_TRACE", "PS3_HLE_ARGS", "PS3_HLE_TOP",
@@ -26,7 +27,8 @@ static inline int tb_diagnostic_environment(const char* name)
         "TB_VK_ASYNC", "TB_VK_SUBMIT_MODE", "TB_VK_FENCE_POLL", "TB_VK_PRESENT_MODE",
         "TB_PRESENT_THREAD", "TB_PRESENT_ON_VBLANK", "TB_VBLANK_HZ",
         "TB_RAW_SPU_IDLE", "TB_ONLINE_PACING", "TB_TEXTURE_DECODE_MODE",
-        "TB_DRAW_REMAP_VERIFY", "TB_FRAME_GPU_TIMESTAMPS"
+        "TB_DRAW_REMAP_VERIFY", "TB_FRAME_GPU_TIMESTAMPS", "TB_DEPTH_GPU",
+        "TB_GPU_RESOLVE", "TB_COLOR_READBACK_CACHE", "TB_DRAW_REMAP_CACHE"
     };
     for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; ++i)
         if (!strncmp(name, prefixes[i], strlen(prefixes[i]))) return 1;

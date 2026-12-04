@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 #include "execution_policy_api.h"
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +11,11 @@ extern "C" void tb_rsx_texture_capture(uint32_t location, uint32_t offset, uint3
     uint32_t width, uint32_t height, uint32_t pitch, const void* raw, uint32_t raw_bytes,
     const void* decoded, uint32_t row_bytes, uint32_t rows)
 {
-    static const char* directory = getenv("TB_RSX_TEXTURE_CAPTURE");
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
+    static const char* directory = tb_runtime_getenv("TB_RSX_TEXTURE_CAPTURE");
     if (!directory || !*directory || !raw || !decoded || !width || !height || width > 2048 || height > 2048 || raw_bytes > (16u << 20)) return;
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);

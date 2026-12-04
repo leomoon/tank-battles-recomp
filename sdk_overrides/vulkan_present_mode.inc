@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Swapchain present mode for the port's window.
  *
  * The guest paces itself on flips and the 60 Hz vblank beat; the swapchain
@@ -12,7 +13,7 @@ static VkPresentModeKHR tb_present_mode(void)
     static VkPresentModeKHR chosen = (VkPresentModeKHR)-1;
     if ((int)chosen != -1) return chosen;
     chosen = VK_PRESENT_MODE_FIFO_KHR;
-    const char* forced = getenv("TB_VK_PRESENT_MODE");
+    const char* forced = tb_runtime_getenv("TB_VK_PRESENT_MODE");
     if (forced && !strcmp(forced, "fifo")) {
         VK_LOG("window present mode FIFO (forced)\n");
         return chosen;

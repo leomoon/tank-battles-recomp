@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 /*
  * ps3recomp game project -- entry point template.
  *
@@ -299,7 +300,7 @@ static PresentQueue& present_queue(void) { static PresentQueue* q = new PresentQ
 
 static bool present_on_vblank(void)
 {
-    static const bool on = [] { const char* e = getenv("TB_PRESENT_ON_VBLANK"); return !e || strcmp(e, "0") != 0; }();
+    static const bool on = [] { const char* e = tb_runtime_getenv("TB_PRESENT_ON_VBLANK"); return !e || strcmp(e, "0") != 0; }();
     return on;
 }
 
@@ -312,7 +313,7 @@ static void present_note_vblank(void)
 
 static bool present_thread_on(void)
 {
-    static const bool on = [] { const char* e = getenv("TB_PRESENT_THREAD"); return !e || strcmp(e, "0") != 0; }();
+    static const bool on = [] { const char* e = tb_runtime_getenv("TB_PRESENT_THREAD"); return !e || strcmp(e, "0") != 0; }();
     return on;
 }
 
@@ -455,7 +456,7 @@ static int walker_sleep_us(unsigned us, void* kick = nullptr)
 static std::chrono::nanoseconds vblank_period(void)
 {
     double hz = 60.0;
-    if (const char* e = getenv("TB_VBLANK_HZ")) {
+    if (const char* e = tb_runtime_getenv("TB_VBLANK_HZ")) {
         const double v = strtod(e, nullptr);
         if (v >= 30.0 && v <= 240.0) hz = v;
     }
@@ -520,7 +521,7 @@ static DWORD WINAPI rsx_walker(LPVOID)
 #elif defined(_WIN32)
     ps3_thread_name("tb-rsx-walker");
 #endif
-    const char* title = getenv("PS3_TITLE");
+    const char* title = tb_runtime_getenv("PS3_TITLE");
     if (!title || !*title) title = "Tank Battles Recomp";
 
     int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);
@@ -621,7 +622,7 @@ static char s_vfs_root[1024];
 
 static void derive_vfs_root(const char* eboot)
 {
-    const char* env = getenv("PS3_VFS_ROOT");
+    const char* env = tb_runtime_getenv("PS3_VFS_ROOT");
     if (env && *env) { ppu_vfs_root = env; return; }
 
     strncpy(s_vfs_root, eboot, sizeof s_vfs_root - 1);
@@ -821,8 +822,8 @@ int tb_player_main(int argc, char** argv)
     {
         int width = 0, height = 0;
         tb_settings_window_preset(&width, &height);
-        const char* full = getenv("PS3RECOMP_FULLSCREEN");
-        if (!full) full = getenv("PS3RECOMP_VK_FULLSCREEN");
+        const char* full = tb_runtime_getenv("PS3RECOMP_FULLSCREEN");
+        if (!full) full = tb_runtime_getenv("PS3RECOMP_VK_FULLSCREEN");
         printf("[display preferences] mode=%s render_scale=%d%% window_preset=%dx%d\n",
                full && atoi(full) ? "borderless" : "windowed", tb_settings_render_scale(), width, height);
     }
@@ -851,17 +852,17 @@ int tb_player_main(int argc, char** argv)
     tank_battles_register_overrides();
     tank_battles_milestone("port overrides registered");
     if (!tank_battles_write_hle_inventory()) return 1;
-    if (getenv("TB_EXECUTION_PROBE")) return tank_battles_execution_probe();
-    if (getenv("TB_OFFLINE_PROBE")) return tank_battles_probe_offline_network();
-    if (getenv("TB_ENTITLEMENT_PROBE")) return tank_battles_probe_entitlement();
-    if (getenv("TB_ASSET_PROBE")) return tank_battles_probe_assets();
-    if (getenv("TB_HLE_AUDIT_ONLY")) {
+    if (tb_runtime_getenv("TB_EXECUTION_PROBE")) return tank_battles_execution_probe();
+    if (tb_runtime_getenv("TB_OFFLINE_PROBE")) return tank_battles_probe_offline_network();
+    if (tb_runtime_getenv("TB_ENTITLEMENT_PROBE")) return tank_battles_probe_entitlement();
+    if (tb_runtime_getenv("TB_ASSET_PROBE")) return tank_battles_probe_assets();
+    if (tb_runtime_getenv("TB_HLE_AUDIT_ONLY")) {
         fprintf(stderr, "[audit] registration-only startup; guest not dispatched\n");
         return 0;
     }
 #ifdef TB_DIAGNOSTIC_TESTS
     if (!tank_battles_verify_test_override()) return 1;
-    if (getenv("TB_DIAGNOSTIC_STALL")) {
+    if (tb_runtime_getenv("TB_DIAGNOSTIC_STALL")) {
         tank_battles_milestone("diagnostic test stall");
         for (;;) Sleep(100);
     }
@@ -869,8 +870,8 @@ int tb_player_main(int argc, char** argv)
 
 #if defined(PS3RECOMP_RSX_VULKAN)
     // Normal Vulkan launches request a real window and translated guest programs.
-    if (!getenv("PS3RECOMP_VK_WINDOW")) tb_host_env("PS3RECOMP_VK_WINDOW", "1", 0);
-    if (!getenv("PS3RECOMP_VK_GUEST_PROGRAMS")) tb_host_env("PS3RECOMP_VK_GUEST_PROGRAMS", "1", 0);
+    if (!tb_runtime_getenv("PS3RECOMP_VK_WINDOW")) tb_host_env("PS3RECOMP_VK_WINDOW", "1", 0);
+    if (!tb_runtime_getenv("PS3RECOMP_VK_GUEST_PROGRAMS")) tb_host_env("PS3RECOMP_VK_GUEST_PROGRAMS", "1", 0);
 #endif
 
     /* Install the guest-callback hook, then start the frame clock. It no-ops

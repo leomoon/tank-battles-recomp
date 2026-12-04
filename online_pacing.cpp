@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 // Title diagnostics and an explicit developer pacing experiment. This object
 // belongs to the title executable so
 // old runtime bundles and game-free runtime fixtures need no new ABI symbols.
@@ -32,18 +33,18 @@ struct Trace {
     bool clock_only=false, frame_only=false;
     uint64_t start=0,end=0;
     Trace() {
-        const char* value=getenv("TB_PACING_TRACE");
+        const char* value=tb_runtime_getenv("TB_PACING_TRACE");
         if (!value || !*value) return;
         path=value;
-        value=getenv("TB_PACING_TRIGGER");
+        value=tb_runtime_getenv("TB_PACING_TRIGGER");
         if (!value || !*value) return; // Explicit gameplay trigger is mandatory.
         trigger=value;
-        value=getenv("TB_PACING_CLOCK_ONLY");clock_only=value && std::string(value)=="1";
-        value=getenv("TB_PACING_FRAME_ONLY");frame_only=value && std::string(value)=="1";
-        value=getenv("TB_PACING_ROLE");
+        value=tb_runtime_getenv("TB_PACING_CLOCK_ONLY");clock_only=value && std::string(value)=="1";
+        value=tb_runtime_getenv("TB_PACING_FRAME_ONLY");frame_only=value && std::string(value)=="1";
+        value=tb_runtime_getenv("TB_PACING_ROLE");
         if(value && (std::string(value)=="host" || std::string(value)=="invited")) role=value;
         double seconds=20;
-        if((value=getenv("TB_PACING_SECONDS"))) {
+        if((value=tb_runtime_getenv("TB_PACING_SECONDS"))) {
             char* tail=nullptr;double parsed=strtod(value,&tail);
             if(tail && !*tail && parsed>=1 && parsed<=120) seconds=parsed;
         }
@@ -107,7 +108,7 @@ struct RecoveryExperiment {
     const bool enabled=[] {
         // Ordinary players use the validated helper. This developer control
         // selects the original path for diagnostics, never a user setting.
-        const char* value=getenv("TB_ONLINE_PACING");
+        const char* value=tb_runtime_getenv("TB_ONLINE_PACING");
         const bool on=!value || !*value || std::string(value)!="original";
         if(value && *value && std::string(value)!="original" && std::string(value)!="recovery-render")
             fprintf(stderr,"[online pacing] unknown comparison option; using recovery rendering\n");
@@ -145,6 +146,7 @@ extern "C" void tb_pacing_experiment(ppu_context* c,unsigned op) {
         // Verify the frame advanced by the original title call, then updated.
         // A request cannot render a later update or survive supersession.
         const bool active=vm_read8(state.queue+0x14) && vm_read8(pacer+0x121);
+#if TB_DEVELOPER_DIAGNOSTICS
         auto& diagnostic=trace();
         if(diagnostic.active.load(std::memory_order_acquire) && c->gpr[29]==1) {
             Event event;event.kind=19;event.object=state.manager;event.sequence=state.remote;
@@ -153,15 +155,18 @@ extern "C" void tb_pacing_experiment(ppu_context* c,unsigned op) {
             event.result=uint32_t(tb_host_now()-state.observed_ns);event.interval_bits=state.queue;
             diagnostic.push(event);
         }
+#endif
         if(!state.consume(vm_read32(state.manager+0x20),tb_host_now(),active,
                           c->gpr[29]==1 && vm_read8(pacer+0x122)==1))return;
         c->gpr[29]=0; // Only this loaded render decision changes.
+#if TB_DEVELOPER_DIAGNOSTICS
         auto& recorder=trace();
         if(recorder.active.load(std::memory_order_acquire)) {
             Event event;event.kind=16;event.object=pacer;event.sequence=state.remote;
             event.previous_us=state.local;event.correction=vm_read32(pacer+0x124);
             recorder.push(event);
         }
+#endif
     }
 }
 
@@ -174,6 +179,10 @@ extern "C" void tb_pacing_experiment(ppu_context* c,unsigned op) {
 // 14: title role-comparison identifiers.
 // 20/21/22: adaptive interval maximum, output and member timing input.
 extern "C" void tb_pacing_hook(ppu_context* c,unsigned op) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     auto& t=trace();
     if(!t.active.load(std::memory_order_acquire))return;
     if(t.clock_only && op!=11)return;

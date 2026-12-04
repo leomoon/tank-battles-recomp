@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 #include "boot_diagnostics.h"
 #include "stubs.h"
 #include "execution_policy_api.h"
@@ -111,8 +112,8 @@ static LONG WINAPI report_exception(EXCEPTION_POINTERS* info) {
 }
 #endif
 void tank_battles_diagnostics_init() {
-    if (const char* value = getenv("TB_TRACE_NID")) trace_nid = static_cast<uint32_t>(strtoul(value, nullptr, 0));
-    if (const char* value = getenv("TB_OFFLINE_TRACE")) trace_offline = value[0] == '1';
+    if (const char* value = tb_runtime_getenv("TB_TRACE_NID")) trace_nid = static_cast<uint32_t>(strtoul(value, nullptr, 0));
+    if (const char* value = tb_runtime_getenv("TB_OFFLINE_TRACE")) trace_offline = value[0] == '1';
 #ifdef _WIN32
     SetUnhandledExceptionFilter(report_exception);
 #else
@@ -124,7 +125,7 @@ void tank_battles_diagnostics_init() {
         if (sigaction(number, &action, nullptr) != 0)
             fprintf(stderr, "[diagnostic] could not install signal handler %d\n", number);
 #endif
-    if (const char* path=getenv("TB_DIAGNOSTIC_TRIGGER");path && *path) {
+    if (const char* path=tb_runtime_getenv("TB_DIAGNOSTIC_TRIGGER");path && *path) {
         const auto trigger=std::filesystem::u8path(path);
         request_watcher=std::thread([trigger] {
             while(!stop_requests.load()) {
@@ -142,6 +143,10 @@ void tank_battles_milestone(const char* name) {
 }
 extern "C" void tb_sdk_ps3_hle_call(uint32_t, ppu_context*);
 extern "C" void ps3_hle_call(uint32_t nid, ppu_context* context) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    if (!tank_battles_dispatch_override(nid, context)) tb_sdk_ps3_hle_call(nid, context);
+    return;
+#endif
     if (context->thread_id < 64) {
         auto& s = snapshots[context->thread_id];
         s.sequence.fetch_add(1);

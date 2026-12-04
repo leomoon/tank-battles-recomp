@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* TB_GPU_RESOLVE (default on): run an NV3089 scaled-image blit between two
  * draw-engine colour surfaces on the GPU instead of reading the source back
  * into guest memory, copying on the CPU and uploading the destination again.
@@ -25,7 +26,7 @@ __attribute__((weak)) int rsx_draw_engine_gpu_blit(u32 sloc, u32 soff, u32 spitc
 static int tb_gpu_resolve_on(void)
 {
     static int on = -1;
-    if (on < 0) { const char* e = getenv("TB_GPU_RESOLVE"); on = !e || strcmp(e, "0") != 0; }
+    if (on < 0) { const char* e = tb_runtime_getenv("TB_GPU_RESOLVE"); on = !e || strcmp(e, "0") != 0; }
     return on;
 }
 

@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Asynchronous draw-batch submission (TB_VK_ASYNC, default on with batching).
  *
  * vk_eng_flush used to submit the open batch and wait for the GPU before the
@@ -58,8 +59,8 @@ static void tb_async_init(void)
 {
     if (tb_async >= 0) return;
     tb_async = 0;
-    const char* mode = getenv("TB_VK_ASYNC");
-    if ((mode && !strcmp(mode, "0")) || getenv("TB_GPU_TIMING")) {
+    const char* mode = tb_runtime_getenv("TB_VK_ASYNC");
+    if ((mode && !strcmp(mode, "0")) || tb_runtime_getenv("TB_GPU_TIMING")) {
         VK_LOG("draw batches: serial submission\n");
         return;
     }

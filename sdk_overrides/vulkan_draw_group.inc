@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Port-owned bounded same-target draw groups. The SDK rings give each draw
  * immutable vertex/index/constants/descriptors until the existing fence wait.
  * Reuse a subpass only for attachment operations in rasterization order;
@@ -48,7 +49,7 @@ static void tb_group_emit(const tb_group_draw* draw)
 static int tb_group_on(void)
 {
     static int on=-1;
-    if(on<0){const char* mode=getenv("TB_VK_SUBMIT_MODE");on=!mode || strcmp(mode,"grouped")==0;}
+    if(on<0){const char* mode=tb_runtime_getenv("TB_VK_SUBMIT_MODE");on=!mode || strcmp(mode,"grouped")==0;}
     return on;
 }
 static void tb_group_end(void)

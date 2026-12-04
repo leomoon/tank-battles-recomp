@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Exact index-result reuse only. Inputs are freshly read every draw; vertex
  * values, constants, descriptors and GPU resource lifetimes are not cached. */
 #define TB_REMAP_LIMIT 65536u
@@ -14,8 +15,8 @@ static int tb_remap_build(rsx_vertex_remap* remap,rsx_vertex_ref* refs,u32 count
 {
  TB_DEPTH_COST("index-remap",0,g.frames);
  static int enabled=-1,verify=-1;   /* per draw: read the switches once */
- if(enabled<0){const char* e=getenv("TB_DRAW_REMAP_CACHE");enabled=e && !strcmp(e,"1");}
- if(verify<0){const char* e=getenv("TB_DRAW_REMAP_VERIFY");verify=e && !strcmp(e,"1");}
+ if(enabled<0){const char* e=tb_runtime_getenv("TB_DRAW_REMAP_CACHE");enabled=e && !strcmp(e,"1");}
+ if(verify<0){const char* e=tb_runtime_getenv("TB_DRAW_REMAP_VERIFY");verify=e && !strcmp(e,"1");}
  if(!enabled || !remap || !refs || !unique || !count || count>TB_REMAP_LIMIT)
   return rsx_vertex_remap_build(remap,refs,count,unique);
  const size_t source_bytes=(size_t)count*sizeof *refs;

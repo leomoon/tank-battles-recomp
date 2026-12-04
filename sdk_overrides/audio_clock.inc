@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* The host device, rather than a rounded usleep, paces ring consumption.
  * Never advance the guest cursor or notify its producer while the device
  * already has four blocks queued. A missing device uses monotonic time.
@@ -60,7 +61,7 @@ static void* audio_mix_thread_func(void* arg)
 #endif
     u64 start=tb_host_now(),blocks=0;
     u64 stats_start=start,stats_blocks=0,stats_silent=0,stats_bursts=0,last_mix=0;
-    const int rate=getenv("AUDIO_RATE")!=NULL,peak_on=getenv("AUDIO_PEAK")!=NULL;
+    const int rate=tb_runtime_getenv("AUDIO_RATE")!=NULL,peak_on=tb_runtime_getenv("AUDIO_PEAK")!=NULL;
     while (s_mix_thread_running) {
         const int room=audio_backend_room();
         if (room>=0 && room<CELL_AUDIO_BLOCK_SAMPLES) {audio_backend_wait();continue;}

@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* When does a guest-visible RSX publication (back-end/texture label 0x1D70/
  * 0x1D74, NV406E semaphore release, SET_REFERENCE 0x0050, NOTIFY 0x0104,
  * GET_REPORT 0x1800) have to wait for the host GPU?
@@ -31,7 +32,7 @@ static int tb_label_sync(void)
 {
     static int sync = -1;
     if (sync < 0) {
-        const char* e = getenv("TB_LABEL_SYNC");
+        const char* e = tb_runtime_getenv("TB_LABEL_SYNC");
         sync = e && *e == '1';
     }
     return sync;

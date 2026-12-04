@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Cache host GPU readback bytes only. Every request still materializes guest
  * bytes and follows the original endian/tiling path. FIFO-thread ownership. */
 static void eng_row_convert(u8* dst,const u8* src,u32 w,int rgba,int to_guest);
@@ -29,7 +30,7 @@ static void tb_color_readback_reset(void)
 }
 static const u8* tb_color_readback_rows(const eng_surface* s,u32 x,u32 y,u32 w,u32 h,u32 bpp)
 {
- const char* enabled=getenv("TB_COLOR_READBACK_CACHE");
+ const char* enabled=tb_runtime_getenv("TB_COLOR_READBACK_CACHE");
  const u64 bytes=(u64)s->w*s->h*bpp;
  const int cache_owned=!enabled && tb_vk_scale_tracked(s->handle);
  if((!cache_owned && (!enabled || strcmp(enabled,"1"))) || !s->color_serial || !bytes || bytes>(32u<<20) ||

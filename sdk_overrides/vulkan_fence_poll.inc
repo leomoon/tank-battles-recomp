@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Short Linux fence polling keeps completion and publication synchronous.
  * Both time and probe count are bounded; long GPU work uses the original wait. */
 #include "../frame_budget.h"
@@ -13,7 +14,7 @@ static VkResult tb_fence_wait(VkFence fence)
 static VkResult tb_fence_wait_inner(VkFence fence)
 {
 #if defined(__linux__)
-    const char* mode=getenv("TB_VK_FENCE_POLL");
+    const char* mode=tb_runtime_getenv("TB_VK_FENCE_POLL");
     if(mode && !strcmp(mode,"1")) {
         const uint64_t start=tb_depth_cost_now();
         for(unsigned probe=0;probe<256;probe++) {

@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 // Opt-in frame-budget timeline: see frame_budget.h and scripts/frame_budget.py.
 #include "frame_budget.h"
 #include "host_services.h"
@@ -31,7 +32,7 @@ double g_delay = 5.0, g_seconds = 20.0;
 void request_arm(int) { g_arm_requested.store(1, std::memory_order_relaxed); }
 
 double env_seconds(const char* name, double fallback, double low, double high) {
-    const char* value = getenv(name);
+    const char* value = tb_runtime_getenv(name);
     if (!value || !*value) return fallback;
     const double parsed = strtod(value, nullptr);
     return parsed >= low && parsed <= high ? parsed : fallback;
@@ -51,7 +52,7 @@ void watcher() {
     prctl(PR_SET_NAME, "tb-frame-budget", 0, 0, 0);
 #endif
     uint32_t last = 0;
-    const char* trigger = getenv("TB_FRAME_BUDGET_TRIGGER");
+    const char* trigger = tb_runtime_getenv("TB_FRAME_BUDGET_TRIGGER");
     while (!g_stop.load(std::memory_order_relaxed)) {
         if (trigger && *trigger) {
             std::error_code error;
@@ -84,7 +85,11 @@ void watcher() {
 }
 
 extern "C" void tb_frame_budget_init(void) {
-    const char* path = getenv("TB_FRAME_BUDGET");
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
+    const char* path = tb_runtime_getenv("TB_FRAME_BUDGET");
     if (!path || !*path) return;
     g_delay = env_seconds("TB_FRAME_BUDGET_DELAY", 5.0, 0.0, 600.0);
     g_seconds = env_seconds("TB_FRAME_BUDGET_SECONDS", 20.0, 1.0, 120.0);
@@ -110,10 +115,18 @@ extern "C" void tb_frame_budget_init(void) {
 }
 
 extern "C" int tb_frame_budget_on(void) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return 0;
+#endif
+
     return g_enabled.load(std::memory_order_relaxed) && ps3_ft_on();
 }
 
-extern "C" uint64_t tb_frame_budget_now(void) { return ps3_ft_now(); }
+extern "C" uint64_t tb_frame_budget_now(void) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return 0;
+#endif
+ return ps3_ft_now(); }
 
 #if defined(__APPLE__)
 extern "C" __thread const char* tb_wait_label = nullptr;
@@ -122,6 +135,10 @@ extern "C" thread_local const char* tb_wait_label = nullptr;
 #endif
 
 extern "C" uint32_t tb_frame_budget_site(const char* label) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return 0;
+#endif
+
     // Walker-only in practice; a mutex keeps the table sound regardless.
     static std::mutex mutex;
     static const char* sites[256];
@@ -137,10 +154,18 @@ extern "C" uint32_t tb_frame_budget_site(const char* label) {
 }
 
 extern "C" void tb_frame_budget_span(unsigned kind, uint32_t a, uint64_t t0, uint64_t t1) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     ps3_ft_span((int)kind, 0, a, 0, t0, t1);
 }
 
 extern "C" void tb_frame_budget_mark(unsigned kind, uint32_t a, uint32_t b) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     if (!g_enabled.load(std::memory_order_relaxed) || __atomic_load_n(&g_ps3_ft.on, __ATOMIC_RELAXED) != 2) return;
     const uint64_t t = ps3_ft_now();
     ps3_ft_span((int)kind, 0, a, b, t, t);
@@ -150,6 +175,10 @@ extern "C" void tb_frame_budget_mark(unsigned kind, uint32_t a, uint32_t b) {
 // is written at most every 0.5 ms per counter, so a busy counter cannot fill
 // the trace. The report differences the last total before each flip.
 extern "C" void tb_frame_budget_count(uint32_t id, uint32_t amount) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     static std::atomic<uint32_t> totals[64];
     static std::atomic<uint64_t> written[64];
     if (id >= 64 || !g_enabled.load(std::memory_order_relaxed) ||

@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 #include "texture_decode.h"
 #include <chrono>
 #include <cstdio>
@@ -13,7 +14,7 @@ uint64_t now() {
 }
 struct DecodeProfile {
     struct Row { u32 format,w,h,pitch,dst_pitch; int swizzled,argb; uint64_t calls=0,pixels=0,bytes=0,ns=0; };
-    const char* path=std::getenv("TB_TEXTURE_DECODE_PROFILE");
+    const char* path=tb_runtime_getenv("TB_TEXTURE_DECODE_PROFILE");
     std::mutex mutex;
     std::array<Row,128> rows{};
     unsigned count=0,reports=0;
@@ -43,10 +44,17 @@ struct DecodeProfile {
 DecodeProfile& profile(){static auto* value=new DecodeProfile;return *value;}
 }
 extern "C" void rsx_texture_decode(void* dst,u32 pitch,const u8* src,u32 w,u32 h,const rsx_tex_layout* tl,int argb) {
+#if TB_DEVELOPER_DIAGNOSTICS
     auto& p=profile();const bool record=p.path && *p.path && tl && dst && src && w && h;
     const auto start=record?now():0;
-    static const bool specialized=[] {const char* mode=std::getenv("TB_TEXTURE_DECODE_MODE");return !mode || std::string(mode)=="specialized";}();
+#else
+    const bool record=false;
+    const uint64_t start=0;
+#endif
+    static const bool specialized=[] {const char* mode=tb_runtime_getenv("TB_TEXTURE_DECODE_MODE");return !mode || std::string(mode)=="specialized";}();
     if(!specialized || !tb_texture_decode_specialized(dst,pitch,src,w,h,tl,argb))
         tb_texture_decode_reference(dst,pitch,src,w,h,tl,argb);
+#if TB_DEVELOPER_DIAGNOSTICS
     if(record)p.add(*tl,w,h,pitch,argb,now()-start);
+#endif
 }

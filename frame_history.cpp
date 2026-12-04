@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 #include "execution_policy_api.h"
 #include <chrono>
 #include <atomic>
@@ -9,24 +10,28 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 struct History {
-    const char* directory = std::getenv("TB_FRAME_HISTORY");
+    const char* directory = tb_runtime_getenv("TB_FRAME_HISTORY");
     unsigned limit = 96, saved = 0;
     double after = 0;
     Clock::time_point start = Clock::now();
     std::mutex lock;
     uint32_t buffer = 0, surface = 0, offset = 0;
     History() {
-        if (const char* e = std::getenv("TB_FRAME_HISTORY_LIMIT")) {
+        if (const char* e = tb_runtime_getenv("TB_FRAME_HISTORY_LIMIT")) {
             unsigned value = std::strtoul(e, nullptr, 10);
             limit = value > 240 ? 240 : value;
         }
-        if (const char* e = std::getenv("TB_FRAME_HISTORY_AFTER")) after = std::atof(e);
+        if (const char* e = tb_runtime_getenv("TB_FRAME_HISTORY_AFTER")) after = std::atof(e);
     }
 };
 History& history() { static History h; return h; }
 }
 extern "C" void tb_scanout_sample(uint32_t buffer, uint32_t surface, uint32_t offset)
 {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     auto& h = history();
     if (!h.directory || !*h.directory) return;
     std::lock_guard<std::mutex> guard(h.lock);
@@ -34,7 +39,11 @@ extern "C" void tb_scanout_sample(uint32_t buffer, uint32_t surface, uint32_t of
 }
 extern "C" void tb_frame_order(uint32_t buffer,uint32_t offset,uint64_t serial,uint32_t present)
 {
-    static const char* path=std::getenv("TB_FRAME_ORDER_TRACE");
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
+    static const char* path=tb_runtime_getenv("TB_FRAME_ORDER_TRACE");
     if (!path || !*path) return;
     static unsigned count=0;
     if (count++>=12000) return;
@@ -47,7 +56,11 @@ extern "C" void tb_frame_order(uint32_t buffer,uint32_t offset,uint64_t serial,u
 }
 extern "C" void tb_frame_event(uint32_t kind,uint32_t a,uint32_t b,uint32_t c,uint32_t d)
 {
-    static const char* path=std::getenv("TB_FRAME_ORDER_TRACE");
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
+    static const char* path=tb_runtime_getenv("TB_FRAME_ORDER_TRACE");
     if (!path || !*path) return;
     static std::atomic<unsigned> count{0};
     if (count.fetch_add(1,std::memory_order_relaxed)>=120000) return;
@@ -60,6 +73,10 @@ extern "C" void tb_frame_event(uint32_t kind,uint32_t a,uint32_t b,uint32_t c,ui
 }
 extern "C" void tb_frame_history(const void* pixels, uint32_t width, uint32_t height, uint32_t present)
 {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     auto& h = history();
     if (!h.directory || !*h.directory) return;
     std::lock_guard<std::mutex> guard(h.lock);

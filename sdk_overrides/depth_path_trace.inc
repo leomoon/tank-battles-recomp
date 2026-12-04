@@ -1,8 +1,9 @@
+#include "../diagnostics_policy.h"
 /* Bounded diagnostics only. No guest bytes or texture payloads are recorded. */
 static int tb_depth_trace_enabled(void)
 {
     static int enabled=-1;
-    if(enabled<0)enabled=getenv("TB_DEPTH_PATH_TRACE")!=NULL;
+    if(enabled<0)enabled=tb_runtime_getenv("TB_DEPTH_PATH_TRACE")!=NULL;
     return enabled;
 }
 static void tb_depth_trace(u32 slot,const rsx_dsp_texture* t)

@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 #include "execution_policy_api.h"
 #include <cstdio>
 #include <cstdlib>
@@ -14,7 +15,7 @@
 
 namespace {
 struct Trace {
-    const char* directory = getenv("TB_RESOURCE_TRACE");
+    const char* directory = tb_runtime_getenv("TB_RESOURCE_TRACE");
     std::mutex mutex;
     FILE* events = nullptr;
     FILE* payload = nullptr;
@@ -38,6 +39,10 @@ Trace& trace(){static Trace instance;return instance;}
 }
 extern "C" void tb_resource_read(int host_fd, uint64_t offset, const void* data, uint64_t size, uint32_t ea)
 {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     auto& t=trace();if(!t.events || !t.payload || !size)return;
     char path[4096];
 #ifdef _WIN32
@@ -67,6 +72,10 @@ extern "C" void tb_resource_read(int host_fd, uint64_t offset, const void* data,
 }
 extern "C" void tb_resource_hle(uint32_t nid)
 {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     auto& t=trace();if(!t.events || !t.media.count(nid))return;
     std::lock_guard<std::mutex> lock(t.mutex);
     if(t.records++<65536) {fprintf(t.events,"{\"media_nid\":%u}\n",nid);fflush(t.events);}
@@ -74,7 +83,11 @@ extern "C" void tb_resource_hle(uint32_t nid)
 
 extern "C" void tb_input_sample(uint32_t kind, uint32_t port, uint32_t buttons)
 {
-    static const bool enabled=getenv("TB_INPUT_TRACE")!=nullptr;
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
+    static const bool enabled=tb_runtime_getenv("TB_INPUT_TRACE")!=nullptr;
     if(!enabled || kind>1 || port>3)return;
     auto& t=trace();if(!t.events)return;
     std::lock_guard<std::mutex> lock(t.mutex);

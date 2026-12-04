@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 #include "depth_cost_trace.h"
 void tb_rsx_guest_wrote_bytes(u32 location,u32 offset,u32 bytes);
 void tb_rsx_guest_read_bytes(u32 location,u32 offset,u32 bytes);
@@ -64,7 +65,7 @@ static void tb_m2mf_copy(void)
             tb_rsx_guest_wrote_bytes(dl,off,(u32)dw);
     }
     { static const char* trace; static int initialized; static unsigned count;
-      if (!initialized) { trace = getenv("TB_RSX_TEXTURE_CAPTURE"); initialized = 1; }
+      if (!initialized) { trace = tb_runtime_getenv("TB_RSX_TEXTURE_CAPTURE"); initialized = 1; }
       if (trace && count++ < 64)
           fprintf(stderr, "[NV0039] copied src=%x:%08x dst=%x:%08x columns=%u rows=%u format=%04x\n",
                   sl, tb_m2mf.src, dl, tb_m2mf.dst, n, rows, tb_m2mf.format); }

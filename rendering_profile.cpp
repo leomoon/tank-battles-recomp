@@ -1,3 +1,4 @@
+#include "diagnostics_policy.h"
 #include "rendering_profile.h"
 #include <atomic>
 #include <chrono>
@@ -23,10 +24,10 @@ struct Profile {
     unsigned reports = 0, report_limit = 120;
     std::mutex mutex;
     Profile() {
-        if(const char* n=getenv("TB_RENDER_PROFILE_MAX_REPORTS")) {const long value=strtol(n,nullptr,10);if(value>0 && value<=600)report_limit=(unsigned)value;}
-        const char* mode = getenv("TB_RENDER_PROFILE_MODE");
+        if(const char* n=tb_runtime_getenv("TB_RENDER_PROFILE_MAX_REPORTS")) {const long value=strtol(n,nullptr,10);if(value>0 && value<=600)report_limit=(unsigned)value;}
+        const char* mode = tb_runtime_getenv("TB_RENDER_PROFILE_MODE");
         scopes = !mode || mode[0] != 'c';
-        const char* path = getenv("TB_RENDER_PROFILE");
+        const char* path = tb_runtime_getenv("TB_RENDER_PROFILE");
         if (path && *path) {
             file = fopen(path, "w");
             if (!file) fprintf(stderr, "[render-profile] cannot open requested output\n");
@@ -48,12 +49,24 @@ void add(unsigned kind, uint64_t elapsed) {
 }
 }
 extern "C" uint64_t tb_render_clock(unsigned kind) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return 0;
+#endif
+
     return kind < kinds && profile().file && profile().scopes ? now() : 0;
 }
 extern "C" void tb_render_finish(unsigned kind, uint64_t start) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     if (start && kind < kinds) add(kind, now() - start);
 }
 extern "C" void tb_render_frame() {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     auto& p = profile();
     if (!p.file) return;
     std::lock_guard<std::mutex> lock(p.mutex);
@@ -84,10 +97,10 @@ struct GameplayTiming {
     FILE* file=nullptr;
     uint64_t base=0,last_write=0;
     GameplayCadence cadence;
-    GameplayRecordingWindow window{getenv("TB_GAMEPLAY_TIMING_SECONDS")};
+    GameplayRecordingWindow window{tb_runtime_getenv("TB_GAMEPLAY_TIMING_SECONDS")};
     std::mutex mutex;
     GameplayTiming() {
-        if(const char* path=getenv("TB_GAMEPLAY_TIMING")) {
+        if(const char* path=tb_runtime_getenv("TB_GAMEPLAY_TIMING")) {
             file=fopen(path,"w");
             if(file)base=now();
         }
@@ -112,6 +125,10 @@ struct GameplayTiming {
 GameplayTiming& gameplay_timing(){static GameplayTiming* value=new GameplayTiming;return *value;}
 }
 extern "C" void tb_gameplay_event(unsigned kind,uint64_t serial) {
+#if !TB_DEVELOPER_DIAGNOSTICS
+    return;
+#endif
+
     auto& p=gameplay_timing();if(!p.file)return;
     std::lock_guard<std::mutex> guard(p.mutex);
     const auto t=now()-p.base;

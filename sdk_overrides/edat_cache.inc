@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Host cache publication for the pinned EDAT resolver. SHA-1 here detects
  * accidental stale/corrupt cache contents; EDAT authentication remains in the
  * original decryptor. No key material is written to the completion record. */
@@ -52,7 +53,7 @@ static int tb_cache_valid(const char* source, const char* plain, const char* mar
 
 const char* edat_resolve(const char* host_path, char* buf, size_t cap)
 {
-    const char* enabled = getenv("PS3_EDAT");
+    const char* enabled = tb_runtime_getenv("PS3_EDAT");
     if ((enabled && enabled[0] == '0') || !host_path || !edat_is_npd(host_path)) return host_path;
     if ((size_t)snprintf(buf, cap, "%s.dec", host_path) >= cap) return host_path;
     char lock_path[4096], marker[4096], temp[4096], stamp_temp[4096];

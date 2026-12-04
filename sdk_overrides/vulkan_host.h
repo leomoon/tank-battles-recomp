@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 #pragma once
 /* Loader and queue-lock adapters only. Preserve Vulkan submission semantics. */
 #ifdef _WIN32
@@ -71,7 +72,7 @@ static void* tb_vk_try(const char* path, int flags)
  * beside the executable and the user has not chosen drivers themselves. */
 static void tb_vk_bundled_driver(void)
 {
-    if (getenv("VK_DRIVER_FILES") || getenv("VK_ICD_FILENAMES")) return;
+    if (tb_runtime_getenv("VK_DRIVER_FILES") || tb_runtime_getenv("VK_ICD_FILENAMES")) return;
     char exe[PATH_MAX], json[PATH_MAX];
     if (!tb_vk_executable_dir(exe, sizeof exe)) return;
     static const char* const where[] = {
@@ -90,7 +91,7 @@ static void* tb_vulkan_dlopen(const char* unused, int flags)
     tb_vk_loader_error[0] = 0;
     tb_vk_loader_path[0] = 0;
     static const char* const libs[] = { "libvulkan.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib" };
-    const char* explicit_path = getenv("TB_VULKAN_LIBRARY");
+    const char* explicit_path = tb_runtime_getenv("TB_VULKAN_LIBRARY");
     void* handle = NULL;
     if (explicit_path && *explicit_path) {
         tb_vk_bundled_driver();
@@ -106,7 +107,7 @@ static void* tb_vulkan_dlopen(const char* unused, int flags)
             snprintf(dirs[count++], PATH_MAX, "%s/lib", exe);
             snprintf(dirs[count++], PATH_MAX, "%s", exe);
         }
-        const char* sdk = getenv("VULKAN_SDK");
+        const char* sdk = tb_runtime_getenv("VULKAN_SDK");
         if (sdk && *sdk) snprintf(dirs[count++], PATH_MAX, "%s/lib", sdk);
         snprintf(dirs[count++], PATH_MAX, "/opt/homebrew/lib");
         snprintf(dirs[count++], PATH_MAX, "/usr/local/lib");
@@ -141,7 +142,7 @@ static const char* tb_vulkan_dlerror(void)
  * pointed at the resolved library before the window exists. */
 static void tb_apple_vulkan_prepare_sdk(void)
 {
-    if (!getenv("SDL_VULKAN_LIBRARY")) {
+    if (!tb_runtime_getenv("SDL_VULKAN_LIBRARY")) {
         void* probe = tb_vulkan_dlopen(NULL, RTLD_NOW | RTLD_LOCAL);
         if (probe) dlclose(probe);
     }

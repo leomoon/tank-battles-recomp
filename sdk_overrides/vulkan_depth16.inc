@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Exact Z16 conversion. Initial path waits for completion before reuse. */
 #include "../shaders/depth16_spirv.inc"
 static struct {
@@ -52,7 +53,7 @@ static u32 tb_vk_depth16(void* user,u32 depth,u32 w,u32 h,u32 format) {
   * the exact vulkan_depth16 fixture; Vulkan's correctly rounded float
   * multiply/add keep the quantization portable. TB_DEPTH_GPU=0 selects the
   * reference CPU conversion. */
- const char* enabled=getenv("TB_DEPTH_GPU");
+ const char* enabled=tb_runtime_getenv("TB_DEPTH_GPU");
  const int on=!enabled || strcmp(enabled,"0")!=0;
  if(!on || format!=0x92 || !w || !h || w>2048 || h>2048)return 0;
  vk_eng_obj* z=vk_eng_get(depth,VK_ENG_DEPTH);

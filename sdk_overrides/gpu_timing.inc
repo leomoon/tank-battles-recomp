@@ -1,3 +1,4 @@
+#include "../diagnostics_policy.h"
 /* Sparse, opt-in GPU timestamps for the serialized general command buffer.
  * Every 256th submission is sampled; no extra GPU waits are introduced. */
 #include "../host_services.h"
@@ -13,7 +14,7 @@ static void tb_gpu_begin(void)
     tb_gpu_active=0;
     if(!tb_gpu_checked) {
         tb_gpu_checked=1;
-        const char* path=getenv("TB_GPU_TIMING");
+        const char* path=tb_runtime_getenv("TB_GPU_TIMING");
         if(!path || !*path)return;
         VkPhysicalDeviceProperties props;pvkGetPhysicalDeviceProperties(s_vk.phys,&props);
         u32 count=0;pvkGetPhysicalDeviceQueueFamilyProperties(s_vk.phys,&count,NULL);
