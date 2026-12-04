@@ -49,11 +49,9 @@ static void tank_battles_spu_poll(spu_context* ctx)
 void tank_battles_spu_idle_init(void)
 {
     const char* setting = getenv("TB_RAW_SPU_IDLE");
-#ifdef __linux__
+/* The identified idle loop and bounded wake path are platform independent.
+     * Keep original polling available for diagnostics on every host. */
     const int enabled = !setting || strcmp(setting, "0") != 0;
-#else
-    const int enabled = setting && strcmp(setting, "1") == 0;
-#endif
     g_spu_idle_poll_hook = enabled ? tank_battles_spu_poll : NULL;
     fprintf(stderr, "[spu-idle] bounded wait %s\n", enabled ? "enabled" : "disabled");
 }

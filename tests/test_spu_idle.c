@@ -57,11 +57,7 @@ int main(void)
     context.gpr[1]._u32[0] = 0x100;
     setting(NULL);
     tank_battles_spu_idle_init();
-#ifdef __linux__
     assert(g_spu_idle_poll_hook);
-#else
-    assert(!g_spu_idle_poll_hook);
-#endif
     setting("0");
     tank_battles_spu_idle_init();
     assert(!g_spu_idle_poll_hook);
