@@ -72,8 +72,11 @@ class OfflineNetworkTests(unittest.TestCase):
         if self.guard:
             self.assertIn('[offline-sandbox] new sockets blocked',log)
         self.assertNotIn('[sys_net] PS3_NET_ONLINE: host sockets registered',log)
-        self.assertIn('[offline-trace]',log)
-        self.assertIn('name=net-dialog-event',log)
+        if os.environ.get('TB_TEST_DIAGNOSTICS')=='0':
+            self.assertNotIn('[offline-trace]',log)
+        else:
+            self.assertIn('[offline-trace]',log)
+            self.assertIn('name=net-dialog-event',log)
         count=re.search(r'\[offline-probe\] ALL PASS checks=(\d+)',log)
         self.assertIsNotNone(count,log[-2500:])
         self.assertGreaterEqual(int(count[1]),500)

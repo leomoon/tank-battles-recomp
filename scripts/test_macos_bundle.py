@@ -75,6 +75,7 @@ class ManifestChecks(unittest.TestCase):
     """Bundle-level rejection on a tiny hand-made manifest."""
 
     def make_bundle(self, build):
+        build=dict(build, developer_diagnostics=1)
         temp = tempfile.TemporaryDirectory()
         root = Path(temp.name)
         (root / "include").mkdir()

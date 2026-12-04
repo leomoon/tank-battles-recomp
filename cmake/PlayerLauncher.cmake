@@ -8,6 +8,9 @@ add_executable(PlayTankBattles WIN32
     "${TB_LAUNCHER_DIR}/platform.cpp" "${TB_LAUNCHER_DIR}/ui.cpp"
     "${TB_LAUNCHER_DIR}/../player_settings.cpp")
 target_compile_features(PlayTankBattles PRIVATE cxx_std_20)
+if(DEFINED TB_DEVELOPER_DIAGNOSTICS)
+    target_compile_definitions(PlayTankBattles PRIVATE TB_DEVELOPER_DIAGNOSTICS=$<BOOL:${TB_DEVELOPER_DIAGNOSTICS}>)
+endif()
 target_include_directories(PlayTankBattles PRIVATE "${TB_LAUNCHER_DIR}")
 
 if(NOT TARGET SDL2::SDL2-static AND NOT TARGET SDL2::SDL2)

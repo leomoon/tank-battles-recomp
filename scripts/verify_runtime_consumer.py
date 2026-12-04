@@ -21,6 +21,8 @@ def main():
     args=parser.parse_args();bundle=Path(args.bundle).resolve();out=Path(args.output).resolve()
     manifest=verify(bundle,source=args.source)
     out.mkdir(parents=True,exist_ok=False)
+    policy=manifest['build']['developer_diagnostics']
+    (out/'policy_check.cpp').write_text('#include "diagnostics_policy.h"\nstatic_assert(TB_DEVELOPER_DIAGNOSTICS == '+str(policy)+', "consumer diagnostics policy mismatch");\n')
     data=out/'synthetic'
     sdk=ROOT/'external/ps3recomp'
     run(sys.executable,ROOT/'scripts/prepare_runtime_fixture.py','--sdk',sdk,'--output',data)
@@ -40,7 +42,7 @@ set(TB_RUNTIME_CPU_SMOKE ON)
 set(TB_RUNTIME_ROOT "@BUNDLE@")
 include("@BUNDLE@/cmake/RuntimeConsumer.cmake")
 include("@SPU@/sources.cmake")
-add_executable(consumer "@DATA@/smoke_recomp.c" "@BUNDLE@/src/runtime_entry.cpp" ${SPU_GENERATED_SOURCES})
+add_executable(consumer "${CMAKE_CURRENT_SOURCE_DIR}/policy_check.cpp" "@DATA@/smoke_recomp.c" "@BUNDLE@/src/runtime_entry.cpp" ${SPU_GENERATED_SOURCES})
 target_include_directories(consumer BEFORE PRIVATE "@DATA@")
 target_link_libraries(consumer PRIVATE TankBattlesRuntime)
 set_target_properties(consumer PROPERTIES LINKER_LANGUAGE CXX)

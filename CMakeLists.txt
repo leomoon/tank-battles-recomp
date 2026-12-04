@@ -46,6 +46,8 @@ endif()
 #         -DPS3RECOMP_DIR=/path/to/ps3recomp \
 #         -DRECOMP_DIR=/path/to/my_game/recompiled
 #
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics_policy.h")
+option(TB_DEVELOPER_DIAGNOSTICS "Enable developer profiling, captures and comparison overrides" ON)
 option(TB_BUILD_RUNTIME_BUNDLE "Build a game-free reusable runtime and synthetic smoke tools" OFF)
 set(PS3RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/ps3recomp" CACHE PATH
     "ps3recomp source directory (defaults to the vendored SDK)")
@@ -130,6 +132,8 @@ if((WIN32 OR APPLE) AND PS3RECOMP_RSX_VULKAN)
 else()
     add_subdirectory("${PS3RECOMP_DIR}" "${CMAKE_BINARY_DIR}/ps3recomp_sdk" EXCLUDE_FROM_ALL)
 endif()
+
+target_compile_definitions(ps3recomp_runtime PUBLIC TB_DEVELOPER_DIAGNOSTICS=$<BOOL:${TB_DEVELOPER_DIAGNOSTICS}>)
 
 # ---------------------------------------------------------------------------
 # The HLE NID table

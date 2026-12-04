@@ -12,12 +12,22 @@ class RuntimeBundle(unittest.TestCase):
         self.root=Path(self.temp.name);(self.root/'include').mkdir()
         (self.root/'include/ppu_recomp.h').write_text('original ABI fixture')
         digest=hashlib.sha256((self.root/'include/ppu_recomp.h').read_bytes()).hexdigest()
-        self.manifest=dict(schema=1,kind='game-free-runtime',source_commit='original-source',abi_sha256=digest,files={'include/ppu_recomp.h':digest})
+        self.manifest=dict(schema=1,kind='game-free-runtime',build={'developer_diagnostics':1},source_commit='original-source',abi_sha256=digest,files={'include/ppu_recomp.h':digest})
         self.write()
     def write(self):
         (self.root/'manifest.json').write_text(json.dumps(self.manifest))
     def test_valid(self):
         verify(self.root,'original-source',self.manifest['abi_sha256'])
+    def test_missing_or_invalid_diagnostics_policy(self):
+        for value in (None, 'OFF', True, 2):
+            self.manifest['build']['developer_diagnostics']=value
+            self.write()
+            with self.assertRaisesRegex(ValueError,'diagnostics policy'):
+                verify(self.root)
+    def test_production_policy_is_valid(self):
+        self.manifest['build']['developer_diagnostics']=0
+        self.write()
+        self.assertEqual(verify(self.root)['build']['developer_diagnostics'],0)
     def test_wrong_identity(self):
         for kwargs in ({'source':'different-source'},{'abi':'different-abi'}):
             with self.assertRaises(ValueError):verify(self.root,**kwargs)

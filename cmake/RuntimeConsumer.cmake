@@ -14,6 +14,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL tb_system)
     message(FATAL_ERROR "Runtime OS mismatch: bundle is for ${tb_system}, this build targets ${CMAKE_SYSTEM_NAME}")
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/RuntimeArchitecture.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/RuntimeDiagnostics.cmake")
 string(JSON tb_host GET "${tb_manifest}" host_library)
 if(TB_RUNTIME_CPU_SMOKE)
     string(JSON tb_boot GET "${tb_manifest}" cpu_boot_library)
@@ -28,6 +29,7 @@ if(NOT tb_abi STREQUAL tb_actual_abi)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/RuntimeCompiler.cmake")
 add_library(TankBattlesRuntime INTERFACE)
+target_compile_definitions(TankBattlesRuntime INTERFACE TB_DEVELOPER_DIAGNOSTICS=${tb_bundle_diagnostics})
 target_include_directories(TankBattlesRuntime INTERFACE
     "${TB_RUNTIME_ROOT}/include" "${TB_RUNTIME_ROOT}/sdk/include"
     "${TB_RUNTIME_ROOT}/sdk/runtime/spu" "${TB_RUNTIME_ROOT}/sdk/runtime/platform"

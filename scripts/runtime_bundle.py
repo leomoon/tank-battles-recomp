@@ -46,6 +46,9 @@ def verify(root, source=None, abi=None):
     manifest=json.loads((root/'manifest.json').read_text())
     if manifest.get('schema')!=1 or manifest.get('kind')!='game-free-runtime':
         raise ValueError('Unsupported runtime manifest')
+    diagnostics=manifest.get('build',{}).get('developer_diagnostics')
+    if type(diagnostics) is not int or diagnostics not in (0,1):
+        raise ValueError('Runtime diagnostics policy missing or invalid; rebuild the builder/runtime bundle')
     if source and manifest['source_commit']!=source:
         raise ValueError('Runtime source commit mismatch')
     if abi and manifest['abi_sha256']!=abi:
@@ -97,10 +100,17 @@ def pack(args):
         raise ValueError('Runtime bundles require Release configuration')
     metadata=json.loads((build/'runtime-build.json').read_text())
     metadata['configuration']=args.configuration
+    overlay=json.loads((build/'instrumented_sdk/manifest.json').read_text())
+    generated={str((build/'instrumented_sdk'/row['source']).resolve()): row['output_sha256'] for row in overlay}
     # Reject title sources in either reusable archive before copying anything.
     for source in metadata['archive_sources']:
         path=Path(source).resolve()
         allowed=path.is_relative_to(ROOT) and not any(part in {'game','recompiled','spu','generated_spu','synthetic'} for part in path.relative_to(ROOT).parts[:1])
+        # Out-of-tree builds may contain only hash-verified SDK overlay copies.
+        if str(path) in generated and path.is_file() and sha(path)==generated[str(path)]:
+            allowed=True
+        if path == build/'ppu_hle_nids.cpp':
+            allowed=True  # canonical generated HLE dispatch table, not title code
         # SDK runtime/spu sources are ordinary source, never lifted workloads.
         if not path.is_file():
             raise ValueError('Missing reusable archive source: '+source)
@@ -127,6 +137,7 @@ def pack(args):
             raise ValueError('Tool is outside the game-free allowlist: '+name)
         copy(tool,'bin/'+name)
         (out/'bin'/name).chmod(0o755)
+    copy(ROOT/'diagnostics_policy.h','include/diagnostics_policy.h')
     copy(build/'runtime-abi/ppu_recomp.h','include/ppu_recomp.h')
     copy(build/'runtime-abi/abi.json','include/abi.json')
     sdk=ROOT/'external/ps3recomp'
@@ -139,13 +150,14 @@ def pack(args):
     for path in (ROOT/'licenses').glob('*.txt'):
         copy(path,'licences/attributions/'+path.name)
     copy(ROOT/'cmake/RuntimeConsumer.cmake','cmake/RuntimeConsumer.cmake')
+    copy(ROOT/'cmake/RuntimeDiagnostics.cmake','cmake/RuntimeDiagnostics.cmake')
     copy(ROOT/'cmake/RuntimeArchitecture.cmake','cmake/RuntimeArchitecture.cmake')
     copy(ROOT/'cmake/RuntimeCompiler.cmake','cmake/RuntimeCompiler.cmake')
     copy(ROOT/'scripts/runtime_bundle.py','tools/runtime_bundle.py')
     if metadata.get('system')=='Darwin':copy(ROOT/'scripts/macos_bundle.py','tools/macos_bundle.py')
     if not metadata.get('toolchain') and metadata.get('system')!='Darwin':
         copy(ROOT/'ci/windows-runtime/vcpkg.json','provenance/vcpkg.json')
-    metadata['source_sha256']={str(Path(p).relative_to(ROOT)):sha(Path(p)) for p in metadata['archive_sources']}
+    metadata['source_sha256']={(str(Path(p).relative_to(ROOT)) if Path(p).is_relative_to(ROOT) else 'build/'+str(Path(p).relative_to(build))):sha(Path(p)) for p in metadata['archive_sources']}
     (out/'provenance').mkdir(exist_ok=True)
     copy(build/'instrumented_sdk/manifest.json','provenance/sdk-overlay.json')
     (out/'provenance/build.json').write_text(json.dumps(metadata,indent=2)+'\n')

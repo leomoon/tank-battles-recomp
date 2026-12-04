@@ -18,8 +18,15 @@ endif()
 enable_testing()
 add_executable(runtime_ppu_dispatch_check "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_bundle/ppu_dispatch.cpp")
 target_include_directories(runtime_ppu_dispatch_check PRIVATE "${TB_ABI_DIR}" "${PS3RECOMP_DIR}/include")
-target_link_libraries(runtime_ppu_dispatch_check PRIVATE tank_battles_host_archive
-    $<TARGET_PROPERTY:tank_battles_host,INTERFACE_LINK_LIBRARIES>)
+# Match consumer linking: all port overrides must precede the SDK's references.
+if(APPLE)
+    target_link_libraries(runtime_ppu_dispatch_check PRIVATE "-Wl,-force_load,$<TARGET_FILE:tank_battles_host_archive>"
+        $<TARGET_PROPERTY:tank_battles_host,INTERFACE_LINK_LIBRARIES>)
+    add_dependencies(runtime_ppu_dispatch_check tank_battles_host_archive)
+else()
+    target_link_libraries(runtime_ppu_dispatch_check PRIVATE "-Wl,--whole-archive" tank_battles_host_archive
+        "-Wl,--no-whole-archive" $<TARGET_PROPERTY:tank_battles_host,INTERFACE_LINK_LIBRARIES>)
+endif()
 target_compile_options(runtime_ppu_dispatch_check PRIVATE $<IF:$<BOOL:${MSVC}>,/UNDEBUG,-UNDEBUG>)
 add_test(NAME runtime_ppu_dispatch COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_ppu_dispatch.py"
@@ -64,6 +71,7 @@ set_tests_properties(runtime_friends_overlay PROPERTIES
 add_test(NAME runtime_cpu_smoke COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_runtime_smoke.py"
     --runner "$<TARGET_FILE:runtime_cpu_smoke>" --data "${TB_SYNTHETIC_DIR}")
 add_test(NAME runtime_offline_network COMMAND "${CMAKE_COMMAND}" -E env
+    "TB_TEST_DIAGNOSTICS=$<BOOL:${TB_DEVELOPER_DIAGNOSTICS}>"
     "TB_TEST_RUNNER=$<TARGET_FILE:runtime_cpu_smoke>" "TB_TEST_ELF=${TB_SYNTHETIC_DIR}/smoke.elf"
     "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_offline_network.py")
 set_tests_properties(runtime_offline_network PROPERTIES TIMEOUT 45)
@@ -217,7 +225,7 @@ endforeach()
 list(APPEND tb_archive_sources "\"${CMAKE_CURRENT_SOURCE_DIR}/main.cpp\"")
 list(JOIN tb_archive_sources ",\n" tb_archive_sources_json)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/runtime-build.json" CONTENT
-"{\"schema\":1,\"compiler_id\":\"${CMAKE_CXX_COMPILER_ID}\",\"compiler_version\":\"${CMAKE_CXX_COMPILER_VERSION}\",\"compiler_frontend\":\"${CMAKE_CXX_COMPILER_FRONTEND_VARIANT}\",\"msvc_version\":\"${MSVC_VERSION}\",\"windows_sdk\":\"${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}\",\"architecture\":\"${CMAKE_SYSTEM_PROCESSOR}\",\"osx_architectures\":\"${CMAKE_OSX_ARCHITECTURES}\",\"deployment_target\":\"${CMAKE_OSX_DEPLOYMENT_TARGET}\",\"system\":\"${CMAKE_SYSTEM_NAME}\",\"crt\":\"${CMAKE_MSVC_RUNTIME_LIBRARY}\",\"toolchain\":\"${TB_TOOLCHAIN}\",\"target\":\"${TB_ZIG_TARGET}\",\"archive_sources\":[${tb_archive_sources_json}]}\n")
+"{\"schema\":1,\"developer_diagnostics\":$<BOOL:${TB_DEVELOPER_DIAGNOSTICS}>,\"compiler_id\":\"${CMAKE_CXX_COMPILER_ID}\",\"compiler_version\":\"${CMAKE_CXX_COMPILER_VERSION}\",\"compiler_frontend\":\"${CMAKE_CXX_COMPILER_FRONTEND_VARIANT}\",\"msvc_version\":\"${MSVC_VERSION}\",\"windows_sdk\":\"${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}\",\"architecture\":\"${CMAKE_SYSTEM_PROCESSOR}\",\"osx_architectures\":\"${CMAKE_OSX_ARCHITECTURES}\",\"deployment_target\":\"${CMAKE_OSX_DEPLOYMENT_TARGET}\",\"system\":\"${CMAKE_SYSTEM_NAME}\",\"crt\":\"${CMAKE_MSVC_RUNTIME_LIBRARY}\",\"toolchain\":\"${TB_TOOLCHAIN}\",\"target\":\"${TB_ZIG_TARGET}\",\"archive_sources\":[${tb_archive_sources_json}]}\n")
 
 set(tb_audio_burst_tools "")
 set(tb_audio_burst_dependency "")

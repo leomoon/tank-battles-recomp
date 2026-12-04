@@ -30,6 +30,15 @@ static inline int tb_diagnostic_environment(const char* name)
         "TB_DRAW_REMAP_VERIFY", "TB_FRAME_GPU_TIMESTAMPS", "TB_DEPTH_GPU",
         "TB_GPU_RESOLVE", "TB_COLOR_READBACK_CACHE", "TB_DRAW_REMAP_CACHE"
     };
+    /* SDK selectors outside copied translation units are stripped at startup too. */
+    static const char* const sdk_families[]={"PS3", "PS1_", "RSX_", "SPU_", "SPURS_", "LD_", "VP_", "YDKJ_"};
+    for(size_t i=0;i<sizeof sdk_families/sizeof sdk_families[0];++i)
+        if(!strncmp(name,sdk_families[i],strlen(sdk_families[i])) &&
+           (strstr(name,"TRACE") || strstr(name,"DUMP") || strstr(name,"DEBUG") ||
+            strstr(name,"_LOG") || strstr(name,"_PROFILE"))) return 1;
+    static const char* const extra[]={"CELLMARK_DUMP", "FLOW_PSSGTRACE", "FP_DUMP", "GCM2D_TRACE", "GCM_CIRCLE_DUMP", "PPU_STACKINFO_LOG", "RTT_DUMP", "SCREENCOPY_DUMP", "SYNC_QTRACE", "SYNC_TRACE", "VDEC_TRACE"};
+    for(size_t i=0;i<sizeof extra/sizeof extra[0];++i)
+        if(!strncmp(name,extra[i],strlen(extra[i]))) return 1;
     for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; ++i)
         if (!strncmp(name, prefixes[i], strlen(prefixes[i]))) return 1;
     for (size_t i = 0; i < sizeof comparisons / sizeof comparisons[0]; ++i)
