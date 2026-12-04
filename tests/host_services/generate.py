@@ -36,6 +36,7 @@ def portable(source):
 (out/'remap.c').write_text(portable(literal(root/'scripts/test_index_remap.py','static void compare_oracle')))
 
 (out/'cellPad_under_test.c').write_text((out/'overlay/libs/input/cellPad.c').read_text())
+(out/'xinput.c').write_text(portable((root/'tests/input_xinput.c').read_text()))
 for name in ('positions','hotplug'):
     (out/(name+'.c')).write_text(portable((root/('tests/input_'+('positions' if name=='positions' else 'hotplug_concurrent')+'.c')).read_text()))
 keyboard=(sdk/'libs/input/tests/test_pad_keyboard.c').read_text().replace('#include "../cellPad.c"','#include "cellPad_under_test.c"')

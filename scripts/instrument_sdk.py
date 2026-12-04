@@ -396,6 +396,22 @@ def main():
    if text.count(before)!=1:raise SystemExit('Pad monotonic-clock anchor mismatch')
    text=text.replace(before,'    return tb_host_now()/1000000ull;',1)
    text='#define PS3RECOMP_PAD_USE_SDL2 1\n#include "'+str(Path(__file__).resolve().parent.parent/'host_services.h')+'"\n'+text
+   # Windows can report a neutral HIDAPI pad while XInput carries real input.
+   # Compile both backends, preferring connected XInput slots at runtime.
+   def pad_replace(before, after):
+    if text.count(before) != 1:raise SystemExit('Windows pad backend anchor mismatch: '+before[:80])
+    return text.replace(before, after, 1)
+   text=pad_replace('  #define PAD_BACKEND_SDL2  1\n  #define PAD_BACKEND_XINPUT 0\n#elif defined(_WIN32)', '  #define PAD_BACKEND_SDL2  1\n#ifdef _WIN32\n  #define PAD_BACKEND_XINPUT 1\n#else\n  #define PAD_BACKEND_XINPUT 0\n#endif\n#elif defined(_WIN32)')
+   text=pad_replace('#if PAD_BACKEND_XINPUT\nstatic int pad_host_window_focused', '#if PAD_BACKEND_XINPUT && !PAD_BACKEND_SDL2\nstatic int pad_host_window_focused')
+   text=pad_replace('static void pad_init_backend(void)\n{\n    /* XInput needs', 'static void pad_xinput_init(void)\n{\n    /* XInput needs')
+   text=pad_replace('static void pad_shutdown_backend(void)\n{\n    /* XInput needs', 'static void pad_xinput_shutdown(void)\n{\n    /* XInput needs')
+   text=pad_replace('static int s_xi_tried;', 'static int s_xi_tried;\nstatic int tb_use_xinput;')
+   text=pad_replace('            s_host_state[i].connected = 0;\n            continue;', '            pad_host_release(&s_host_state[i]);\n            continue;')
+   text=pad_replace('    /* PS button prompts refer to physical positions, including Nintendo-mode pads. */', '#if PAD_BACKEND_XINPUT\n    pad_xinput_init();\n#endif\n    /* PS button prompts refer to physical positions, including Nintendo-mode pads. */')
+   text=pad_replace('    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) pad_sdl_close(i, 0);', '#if PAD_BACKEND_XINPUT\n    pad_xinput_shutdown();\n#endif\n    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) pad_sdl_close(i, 0);')
+   text=pad_replace('#if PAD_BACKEND_XINPUT\n    pad_poll_xinput();\n#elif PAD_BACKEND_SDL2\n    pad_poll_sdl2();\n#endif', '#if PAD_BACKEND_XINPUT\n    const char* backend = getenv("TB_PAD_BACKEND");\n    const int force_sdl = backend && !strcmp(backend, "sdl");\n    const int force_xinput = backend && !strcmp(backend, "xinput");\n    tb_use_xinput = 0;\n    if (!force_sdl) {\n        pad_poll_xinput();\n        for (int i = 0; i < PAD_MAX_HOST_PORTS; ++i)\n            tb_use_xinput |= s_host_state[i].connected;\n        tb_use_xinput |= force_xinput;\n    }\n    if (!tb_use_xinput) pad_poll_sdl2();\n    else for (int i = 0; i < PAD_MAX_HOST_PORTS; ++i)\n        tb_input_sample(0, (uint32_t)i, s_host_state[i].buttons);\n#elif PAD_BACKEND_SDL2\n    pad_poll_sdl2();\n#endif')
+   text=pad_replace('    if (s_host_state[port_no].connected) {\n        XINPUT_VIBRATION vib;', '    if (tb_use_xinput && s_host_state[port_no].connected) {\n        XINPUT_VIBRATION vib;')
+   text=pad_replace('    pad_sdl_rumble_send((int)port_no);', '#if PAD_BACKEND_XINPUT\n    if (!tb_use_xinput)\n#endif\n    pad_sdl_rumble_send((int)port_no);')
   if relative=='libs/filesystem/edat.c':
    text='#ifdef _WIN32\n#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/cache_windows.inc')+'"\n#endif\n'+text
   def include(match):

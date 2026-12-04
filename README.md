@@ -24,6 +24,8 @@ On a Mac, use **Cmd+F** for fullscreen and **Cmd+2 / Cmd+3 / Cmd+4** for Friends
 
 During play, **F11** or **Alt+Enter** switches between Windowed and Borderless fullscreen and saves your choice. **F2** opens Friends, **F3** toggles the FPS counter, and **F4** toggles FXAA antialiasing.
 
+On Windows, the game automatically prefers XInput when an XInput controller is connected and uses SDL otherwise, keeping support for SDL-only controllers. XInput slots keep their player numbers. For an SDL-only or mixed-controller setup, launch with `TB_PAD_BACKEND=sdl`; `TB_PAD_BACKEND=xinput` forces XInput. The default is `auto`. These overrides apply to the game, not the login launcher.
+
 ## Online multiplayer and network ports
 
 Each player needs a separate RPCN account. Room discovery and invitations use RPCN, while gameplay connects directly between players over **UDP port 3658**. Being able to sign in or see a public room does not confirm that the direct gameplay connection is reachable.
