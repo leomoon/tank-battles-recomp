@@ -9,7 +9,7 @@ root=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--bundle',required=True)
 args=parser.parse_args();binary=Path(args.bundle).resolve()/'bin'
 ext='.exe' if os.name=='nt' else ''
-env=dict(os.environ,SDL_VIDEODRIVER='dummy',SDL_AUDIODRIVER='dummy',SDL_JOYSTICK_HIDAPI='0',SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT='0x0000/0x0000')
+env=dict(os.environ,TB_PAD_BACKEND='sdl',SDL_VIDEODRIVER='dummy',SDL_AUDIODRIVER='dummy',SDL_JOYSTICK_HIDAPI='0',SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT='0x0000/0x0000')
 def run(*command,extra=None):
     subprocess.run([str(value) for value in command],env=dict(env,**(extra or {})),check=True,timeout=120)
 run(binary/('runtime_shader_check'+ext))
@@ -20,6 +20,7 @@ for name in ('hle','positions','hotplug','keyboard','audio'):
     run(binary/(name+'_fixture'+ext))
 run(binary/('audio_fixture'+ext),'no-device',extra={'SDL_AUDIODRIVER':'nonexistent-test-driver'})
 if os.name=='nt':
+    run(binary/('xinput_fixture'+ext))
     run(binary/('audio_burst_fixture'+ext),'burst')
 run(sys.executable,root/'tests/host_services/verify.py',binary/('hle_fixture'+ext))
 run(sys.executable,root/'tests/host_services/verify_timeline.py',binary/('timeline_fixture'+ext))

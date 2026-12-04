@@ -151,7 +151,7 @@ def archive_members_from_bytes(blob: bytes) -> list[str]:
         os.unlink(temporary.name)
 
 
-def audit(path: Path, source: str | None = None) -> dict:
+def audit(path: Path, source: str | None = None, required_diagnostics: int | None = None) -> dict:
     path = Path(path).resolve()
     problems: list[str] = []
     app = None
@@ -161,10 +161,14 @@ def audit(path: Path, source: str | None = None) -> dict:
     count = 0
     package = None
     gtk_files = {}
+    diagnostics = None
     for name, data in files_of(path):
         count += 1
         if name == "package.json":
             package = json.loads(data.read_text() if isinstance(data, Path) else data.decode())
+        if name == "runtime/manifest.json":
+            manifest=json.loads(data.read_text() if isinstance(data,Path) else data.decode())
+            diagnostics=manifest.get('build',{}).get('developer_diagnostics')
         if name.startswith("gtk/"):
             gtk_files[name] = sha256(data) if isinstance(data, Path) else hashlib.sha256(data).hexdigest()
         inspect(name, data, problems)
@@ -184,7 +188,9 @@ def audit(path: Path, source: str | None = None) -> dict:
             package_resources.verify(path)
         except (OSError, ValueError, KeyError) as error:
             problems.append(f"verification failed: {error}")
-    return dict(path=str(path), files=count, source_commit=(package or {}).get("source_commit"),
+    if required_diagnostics is not None and (type(diagnostics) is not int or diagnostics != required_diagnostics):
+        problems.append(f"Runtime diagnostics policy mismatch: require {required_diagnostics}, found {diagnostics}")
+    return dict(developer_diagnostics=diagnostics,path=str(path), files=count, source_commit=(package or {}).get("source_commit"),
                 problems=sorted(set(problems)), ok=not problems)
 
 
@@ -192,10 +198,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("path")
     parser.add_argument("--source")
+    parser.add_argument("--developer-diagnostics", choices=("ON","OFF"), help="Require the packaged runtime policy")
     parser.add_argument("--json", help="Write the report here")
     args = parser.parse_args()
     try:
-        report = audit(Path(args.path), args.source)
+        report = audit(Path(args.path), args.source, None if args.developer_diagnostics is None else int(args.developer_diagnostics=="ON"))
     except (OSError, ValueError) as error:
         report = dict(path=args.path, ok=False, problems=[str(error)])
     if args.json:

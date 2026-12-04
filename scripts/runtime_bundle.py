@@ -128,7 +128,7 @@ def pack(args):
     allowed_tools={'runtime_cpu_smoke','runtime_shader_check','runtime_trophy_abort_check','vulkan_draw_groups','vulkan_depth16','vulkan_nv3089',
                    'runtime_display_settings_check','runtime_display_window_check','runtime_render_scale_check','runtime_render_scale_submission_check','vulkan_render_scale',
                    'hle_fixture','positions_fixture','hotplug_fixture','keyboard_fixture','audio_fixture',
-                   'cache_fixture','timeline_fixture','entitlement_fixture','audio_burst_fixture',
+                   'xinput_fixture','cache_fixture','timeline_fixture','entitlement_fixture','audio_burst_fixture',
                    'matching_rooms','peer_udp_fixture','sysnet_fixture'}
     darwin=metadata.get('system')=='Darwin'
     for tool in args.tool:

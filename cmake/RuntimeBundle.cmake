@@ -230,8 +230,8 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/runtime-build.json" CONTENT
 set(tb_audio_burst_tools "")
 set(tb_audio_burst_dependency "")
 if(WIN32)
-    set(tb_audio_burst_tools --tool "$<TARGET_FILE:audio_burst_fixture>")
-    set(tb_audio_burst_dependency audio_burst_fixture)
+    set(tb_audio_burst_tools --tool "$<TARGET_FILE:audio_burst_fixture>" --tool "$<TARGET_FILE:xinput_fixture>")
+    set(tb_audio_burst_dependency audio_burst_fixture xinput_fixture)
 endif()
 # Windows bundles carry the release static dependency libraries/headers and the
 # vcpkg status of the tree they came from. The vcpkg toolchain (as in CI, with

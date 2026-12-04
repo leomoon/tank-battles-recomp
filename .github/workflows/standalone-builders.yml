@@ -7,11 +7,17 @@ name: Standalone builders
 # otherwise published only as a clearly labelled ad-hoc (unsigned) artifact.
 on:
   workflow_dispatch:
+    inputs:
+      developer_diagnostics:
+        description: Include developer profiling and captures (not a production release)
+        type: boolean
+        default: false
   push:
     tags: ['*']
 permissions:
   contents: read
 env:
+  TB_DEVELOPER_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && inputs.developer_diagnostics == true && 'ON' || 'OFF' }}
   TB_CACHE: ${{ github.workspace }}/../tb-cache
 jobs:
   tests:
@@ -24,6 +30,11 @@ jobs:
           python3 -m unittest discover -s scripts -p test_package_builder.py
           python3 -m unittest discover -s scripts -p test_audit_builder.py
           python3 -m unittest discover -s scripts -p test_runtime_bundle.py
+          python3 -m unittest discover -s scripts -p test_diagnostics_policy.py
+          python3 -m unittest discover -s scripts -p test_release_diagnostics.py
+          python3 -m unittest discover -s scripts -p test_production_session.py
+          python3 -m unittest discover -s scripts -p test_runtime_diagnostics.py
+          python3 -m unittest discover -s scripts -p test_release_policy.py
           python3 -m unittest discover -s scripts -p test_macos_setup.py
           python3 -m unittest discover -s scripts -p test_portable_macos_player.py
       - name: Online pacing, recovery and packet conditions
@@ -122,7 +133,7 @@ jobs:
           "$TC/cmake/bin/cmake" -S . -B build-zig/$TARGET -G Ninja -DCMAKE_MAKE_PROGRAM="$TC/ninja" \
             -DCMAKE_TOOLCHAIN_FILE="$TC/cmake/zig-$TARGET.cmake" -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/deps-$TARGET" -DCMAKE_FIND_ROOT_PATH="$RUNNER_TEMP/deps-$TARGET" \
-            -DTB_BUILD_RUNTIME_BUNDLE=ON -DPS3RECOMP_RSX_VULKAN=ON -DPython3_EXECUTABLE="$TC/python/bin/python3"
+            -DTB_DEVELOPER_DIAGNOSTICS="$TB_DEVELOPER_DIAGNOSTICS" -DTB_BUILD_RUNTIME_BUNDLE=ON -DPS3RECOMP_RSX_VULKAN=ON -DPython3_EXECUTABLE="$TC/python/bin/python3"
           "$TC/cmake/bin/cmake" --build build-zig/$TARGET --parallel 4
           "$TC/cmake/bin/cmake" --build build-zig/$TARGET --target runtime_bundle
           if [ "$TARGET" = linux ]; then
@@ -163,10 +174,10 @@ jobs:
           TARGET='${{ matrix.target }}'
           if [ "$TARGET" = linux ]; then
             (cd "$OUT" && ./Builder.AppImage --appimage-extract > /dev/null)
-            python3 scripts/audit_builder.py "$OUT/squashfs-root" --source '${{ github.sha }}' --json "$OUT/audit-linux.json"
+            python3 scripts/audit_builder.py --developer-diagnostics "$TB_DEVELOPER_DIAGNOSTICS" "$OUT/squashfs-root" --source '${{ github.sha }}' --json "$OUT/audit-linux.json"
             ARTIFACT="$OUT/Builder.AppImage"
           else
-            python3 scripts/audit_builder.py "$OUT/Builder.exe" --source '${{ github.sha }}' --json "$OUT/audit-windows.json"
+            python3 scripts/audit_builder.py --developer-diagnostics "$TB_DEVELOPER_DIAGNOSTICS" "$OUT/Builder.exe" --source '${{ github.sha }}' --json "$OUT/audit-windows.json"
             ARTIFACT="$OUT/Builder.exe"
           fi
           python3 scripts/package_builder.py provenance --source '${{ github.sha }}' --output "$OUT/release" \
@@ -420,7 +431,7 @@ jobs:
           export PATH="$TC/cmake/bin:$TC:/usr/bin:/bin"
           cmake -S . -B build-macos -G Ninja -DCMAKE_MAKE_PROGRAM="$TC/ninja" \
             -DCMAKE_TOOLCHAIN_FILE="$TC/cmake/clang-macos.cmake" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/deps-macos" -DTB_BUILD_RUNTIME_BUNDLE=ON \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/deps-macos" -DTB_DEVELOPER_DIAGNOSTICS="$TB_DEVELOPER_DIAGNOSTICS" -DTB_BUILD_RUNTIME_BUNDLE=ON \
             -DTB_BUNDLE_DEPENDENCIES="$RUNNER_TEMP/deps-macos" -DPython3_EXECUTABLE="$TC/python/bin/python3"
           cmake --build build-macos --parallel 4
           cmake --build build-macos --target runtime_bundle
@@ -481,7 +492,7 @@ jobs:
       - name: Audit the complete payload
         run: |
           OUT="$RUNNER_TEMP/out"
-          python3 scripts/audit_builder.py "$OUT/Tank Battles Builder.app" --source '${{ github.sha }}' --json "$OUT/audit-macos.json"
+          python3 scripts/audit_builder.py --developer-diagnostics "$TB_DEVELOPER_DIAGNOSTICS" "$OUT/Tank Battles Builder.app" --source '${{ github.sha }}' --json "$OUT/audit-macos.json"
           ditto -c -k --keepParent "$OUT/Tank Battles Builder.app" "$OUT/Builder-macOS-arm64.zip"
           python3 scripts/package_builder.py provenance --source '${{ github.sha }}' --output "$OUT/release" \
             --artifact "$OUT/Builder-macOS-arm64.zip" --resources "$OUT/macos"
@@ -510,7 +521,7 @@ jobs:
           DIR="$RUNNER_TEMP/down load ü"
           mkdir -p "$DIR" && ditto -x -k download/Builder-macOS-arm64.zip "$DIR"
       - name: Audit the downloaded app (architectures, runpaths, closure, signature)
-        run: python3 scripts/audit_builder.py "$RUNNER_TEMP/down load ü/Tank Battles Builder.app" --source '${{ github.sha }}'
+        run: python3 scripts/audit_builder.py --developer-diagnostics "$TB_DEVELOPER_DIAGNOSTICS" "$RUNNER_TEMP/down load ü/Tank Battles Builder.app" --source '${{ github.sha }}'
       - name: Native window opens
         run: |
           env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin \
@@ -527,7 +538,7 @@ jobs:
           APP="$RUNNER_TEMP/down load ü/Tank Battles Builder.app"
           cp -R "$APP" "$RUNNER_TEMP/tampered.app"
           echo "# changed" >> "$RUNNER_TEMP/tampered.app/Contents/Resources/scripts/setup_engine.py"
-          if python3 scripts/audit_builder.py "$RUNNER_TEMP/tampered.app" > /dev/null; then
+          if python3 scripts/audit_builder.py --developer-diagnostics "$TB_DEVELOPER_DIAGNOSTICS" "$RUNNER_TEMP/tampered.app" > /dev/null; then
             echo "tampered builder was accepted"; exit 1
           fi
       - name: Real-GPU gameplay is a separate, manual check
@@ -573,6 +584,12 @@ jobs:
               source = root / target
               record = json.loads((source / 'provenance.json').read_text())
               assert record['source_commit'] == os.environ['GITHUB_SHA']
+              expected_policy = int(os.environ['TB_DEVELOPER_DIAGNOSTICS'] == 'ON')
+              audit = json.loads((source / f'audit-{target}.json').read_text())
+              assert audit['ok'] and audit['developer_diagnostics'] == expected_policy
+              assert record['artifacts'][0]['runtime_build']['developer_diagnostics'] == expected_policy
+              if os.environ['GITHUB_REF'].startswith('refs/tags/'):
+                  assert expected_policy == 0, 'Tagged releases must disable developer diagnostics' 
               manifest = manifest or record['toolchain_manifest_sha256']
               assert record['toolchain_manifest_sha256'] == manifest
               assert len(record['artifacts']) == 1 and record['artifacts'][0]['name'] == artifact
