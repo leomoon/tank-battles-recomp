@@ -101,7 +101,7 @@ jobs:
           sudo apt-get "${APT_OPTIONS[@]}" install -y --no-install-recommends perl make
           if [ '${{ matrix.target }}' = linux ]; then
             sudo apt-get "${APT_OPTIONS[@]}" install -y --no-install-recommends squashfs-tools libx11-dev libxext-dev libxrandr-dev libxi-dev \
-              libxcursor-dev libxinerama-dev libxss-dev libxfixes-dev libxrender-dev libpulse-dev libasound2-dev libudev-dev \
+              libxcursor-dev libxinerama-dev libxss-dev libxfixes-dev libxrender-dev libxtst-dev libpulse-dev libasound2-dev libudev-dev \
               pkg-config libwayland-dev libwayland-bin libxkbcommon-dev libegl-dev libgl-dev libglx-dev
           else
             sudo apt-get "${APT_OPTIONS[@]}" install -y --no-install-recommends zstd libglib2.0-bin

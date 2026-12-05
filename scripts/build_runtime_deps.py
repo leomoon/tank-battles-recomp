@@ -96,6 +96,10 @@ class Builder:
 
     def cflags(self):
         flags = ["-O2", "-g0", "-fPIC"] if self.target == "linux" else ["-O2", "-g0"]
+        if self.target != "macos":
+            # CMAKE_C_FLAGS/CXX_FLAGS replace the Zig toolchain's *_FLAGS_INIT.
+            # Retain its allowance for upstream build-date diagnostics (SDL2-compat).
+            flags.append("-Wno-error=date-time")
         if self.headers:
             flags.append(f"-idirafter{self.headers}")
         return " ".join(flags)
@@ -122,9 +126,10 @@ class Builder:
             elif text.count(after) != 1:
                 raise ValueError("SDL2-compat DLL entry anchor changed")
         build = self.work / "build" / name
-        # SDL2 reads the sonames of the system libraries it loads at run time
-        # (Wayland, X11, ALSA, PulseAudio, udev) and never links them; only for it may
-        # find_library see the build machine. Headers and glibc stay Zig's.
+        # SDL3 reads the sonames of the system libraries it loads at run time
+        # (Wayland, X11, ALSA, PulseAudio, udev); SDL2-compat also checks for X11
+        # headers and libraries without linking X11. Only these projects may
+        # find_library see the build machine. glibc stays Zig's.
         roots = f"{self.prefix};/" if system_libraries else str(self.prefix)
         if self.target == "macos":
             # System frameworks live in the recorded SDK; Homebrew's prefix is never a root.
@@ -133,6 +138,10 @@ class Builder:
             # Debian/Ubuntu keep them in the multiarch directory, which CMake
             # searches only when the compiler reports an architecture; Zig does not.
             options = [*options, "-DCMAKE_LIBRARY_ARCHITECTURE=x86_64-linux-gnu"]
+        if system_libraries and self.headers:
+            # FindX11 adds its result with -I. Prefer the copied X11 headers so
+            # /usr/include cannot shadow pinned SDL3 headers or Zig's libc.
+            options = [*options, f"-DCMAKE_INCLUDE_PATH={self.headers}"]
         run([self.cmake, "-S", source, "-B", build, "-G", "Ninja",
              f"-DCMAKE_MAKE_PROGRAM={self.ninja}", f"-DCMAKE_TOOLCHAIN_FILE={self.toolchain_file}",
              "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={self.prefix}",
@@ -218,7 +227,7 @@ class Builder:
         else:
             compat += ["-DSDL2COMPAT_LIBC=ON"]
         self.cmake_project("sdl3", options, system_libraries=self.target == "linux")
-        self.cmake_project("sdl2_compat", compat)
+        self.cmake_project("sdl2_compat", compat, system_libraries=self.target == "linux")
         # Old static exports must not override the shared driver pair on rebuild.
         for pattern in ("lib/libSDL2.a", "lib/cmake/SDL2/SDL2staticTargets*.cmake",
                         "lib/cmake/SDL2/SDL2-staticTargets*.cmake"):

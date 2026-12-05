@@ -11,6 +11,14 @@ from toolchain import load_manifest, source_targets
 
 
 class NativeControllerBuilds(unittest.TestCase):
+    def test_dependency_flags_retain_zig_build_date_allowance(self):
+        for target in ("linux", "windows", "macos"):
+            with self.subTest(target=target):
+                builder = Builder.__new__(Builder)
+                builder.target = target
+                builder.headers = None
+                self.assertEqual("-Wno-error=date-time" in builder.cflags(), target != "macos")
+
     def test_every_release_target_receives_the_native_driver_sources(self):
         manifest = load_manifest()
         for target in ("linux", "windows", "macos"):
@@ -29,6 +37,8 @@ class NativeControllerBuilds(unittest.TestCase):
                 builder.build_sdl()
                 calls = builder.cmake_project.call_args_list
                 self.assertEqual([call.args[0] for call in calls], ["sdl3", "sdl2_compat"])
+                for call in calls:
+                    self.assertEqual(call.kwargs["system_libraries"], target == "linux")
                 driver, adapter = calls[0].args[1], calls[1].args[1]
                 if target == "linux":
                     self.assertIn("-DSDL_HIDAPI=ON", driver)
