@@ -66,7 +66,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_notices_name_every_component_and_the_lgpl_source(self):
         windows, linux = package_builder.notices("windows"), package_builder.notices("linux")
-        for name in ("zig", "cmake", "ninja", "python", "openssl", "curl", "sdl2"):
+        for name in ("zig", "cmake", "ninja", "python", "openssl", "curl", "sdl3", "sdl2_compat"):
             self.assertIn(name, windows)
         self.assertIn("libiconv", windows)
         self.assertIn("relink", windows)

@@ -50,7 +50,7 @@ class ManifestTests(unittest.TestCase):
             self.assertRegex(manifest["sources"][name]["sha256"], r"^[0-9a-f]{64}$", name)
         self.assertNotIn("macos", toolchain.source_targets(manifest["sources"]["curl"]))   # the system's libcurl
         names = {name for name, _, _ in toolchain.entries(manifest, "macos", sources=True)}
-        self.assertTrue({"cmake", "ninja", "python", "source:sdl2", "source:moltenvk"} <= names)
+        self.assertTrue({"cmake", "ninja", "python", "source:sdl3", "source:sdl2_compat", "source:moltenvk"} <= names)
         self.assertFalse(any(n in names for n in ("zig", "source:openssl", "source:curl")))
 
     def test_lifter_requirements_are_all_pinned(self):

@@ -9,6 +9,16 @@ add_executable(PlayTankBattles WIN32
     "${TB_LAUNCHER_DIR}/../player_settings.cpp")
 target_compile_features(PlayTankBattles PRIVATE cxx_std_20)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include("${CMAKE_CURRENT_LIST_DIR}/LinuxSDL.cmake")
+    foreach(sdl_prefix IN LISTS CMAKE_PREFIX_PATH)
+        if(EXISTS "${sdl_prefix}/lib/libSDL3.so.0")
+            tb_stage_linux_sdl("${CMAKE_CURRENT_SOURCE_DIR}" "${sdl_prefix}")
+            break()
+        endif()
+    endforeach()
+endif()
+
 # Windows SDL2-compat loads SDL3 beside the executable. Stage the same pair for
 # the player, launcher and game-free fixtures, without searching the user's PATH.
 if(WIN32)

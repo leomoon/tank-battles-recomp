@@ -24,7 +24,9 @@ On a Mac, use **Cmd+F** for fullscreen and **Cmd+2 / Cmd+3 / Cmd+4** for Friends
 
 During play, **F11** or **Alt+Enter** switches between Windowed and Borderless fullscreen and saves your choice. **F2** opens Friends, **F3** toggles the FPS counter, and **F4** toggles FXAA antialiasing.
 
-On Windows, the game automatically prefers XInput when an XInput controller is connected and uses SDL otherwise, keeping support for SDL-only controllers. XInput slots keep their player numbers. Windows builders use SDL3 through SDL2-compat for native support for the 2026 Valve Steam Controller without Steam Input; keep the supplied `SDL2.dll` and `SDL3.dll` beside both executables. Older builders using SDL2 alone do not provide that controller driver. For an SDL-only or mixed-controller setup, launch with `TB_PAD_BACKEND=sdl`; `TB_PAD_BACKEND=xinput` forces XInput. The default is `auto`. These overrides apply to the game, not the login launcher.
+Windows, Linux and macOS builders use SDL3 through SDL2-compat for native support for the 2026 Valve Steam Controller without Steam Input. Keep the supplied libraries with the player: `SDL2.dll` and `SDL3.dll` beside both Windows executables, `lib/` on Linux, or `Frameworks/` inside the macOS app. Older builders using SDL2 alone do not provide that controller driver. Linux also needs permission to access Valve HID devices; see [controller access](docs/TOOLCHAIN.md#native-valve-controller-support).
+
+On Windows, the game automatically prefers XInput when an XInput controller is connected and uses SDL otherwise. XInput slots keep their player numbers. For an SDL-only or mixed-controller setup, launch with `TB_PAD_BACKEND=sdl`; `TB_PAD_BACKEND=xinput` forces XInput. The default is `auto`. These overrides apply to the game, not the login launcher.
 
 ## Online multiplayer and network ports
 

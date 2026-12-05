@@ -103,6 +103,9 @@ def build_outputs(build_dir: Path, multi_config: bool, app: bool = False) -> dic
             for name in ("SDL2.dll", "SDL3.dll"):
                 outputs[name] = build_dir / name
                 outputs[f"player/{name}"] = build_dir / name
+        if sys.platform.startswith("linux") and (build_dir / "lib/libSDL3.so.0").is_file():
+            for name in ("libSDL2-2.0.so.0", "libSDL3.so.0"):
+                outputs[f"lib/{name}"] = build_dir / "lib" / name
         if MACOS:
             # A plain folder carries its libraries beside player/ and the launcher.
             staged = build_dir.parent

@@ -24,6 +24,14 @@ Startup runs outside the window's UI thread. If no engine output arrives within 
 
 The engine receives `stdin=DEVNULL`. Cancellation uses a separate builder-owned control file with a heartbeat, so closing or losing the parent still stops the engine's owned build processes. The command-line `--stdin-control` interface remains available for existing automation.
 
+## Native Valve controller support
+
+Release dependencies on Windows, Linux and macOS build the same pinned SDL3 and SDL2-compat sources. SDL3 supplies the 2026 Valve Steam Controller HID driver; SDL2-compat preserves the APIs used by the launcher and game. Steam Input is not required. Windows-only compiler patches stay restricted to the Windows build.
+
+Linux players carry `lib/libSDL2-2.0.so.0` and `lib/libSDL3.so.0`. Both executables find them through paths relative to themselves, and the adapter finds SDL3 beside its own library. Runtime bundles also carry the libraries for game-free fixtures and relocated consumers. macOS carries SDL2 and SDL3 dylibs in the app's Frameworks directory; the bundle retains the exact `libSDL3.dylib` name used by the adapter's loader. No system SDL installation is required by these players.
+
+Linux desktop users need read/write access to the Valve controller's HID devices. Install your distribution's Valve/Steam controller udev rules if they are absent; the Steam client itself does not have to run. [Valve's device rules](https://github.com/ValveSoftware/steam-devices/blob/master/60-steam-input.rules) grant access for Valve USB and Bluetooth HID devices. Reconnect the controller after installing or reloading rules, and run the game as your normal desktop user. The builder does not change system device permissions.
+
 ## macOS (Apple Silicon)
 
 `python3 scripts/toolchain.py fetch|stage --host macos` stages pinned CMake, Ninja, CPython (aarch64) and macOS wheels. **Zig is not used on macOS.** The compiler and SDK come from Apple's Command Line Tools or the selected Xcode installation. The builder offers **Install Apple Build Tools** to open Apple’s installer and **Check Apple tools** to detect installation or updates. `stage` records compiler and SDK information for provenance, but `cmake/clang-macos.cmake` discovers local tools using `/usr/bin/xcrun` at configure time. The consumer requires Apple clang 15 or newer and a suitable SDK for deployment target 14.0; it does not require the CI compiler or SDK revision. No Homebrew setup is required.

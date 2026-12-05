@@ -150,6 +150,7 @@ def pack(args):
     for path in (ROOT/'licenses').glob('*.txt'):
         copy(path,'licences/attributions/'+path.name)
     copy(ROOT/'cmake/RuntimeConsumer.cmake','cmake/RuntimeConsumer.cmake')
+    copy(ROOT/'cmake/LinuxSDL.cmake','cmake/LinuxSDL.cmake')
     copy(ROOT/'cmake/RuntimeDiagnostics.cmake','cmake/RuntimeDiagnostics.cmake')
     copy(ROOT/'cmake/RuntimeArchitecture.cmake','cmake/RuntimeArchitecture.cmake')
     copy(ROOT/'cmake/RuntimeCompiler.cmake','cmake/RuntimeCompiler.cmake')
@@ -173,8 +174,10 @@ def pack(args):
             relative=path.relative_to(deps)
             # Versioned dylib symlinks, CMake package files and pkg-config files describe the
             # build machine; the consumer finds libraries by file name.
-            if path.is_symlink() or not path.is_file() or 'cmake' in relative.parts or 'pkgconfig' in relative.parts:
+            if (path.is_symlink() and relative.as_posix() != 'lib/libSDL3.dylib') or not path.is_file() or 'cmake' in relative.parts or 'pkgconfig' in relative.parts:
                 continue
+            if not path.resolve().is_relative_to(deps.resolve()):
+                raise ValueError('Dependency link escapes prefix: '+str(path))
             if path.suffix in {'.exe','.elf','.edat','.rap','.rif','.pkg','.self'}:
                 raise ValueError('Unexpected dependency payload: '+str(path))
             if True:
@@ -209,6 +212,17 @@ def pack(args):
                 continue
             for path in (deps/folder).rglob('*'):
                 if path.is_file():
+                    linux_sdl=(metadata.get('system')=='Linux' and path.parent==deps/'lib' and
+                               (path.name.startswith('libSDL2') or path.name.startswith('libSDL3')) and '.so' in path.name)
+                    if linux_sdl:
+                        if not path.resolve().is_relative_to(deps.resolve()):
+                            raise ValueError('Dependency link escapes prefix: '+str(path))
+                        copy(path,'deps/lib/'+path.name)
+                        for location in ('bin/lib','lib'):
+                            # SONAMEs used by the fixtures and dlopen, with no symlinks.
+                            if path.name in {'libSDL2-2.0.so.0','libSDL3.so.0'}:
+                                copy(path,location+'/'+path.name)
+                        continue
                     if path.is_symlink() or path.suffix.lower() in {'.dll','.exe','.pdb','.bin','.elf','.edat','.rap','.rif','.rifkey','.pkg','.self'}:
                         raise ValueError('Unexpected dependency payload: '+str(path))
                     sdl_import=path.name in {'libSDL2.dll.a','libSDL3.dll.a'}

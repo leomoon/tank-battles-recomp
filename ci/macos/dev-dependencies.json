@@ -13,6 +13,7 @@
     "vulkan-headers": "1.4.363.0",
     "glslang": "16.6.0",
     "spirv-tools": "1.4.363.0",
-    "spirv-cross": "1.4.363.0"
+    "spirv-cross": "1.4.363.0",
+    "sdl3": "3.4.22"
   }
 }

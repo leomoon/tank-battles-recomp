@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build runtime dependencies with the staged Zig (Windows SDL uses bundled DLLs).
+"""Build runtime dependencies with native SDL3 drivers on every release platform.
 
   python scripts/build_runtime_deps.py --toolchain DIR --cache DIR --target linux|windows|macos --prefix DIR [--work DIR]
 
@@ -10,11 +10,11 @@ everything it links against share one compiler and one C++ standard library
 (libc++), and the standalone builders can link players without any installed
 development tools.
 
-Linux: SDL2 loads Wayland, X11, PulseAudio, ALSA and udev at run time but needs their
+Linux: SDL3 loads Wayland, X11, PulseAudio, ALSA and udev at run time but needs their
 headers to build. They come from --system-headers (default: the build
 machine's /usr/include), copied into a private include directory; glibc
 headers always come from Zig's own glibc 2.31 baseline. The build host supplies
-pkg-config and wayland-scanner to generate SDL2's Wayland protocol bindings.
+pkg-config and wayland-scanner to generate SDL3's Wayland protocol bindings.
 
 macOS (Apple Silicon, run on a Mac): the same pinned sources are built with the Command Line Tools
 clang named by the staged cmake/clang-macos.cmake, against the manifest's deployment target. SDL2,
@@ -102,7 +102,7 @@ class Builder:
 
     def cmake_project(self, name, options, source_subdir="", system_libraries=False):
         source = self.source(name) / source_subdir
-        if name == "sdl2_compat":
+        if name == "sdl2_compat" and self.target == "windows":
             # Upstream's MinGW rule unconditionally disables compiler runtime
             # libraries and requests clang_rt by name. Zig supplies its own.
             cmakelists = source / "CMakeLists.txt"
@@ -198,19 +198,51 @@ class Builder:
             raise ValueError("Unexpected SPIRV-Tools export layout; the shared library entry was not removed")
         release.write_text(text)
 
+    def build_sdl(self):
+        """Use one native controller driver generation on every release platform."""
+        options = ["-DSDL_SHARED=ON", "-DSDL_STATIC=OFF", "-DSDL_TESTS=OFF", "-DSDL_TEST_LIBRARY=OFF"]
+        compat = ["-DSDL2COMPAT_TESTS=OFF", "-DSDL2COMPAT_INSTALL=ON"]
+        if self.target == "linux":
+            options += ["-DSDL_WAYLAND=ON", "-DSDL_WAYLAND_SHARED=ON", "-DSDL_WAYLAND_LIBDECOR=OFF",
+                        "-DSDL_X11=ON", "-DSDL_X11_SHARED=ON", "-DSDL_PULSEAUDIO=ON",
+                        "-DSDL_PULSEAUDIO_SHARED=ON", "-DSDL_ALSA=ON", "-DSDL_ALSA_SHARED=ON",
+                        "-DSDL_LIBUDEV=ON", "-DSDL_HIDAPI=ON", "-DSDL_HIDAPI_JOYSTICK=ON",
+                        "-DSDL_VULKAN=ON", "-DSDL_OPENGL=ON", "-DSDL_OPENGLES=ON",
+                        "-DSDL_KMSDRM=OFF", "-DSDL_PIPEWIRE=OFF", "-DSDL_JACK=OFF",
+                        "-DSDL_SNDIO=OFF", "-DSDL_IBUS=OFF", "-DSDL_FCITX=OFF", "-DSDL_DBUS=OFF",
+                        "-DCMAKE_INSTALL_RPATH=$ORIGIN"]
+            compat += ["-DCMAKE_INSTALL_RPATH=$ORIGIN"]
+        elif self.target == "macos":
+            for values in (options, compat):
+                values += ["-DCMAKE_INSTALL_NAME_DIR=@rpath", "-DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON"]
+        else:
+            compat += ["-DSDL2COMPAT_LIBC=ON"]
+        self.cmake_project("sdl3", options, system_libraries=self.target == "linux")
+        self.cmake_project("sdl2_compat", compat)
+        # Old static exports must not override the shared driver pair on rebuild.
+        for pattern in ("lib/libSDL2.a", "lib/cmake/SDL2/SDL2staticTargets*.cmake",
+                        "lib/cmake/SDL2/SDL2-staticTargets*.cmake"):
+            for stale in self.prefix.glob(pattern):
+                stale.unlink()
+        if self.target == "linux":
+            self.require_sdl_backends()
+
     def require_sdl_backends(self):
-        """Fail rather than ship an SDL without a window or sound backend."""
-        config = (self.prefix / "include/SDL2/SDL_config.h").read_text()
-        needed = ("SDL_VIDEO_DRIVER_WAYLAND 1", "SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC ",
-                  "SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_EGL ", "SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_CURSOR ",
-                  "SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_XKBCOMMON ",
-                  "SDL_VIDEO_OPENGL_EGL 1", "SDL_VIDEO_OPENGL_GLX 1", "SDL_VIDEO_RENDER_OGL_ES2 1",
-                  "SDL_VIDEO_DRIVER_X11 1", "SDL_VIDEO_DRIVER_X11_DYNAMIC ", "SDL_AUDIO_DRIVER_PULSEAUDIO 1",
-                  "SDL_AUDIO_DRIVER_ALSA 1", "SDL_JOYSTICK_LINUX 1", "HAVE_LIBUDEV_H 1", "SDL_UDEV_DYNAMIC ",
-                  "SDL_VIDEO_VULKAN 1")
-        missing = [item.split()[0] for item in needed if f"#define {item}" not in config]
+        """Check the actual SDL3 driver library, not the SDL2 API adapter."""
+        config = (self.work / "build/sdl3/include-config-release/build_config/SDL_build_config.h").read_text()
+        needed = ("SDL_VIDEO_DRIVER_WAYLAND", "SDL_VIDEO_DRIVER_X11", "SDL_VIDEO_VULKAN",
+                  "SDL_AUDIO_DRIVER_PULSEAUDIO", "SDL_AUDIO_DRIVER_ALSA", "SDL_JOYSTICK_LINUX",
+                  "SDL_JOYSTICK_HIDAPI", "HAVE_LIBUDEV_H", "SDL_VIDEO_OPENGL_EGL",
+                  "SDL_VIDEO_OPENGL_GLX", "SDL_VIDEO_RENDER_OGL_ES2")
+        missing = [name for name in needed if f"#define {name} 1" not in config]
+        for name in ("SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC", "SDL_VIDEO_DRIVER_X11_DYNAMIC",
+                     "SDL_AUDIO_DRIVER_ALSA_DYNAMIC", "SDL_AUDIO_DRIVER_PULSEAUDIO_DYNAMIC", "SDL_UDEV_DYNAMIC"):
+            if f"#define {name} " not in config:
+                missing.append(name)
+        if "#define SDL_HIDAPI_DISABLED 1" in config:
+            missing.append("HIDAPI enabled")
         if missing:
-            raise ValueError("SDL2 was configured without required backends: " + ", ".join(missing))
+            raise ValueError("SDL3 was configured without required backends: " + ", ".join(missing))
 
     def moltenvk(self):
         """The pinned upstream release, thinned to arm64 and re-signed, with a driver description."""
@@ -250,9 +282,7 @@ class Builder:
                                        "-DENABLE_GLSLANG_BINARIES=OFF", "-DENABLE_HLSL=ON", "-DGLSLANG_ENABLE_INSTALL=ON"])
         self.cmake_project("spirv_cross", ["-DSPIRV_CROSS_CLI=OFF", "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
                                            "-DSPIRV_CROSS_SHARED=OFF", "-DSPIRV_CROSS_STATIC=ON"])
-        # SDL2 stays a dylib: the player and launcher load it from Frameworks/ beside them.
-        self.cmake_project("sdl2", ["-DSDL_SHARED=ON", "-DSDL_STATIC=OFF", "-DSDL_TEST=OFF",
-                                    "-DCMAKE_INSTALL_NAME_DIR=@rpath", "-DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON"])
+        self.build_sdl()
         self.moltenvk()
         for path in (self.prefix / "lib").glob("*.dylib"):
             run(["codesign", "--force", "--sign", "-", path])
@@ -283,29 +313,7 @@ class Builder:
         self.drop_spirv_tools_shared()
         self.cmake_project("glslang", ["-DENABLE_OPT=ON", "-DALLOW_EXTERNAL_SPIRV_TOOLS=ON", "-DGLSLANG_TESTS=OFF",
                                        "-DENABLE_GLSLANG_BINARIES=OFF", "-DENABLE_HLSL=ON", "-DGLSLANG_ENABLE_INSTALL=ON"])
-        sdl = ["-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_TEST=OFF", "-DSDL_STATIC_PIC=ON"]
-        if self.target == "linux":
-            sdl += ["-DSDL_WAYLAND=ON", "-DSDL_WAYLAND_SHARED=ON", "-DSDL_WAYLAND_LIBDECOR=OFF",
-                    "-DSDL_KMSDRM=OFF", "-DSDL_JACK=OFF", "-DSDL_PIPEWIRE=OFF",
-                    "-DSDL_SNDIO=OFF", "-DSDL_ESD=OFF", "-DSDL_ARTS=OFF", "-DSDL_NAS=OFF", "-DSDL_DBUS=OFF",
-                    "-DSDL_IBUS=OFF", "-DSDL_FCITX=OFF", "-DSDL_X11=ON", "-DSDL_X11_SHARED=ON",
-                    "-DSDL_PULSEAUDIO=ON", "-DSDL_PULSEAUDIO_SHARED=ON", "-DSDL_ALSA=ON", "-DSDL_ALSA_SHARED=ON",
-                    "-DSDL_LIBUDEV=ON", "-DSDL_VULKAN=ON", "-DSDL_OPENGL=ON", "-DSDL_OPENGLES=ON"]
-        if self.target == "windows":
-            # SDL2 has no native driver for the 2026 Valve controller. Use the
-            # upstream SDL2 API adapter over SDL3 for both game and launcher.
-            self.cmake_project("sdl3", ["-DSDL_SHARED=ON", "-DSDL_STATIC=OFF",
-                                      "-DSDL_TESTS=OFF", "-DSDL_TEST_LIBRARY=OFF"])
-            self.cmake_project("sdl2_compat", ["-DSDL2COMPAT_TESTS=OFF", "-DSDL2COMPAT_INSTALL=ON",
-                                             "-DSDL2COMPAT_LIBC=ON"])
-            # Reused prefixes must not select the old static SDL2 package.
-            stale = self.prefix / "lib/libSDL2.a"
-            if stale.exists():
-                stale.unlink()
-        else:
-            self.cmake_project("sdl2", sdl, system_libraries=self.target == "linux")
-        if self.target == "linux":
-            self.require_sdl_backends()
+        self.build_sdl()
         if self.target == "windows":
             self.libiconv()
         self.openssl()

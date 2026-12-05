@@ -133,12 +133,6 @@
     }
   },
   "sources": {
-    "sdl2": {
-      "version": "2.32.10",
-      "licence": "Zlib",
-      "url": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
-      "sha256": "5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165"
-    },
     "vulkan_headers": {
       "version": "vulkan-sdk-1.4.363.0",
       "licence": "Apache-2.0 / BSD-3 / MIT per upstream",
@@ -221,7 +215,9 @@
       "version": "3.4.22",
       "licence": "Zlib",
       "targets": [
-        "windows"
+        "linux",
+        "windows",
+        "macos"
       ],
       "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
       "sha256": "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
@@ -230,7 +226,9 @@
       "version": "2.32.74",
       "licence": "Zlib",
       "targets": [
-        "windows"
+        "linux",
+        "windows",
+        "macos"
       ],
       "url": "https://github.com/libsdl-org/sdl2-compat/releases/download/release-2.32.74/sdl2-compat-2.32.74.tar.gz",
       "sha256": "ec68abde77e2e459c8abc4f9587b8976b5d2a657b2bfda2fb3a079b0f8924588"
@@ -258,9 +256,10 @@
       "ninja": "Apache-2.0",
       "python": "PSF-2.0 and bundled notices",
       "moltenvk": "Apache-2.0",
-      "sdl2": "Zlib",
       "glslang": "BSD-3/Apache-2.0/MIT per upstream",
-      "spirv_cross": "Apache-2.0"
+      "spirv_cross": "Apache-2.0",
+      "sdl3": "Zlib",
+      "sdl2_compat": "Zlib"
     }
   }
 }

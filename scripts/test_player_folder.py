@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import player_folder
 
@@ -72,6 +73,22 @@ class FolderTests(unittest.TestCase):
         write(self.build / "SDL3.dll", "native drivers")
         with self.assertRaises(ValueError):
             self.sources()
+
+    def test_linux_player_includes_native_controller_libraries(self):
+        for name in ("libSDL2-2.0.so.0", "libSDL3.so.0"):
+            write(self.build / "lib" / name, "native SDL fixture")
+        with patch.object(player_folder.sys, "platform", "linux"):
+            files = self.sources()
+        self.assertIn("lib/libSDL2-2.0.so.0", files)
+        self.assertIn("lib/libSDL3.so.0", files)
+        player_folder.assemble(self.output, files, {"source_commit": "fixture"}, log=lambda *_: None)
+        self.assertEqual((self.output / "lib/libSDL3.so.0").read_text(), "native SDL fixture")
+
+    def test_linux_player_rejects_missing_adapter(self):
+        write(self.build / "lib/libSDL3.so.0", "native SDL fixture")
+        with patch.object(player_folder.sys, "platform", "linux"):
+            with self.assertRaises(ValueError):
+                self.sources()
 
     def test_an_update_replaces_only_what_it_owns(self):
         player_folder.assemble(self.output, self.sources(), {"source_commit": "a"}, log=lambda *_: None)
