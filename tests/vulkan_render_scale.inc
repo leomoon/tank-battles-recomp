@@ -1,6 +1,7 @@
 #include "render_scale_geometry.h"
 /* Exercise the real Vulkan allocator, framebuffer cache, views and rollback. */
 #include <assert.h>
+#include <math.h>
 
 static PFN_vkAllocateMemory real_allocate_memory;
 static unsigned allocations_before_failure;
