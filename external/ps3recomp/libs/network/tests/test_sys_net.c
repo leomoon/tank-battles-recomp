@@ -163,13 +163,23 @@ static void test_native_transport(void)
         assert(remote != HOST_INVALID_SOCKET);
         char control[45] = "TBP1";
         assert(sendto(remote, control, sizeof(control), 0, (struct sockaddr*)&local, sizeof(local)) == sizeof(control));
-        assert(sendto(remote, "game", 4, 0, (struct sockaddr*)&local, sizeof(local)) == 4);
         host_pollfd ready = {original, POLLIN, 0};
         assert(host_poll(&ready, 1, 1000) == 1);
         memset(vm_base + BUF, 0xA5, 8);
         const unsigned before = native_filtered;
-        // A small guest buffer must not truncate the control datagram before
-        // filtering. Peek consumes controls once and preserves guest bytes.
+        // Readability may mean only a control packet is available. Filter it
+        // before sending gameplay, reproducing the split-arrival ordering that
+        // occurs on macOS CI instead of assuming two sends become ready together.
+        assert((uint32_t)call("recvfrom", guest, BUF, 2, SYS_NET_MSG_PEEK, ADDR_B, LEN)
+               == (SYS_NET_RET_BASE | SYS_NET_EWOULDBLOCK));
+        assert(errno_cell() == SYS_NET_EWOULDBLOCK);
+        assert(native_filtered == before + 1);
+        for (unsigned i = 0; i < 8; ++i) assert(vm_base[BUF + i] == 0xA5);
+        assert(sendto(remote, "game", 4, 0, (struct sockaddr*)&local, sizeof(local)) == 4);
+        ready.revents = 0;
+        assert(host_poll(&ready, 1, 1000) == 1);
+        // A small guest buffer must not truncate controls before filtering.
+        // The next peek preserves the complete gameplay datagram for recv.
         assert(call("recvfrom", guest, BUF, 2, SYS_NET_MSG_PEEK, ADDR_B, LEN) == 2);
         assert(native_filtered == before + 1);
         assert(!memcmp(vm_base + BUF, "ga", 2) && vm_base[BUF + 2] == 0xA5);
