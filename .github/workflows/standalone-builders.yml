@@ -28,6 +28,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p test_toolchain.py
           python3 -m unittest discover -s scripts -p test_sdl_dependencies.py
+          python3 -m unittest discover -s scripts -p test_verify_builder.py
           python3 -m unittest discover -s scripts -p test_package_builder.py
           python3 -m unittest discover -s scripts -p test_audit_builder.py
           python3 -m unittest discover -s scripts -p test_runtime_bundle.py

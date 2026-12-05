@@ -176,6 +176,13 @@ def audit_player(launcher: Path, source: str) -> None:
         player_folder.TITLE + "/PARAM.SFO",
         player_folder.TITLE + "/USRDIR/EBOOT.elf",
     }
+    # The release SDL driver is shared. These are part of the installed player,
+    # not unexpected build products. Keep an exact list so extra DLLs/ELFs still
+    # fail the clean-download audit.
+    if sys.platform == "win32":
+        expected |= {"SDL2.dll", "SDL3.dll", "player/SDL2.dll", "player/SDL3.dll"}
+    elif sys.platform.startswith("linux"):
+        expected |= {"lib/libSDL2-2.0.so.0", "lib/libSDL3.so.0"}
     # macOS players carry their libraries and driver description beside player/.
     expected |= {name for name in manifest["files"] if name.startswith(("Frameworks/", "Resources/"))} if manifest else set()
     actual = {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
