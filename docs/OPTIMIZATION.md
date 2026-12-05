@@ -576,3 +576,9 @@ CTests passed after the retained-code changes. Ordinary builder defaults
 remain unchanged: this validates the local Windows artifact, not Linux PGO
 or a downloaded builder. Step 7's cross-platform/default-rollout gate and
 the separate sustained 60 FPS goal remain open.
+
+## Linux production-policy comparison, 2026-12-04
+
+On the Ryzen 9 7950X / RTX 3060, NVIDIA 615.78.08, native Wayland at 1280×720, three warmed 60-second default Battle intervals per policy measured median completed GAME FPS of 59.982 production and 59.933 diagnostics-capable with traces unset. Median process CPU was 0.869 versus 0.855 logical cores. Both remain near 60 FPS; these samples do not establish a CPU saving from disabling inactive diagnostics. Combat and host scheduling differ between rounds. The demonstrated improvement is protection against inherited profiling/capture selectors activating heavyweight diagnostics or serial GPU submission in production.
+
+The comparison reuses identical frozen local guest objects and rebuilds host/runtime and online pacing per policy, from runtime revision `282b213`. It is not a fresh end-to-end builder translation benchmark. A parent samples the existing completed-frame serial and process CPU without enabling internal recording. Counts are exact; timestamp percentiles have approximately 1 ms observation uncertainty and are not used to claim internal p95/p99 acceptance. Boundary images verify live gameplay, and every game ran alone in an ungrouped window with real audio, FXAA off, Native rendering and the overlay on. Package temperature was approximately 61–63 °C; GPU power/clocks/temperature and scheduler ready time were not collected. Two intervals missing the full warm-up and an occluded ending capture were excluded. Local evidence and full limitations are in `analysis/performance/release-diagnostics/REPORT.md`.

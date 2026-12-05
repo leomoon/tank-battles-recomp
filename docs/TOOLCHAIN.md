@@ -138,6 +138,8 @@ The launcher sets the same paths `port.py run` does, relative to its own locatio
 
 ## The standalone builders
 
+Tag-push builds select `TB_DEVELOPER_DIAGNOSTICS=OFF` for every platform. The runtime manifest records the policy, locally compiled games inherit it, and release audits reject a diagnostic runtime. Manual workflow runs default to production and offer a `developer_diagnostics` checkbox for diagnostic artifacts. [Policy details and verification](RELEASE_DIAGNOSTICS.md).
+
 `scripts/builder_app.py` opens the shared GTK4 builder window. On Linux it uses the desktop GTK4 library on Wayland or X11, with a Tk fallback where GTK4 is unavailable. Windows loads GTK4 from inside `Builder.exe`. Choose the game package, the unlock EDAT and the decrypted `EBOOT.elf` (or, under Advanced, SELF keys or a RAP), and where to install. **Build** runs the setup engine and shows progress and the log. **Cancel** stops the builder's processes and preserves completed stages. **Play** opens the finished player, and rebuilding keeps its saves and settings. Choices are remembered in `~/.config/tank-battles-recomp/builder.json` (`%APPDATA%\TankBattlesRecomp\builder.json`).
 
 `scripts/package_builder.py` turns the resources into the two downloads:

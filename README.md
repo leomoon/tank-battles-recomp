@@ -37,6 +37,8 @@ Each player needs a separate RPCN account. Room discovery and invitations use RP
 
 Players on the same local network may connect successfully even when connections between different networks fail. Port forwarding may help a router/NAT restriction, but it does not guarantee connectivity on every network. See [RPCN rooms and peer transport](docs/RPCN_ROOMS.md) for details.
 
+Tagged builders disable developer profiling and capture switches. Normal session logs, error reports, the FPS counter and display settings remain available. See [production and developer diagnostics](docs/RELEASE_DIAGNOSTICS.md) for diagnostic builds.
+
 ## Source build and credits
 
 Built with ps3recomp, SDL2, and Vulkan. The developer setup, full credits, and third-party licenses are in the [source-build guide](docs/BUILD_FROM_SOURCE.md).

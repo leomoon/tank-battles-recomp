@@ -1,5 +1,7 @@
 # Player settings and diagnostic switches
 
+Developer trace and capture switches below require a diagnostics-capable source build or manual diagnostic builder. Tagged production builders ignore optional profiling, capture and comparison overrides, including inherited SDK trace selectors. Normal errors, session logs and player-facing FPS/FXAA/display controls remain available. See [production diagnostics policy](RELEASE_DIAGNOSTICS.md).
+
 Ordinary Linux setup uses the `player` profile: Release, effective `-O2`, no debug information and a stripped executable in `build-player/`. `cmake --preset developer && cmake --build --preset developer --parallel 4` selects RelWithDebInfo in `build-developer/`. Both profiles require the locally generated translations from setup. Build measurements are collected with `scripts/profile_build.py`; its per-job RSS values are individual compiler peaks, not total simultaneous memory use.
 
 The FPS overlay starts hidden unless a saved preference or `TB_FPS_OVERLAY=1` enables it. F3 toggles and saves it. Windowed size and fullscreen changes are saved beside the user data in `game/settings.ini`. `TB_SETTINGS_FILE` selects a different file; an empty value disables persistence for diagnostics. Explicit environment values override saved preferences. The settings affect only the host window and overlay.

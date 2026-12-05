@@ -68,6 +68,19 @@ Controllers are supported. Keyboard: **Z = Cross, X = Circle, arrows = movement,
 
 The overlay starts hidden. Display, overlay and FXAA preferences are saved in `game/settings.ini`. Session logs go to `~/.local/state/tank-battles-recomp/logs/` (or `$XDG_STATE_HOME`); `run --console` prints to the terminal. Developer profiles and diagnostic switches: [Runtime reference](RUNTIME.md).
 
+### Production and developer diagnostics
+
+Source builds retain developer diagnostics by default, including optimized Release builds. Tagged builders carry production runtimes and build games with the matching production policy. Manual CI builds default to production; enable the **developer_diagnostics** input to produce a diagnostic builder. Environment variables cannot re-enable captures compiled out of a production runtime.
+
+For an already prepared source checkout, select the policy when configuring:
+
+```bash
+python scripts/port.py configure -- -DTB_DEVELOPER_DIAGNOSTICS=ON
+python scripts/port.py build --jobs 4
+```
+
+Use `OFF` for production behavior. A prebuilt runtime bundle determines its consumer's policy; changing a consumer option alone cannot convert that runtime. Rebuilding with a different builder updates the inherited cached policy automatically. Session log locations and player-facing FPS, FXAA and display settings remain available in both modes. See [the policy and measured results](RELEASE_DIAGNOSTICS.md).
+
 ### Display settings
 
 The movable player's **Play Tank Battles** launcher includes Display settings both signed in and signed out. It shares `game/settings.ini` with the game. Windowed mode supports Remember last and 1280×720, 1920×1080, or 2560×1440 initial window sizes. A tiling compositor can choose the final window size. Borderless fullscreen uses the desktop dimensions and disables the window-size selector.
