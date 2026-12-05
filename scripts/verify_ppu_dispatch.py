@@ -8,6 +8,7 @@ import subprocess
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runner', required=True)
+    parser.add_argument('--developer-diagnostics', choices=('0','1'), default='1')
     args = parser.parse_args()
     runner = str(Path(args.runner).resolve())
     env = {k: v for k, v in os.environ.items()
@@ -38,7 +39,8 @@ def main():
         result = subprocess.run([runner], env=dict(env, TB_EXECUTION_MODE='strict', **{setting:'1'}),
                                 capture_output=True, text=True, timeout=15)
         log = result.stdout + result.stderr
-        if result.returncode or marker not in log or 'ppu-indirect=0x00000007' not in log:
+        expected_trace = args.developer_diagnostics == '1'
+        if result.returncode or (marker in log) != expected_trace or 'ppu-indirect=0x00000007' not in log:
             raise SystemExit('Dispatch diagnostic changed: ' + setting + '\n' + log)
         print('PASS: diagnostic ' + setting)
 

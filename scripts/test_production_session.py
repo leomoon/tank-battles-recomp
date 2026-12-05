@@ -16,6 +16,8 @@ int main(int argc,char**) {
  tb_player_session_begin();
  assert((getenv("TB_GPU_TIMING") != nullptr)==TB_DEVELOPER_DIAGNOSTICS);
  assert((getenv("SPURS_TRACE") != nullptr)==TB_DEVELOPER_DIAGNOSTICS);
+ assert((getenv("PS3_TPROF") != nullptr)==TB_DEVELOPER_DIAGNOSTICS);
+ assert((getenv("PPU_RETWATCH") != nullptr)==TB_DEVELOPER_DIAGNOSTICS);
  assert(getenv("TB_RENDER_SCALE"));
  puts("startup configuration");fflush(stdout);
  fprintf(stderr,"actionable failure detail\n");
@@ -30,7 +32,7 @@ int main(int argc,char**) {
                     '-I'+str(ROOT),str(src),str(ROOT/'player_session.cpp'),'-o',str(exe)],check=True)
                 for failure in (False,True):
                     logs=out/f'logs{mode}-{failure}'
-                    env=dict(os.environ,TB_LOG_DIR=str(logs),TB_GPU_TIMING='0',SPURS_TRACE='1',TB_RENDER_SCALE='100')
+                    env=dict(os.environ,TB_LOG_DIR=str(logs),TB_GPU_TIMING='0',SPURS_TRACE='1',PS3_TPROF='unused',PPU_RETWATCH='1',TB_RENDER_SCALE='100')
                     for key in ('TB_LOG_CONSOLE','TB_SESSION_CAPTURED','TB_EXECUTION_PROBE','TB_DIAGNOSTIC_STALL'):
                         env.pop(key,None)
                     result=subprocess.run([str(exe),*(['fail'] if failure else [])],env=env,capture_output=True,text=True,timeout=5)

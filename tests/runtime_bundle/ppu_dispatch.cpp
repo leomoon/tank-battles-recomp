@@ -1,5 +1,7 @@
 // Exercise the actual production dispatcher, without a purchased title.
 #include "ppu_recomp.h"
+#include "../../player_session.h"
+#include "../../host_services.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -42,6 +44,8 @@ static void nested(ppu_context* ctx) {
 }
 
 int main(int argc, char** argv) {
+    tb_host_env("TB_LOG_CONSOLE", "1", 1);
+    tb_player_session_begin();
     ppu_context ctx{};
     ctx.ctr = target;
     ctx.gpr[2] = 0x12345678;
