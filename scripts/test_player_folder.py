@@ -55,6 +55,24 @@ class FolderTests(unittest.TestCase):
         self.assertIn(player_folder.launcher_name(), names)
         self.assertFalse(any(".dec" in name or "OTHER-GAME" in name for name in names))
 
+    @unittest.skipUnless(os.name == "nt", "Windows SDL runtime layout")
+    def test_native_controller_libraries_travel_with_both_executables(self):
+        write(self.build / "SDL2.dll", "adapter")
+        write(self.build / "SDL3.dll", "native drivers")
+        write(self.build / "unrelated.dll", "not a dependency")
+        files = self.sources()
+        for name in ("SDL2.dll", "SDL3.dll"):
+            self.assertEqual(files[name], files[f"player/{name}"])
+        self.assertNotIn("unrelated.dll", files)
+        player_folder.assemble(self.output, files, {"source_commit": "fixture"}, log=lambda *_: None)
+        self.assertEqual((self.output / "player/SDL3.dll").read_text(), "native drivers")
+
+    @unittest.skipUnless(os.name == "nt", "Windows SDL runtime layout")
+    def test_missing_sdl_adapter_is_rejected(self):
+        write(self.build / "SDL3.dll", "native drivers")
+        with self.assertRaises(ValueError):
+            self.sources()
+
     def test_an_update_replaces_only_what_it_owns(self):
         player_folder.assemble(self.output, self.sources(), {"source_commit": "a"}, log=lambda *_: None)
         save = write(self.output / "game/dev_hdd0/home/00000001/savedata/AUTOSAVE/DATA", "progress")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the runtime's third-party dependencies as static libraries with the staged Zig.
+"""Build runtime dependencies with the staged Zig (Windows SDL uses bundled DLLs).
 
   python scripts/build_runtime_deps.py --toolchain DIR --cache DIR --target linux|windows|macos --prefix DIR [--work DIR]
 
@@ -102,6 +102,25 @@ class Builder:
 
     def cmake_project(self, name, options, source_subdir="", system_libraries=False):
         source = self.source(name) / source_subdir
+        if name == "sdl2_compat":
+            # Upstream's MinGW rule unconditionally disables compiler runtime
+            # libraries and requests clang_rt by name. Zig supplies its own.
+            cmakelists = source / "CMakeLists.txt"
+            text = cmakelists.read_text()
+            before = 'if(MINGW)\n  set_property(TARGET SDL2 APPEND_STRING PROPERTY LINK_FLAGS " -nostdlib")'
+            after = before.replace('if(MINGW)', 'if(MINGW AND NOT SDL2COMPAT_LIBC) # Tank Battles: use Zig runtime')
+            if text.count(before) == 1:
+                cmakelists.write_text(text.replace(before, after, 1))
+            elif text.count(after) != 1:
+                raise ValueError("SDL2-compat Zig runtime anchor changed")
+            entry = source / "src/sdl2_compat.c"
+            text = entry.read_text()
+            before = '#define _DllMainCRTStartup DllMainCRTStartup'
+            after = '#define _DllMainCRTStartup DllMain /* Tank Battles: Zig supplies CRT startup */'
+            if text.count(before) == 1:
+                entry.write_text(text.replace(before, after, 1))
+            elif text.count(after) != 1:
+                raise ValueError("SDL2-compat DLL entry anchor changed")
         build = self.work / "build" / name
         # SDL2 reads the sonames of the system libraries it loads at run time
         # (Wayland, X11, ALSA, PulseAudio, udev) and never links them; only for it may
@@ -272,7 +291,19 @@ class Builder:
                     "-DSDL_IBUS=OFF", "-DSDL_FCITX=OFF", "-DSDL_X11=ON", "-DSDL_X11_SHARED=ON",
                     "-DSDL_PULSEAUDIO=ON", "-DSDL_PULSEAUDIO_SHARED=ON", "-DSDL_ALSA=ON", "-DSDL_ALSA_SHARED=ON",
                     "-DSDL_LIBUDEV=ON", "-DSDL_VULKAN=ON", "-DSDL_OPENGL=ON", "-DSDL_OPENGLES=ON"]
-        self.cmake_project("sdl2", sdl, system_libraries=self.target == "linux")
+        if self.target == "windows":
+            # SDL2 has no native driver for the 2026 Valve controller. Use the
+            # upstream SDL2 API adapter over SDL3 for both game and launcher.
+            self.cmake_project("sdl3", ["-DSDL_SHARED=ON", "-DSDL_STATIC=OFF",
+                                      "-DSDL_TESTS=OFF", "-DSDL_TEST_LIBRARY=OFF"])
+            self.cmake_project("sdl2_compat", ["-DSDL2COMPAT_TESTS=OFF", "-DSDL2COMPAT_INSTALL=ON",
+                                             "-DSDL2COMPAT_LIBC=ON"])
+            # Reused prefixes must not select the old static SDL2 package.
+            stale = self.prefix / "lib/libSDL2.a"
+            if stale.exists():
+                stale.unlink()
+        else:
+            self.cmake_project("sdl2", sdl, system_libraries=self.target == "linux")
         if self.target == "linux":
             self.require_sdl_backends()
         if self.target == "windows":

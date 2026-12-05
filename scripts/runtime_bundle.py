@@ -198,6 +198,12 @@ def pack(args):
             copy(ROOT/'ci/toolchain/manifest.json','provenance/toolchain-manifest.json')
         else:
             copy(deps.parent/'vcpkg/status','provenance/vcpkg-status.txt')
+        # The only Windows dynamic dependencies are the pinned SDL adapter and
+        # native driver library. Include them for consumers and bundled tools.
+        if metadata.get('system')=='Windows' and (deps/'bin/SDL3.dll').is_file():
+            for name in ('SDL2.dll','SDL3.dll'):
+                copy(deps/'bin'/name,'deps/bin/'+name)
+                copy(deps/'bin'/name,'bin/'+name)
         for folder in ('include','lib','share'):
             if not (deps/folder).is_dir():
                 continue
@@ -205,7 +211,8 @@ def pack(args):
                 if path.is_file():
                     if path.is_symlink() or path.suffix.lower() in {'.dll','.exe','.pdb','.bin','.elf','.edat','.rap','.rif','.rifkey','.pkg','.self'}:
                         raise ValueError('Unexpected dependency payload: '+str(path))
-                    if zig_prefix and (path.name.endswith('.dll.a') or '.so' in path.suffixes or path.suffix in ('.la','.pc') or 'pkgconfig' in path.parts):
+                    sdl_import=path.name in {'libSDL2.dll.a','libSDL3.dll.a'}
+                    if zig_prefix and ((path.name.endswith('.dll.a') and not sdl_import) or '.so' in path.suffixes or path.suffix in ('.la','.pc') or 'pkgconfig' in path.parts):
                         continue
                     copy(path,'deps/'+path.relative_to(deps).as_posix())
     (out/'provenance/build.json').write_text(json.dumps(metadata,indent=2)+'\n')
