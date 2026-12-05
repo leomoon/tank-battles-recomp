@@ -170,7 +170,8 @@ def configure(args, config) -> None:
         common = ["-S", str(ROOT / "cmake/player-consumer"), "-B", str(build), f"-DTB_PORT_ROOT={ROOT}",
                   f"-DTB_RUNTIME_ROOT={bundle}", f"-DTB_RUNTIME_EXPECTED_SOURCE={expected}",
                   f"-DPS3RECOMP_DIR={sdk}", f"-DRECOMP_DIR={recomp}",
-                  f"-DPORT_SPU_INPUTS={elf}", f"-DPython3_EXECUTABLE={sys.executable}"]
+                  f"-DPORT_SPU_INPUTS={elf}", f"-DPython3_EXECUTABLE={sys.executable}",
+                  "-UTB_DEVELOPER_DIAGNOSTICS"]
         if toolchain:
             command = [str(toolchain.cmake), *common, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={toolchain.ninja}",
                        f"-DCMAKE_TOOLCHAIN_FILE={toolchain.toolchain_file}", f"-DCMAKE_BUILD_TYPE={args.build_type}"]
