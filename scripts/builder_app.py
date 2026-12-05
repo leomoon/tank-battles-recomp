@@ -243,7 +243,7 @@ def run_tk_window(session: BuilderSession, self_test: bool) -> int:
             if not messagebox.askyesno("Tank Battles Builder", "A build is running. Cancel it and close?"):
                 return
             session.cancel()
-            session.engine.process.wait(timeout=60)
+            session.engine.wait(timeout=60)
         root.destroy()
 
     if sys.platform == "darwin":

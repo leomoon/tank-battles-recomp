@@ -152,7 +152,7 @@ jobs:
         run: |
           export TB_TEST_TOOLCHAIN="$RUNNER_TEMP/tc-linux"
           cd scripts
-          python3 -m unittest test_setup_pipeline test_setup_engine test_packaged_route test_player_folder \
+          python3 -m unittest test_setup_pipeline test_setup_engine test_builder_session test_packaged_route test_player_folder \
             test_package_builder test_audit_builder
       - name: Package the builder
         run: |
@@ -192,7 +192,8 @@ jobs:
             for fixture in basic_adapter basic_wire friends_controller friends_session matching_rooms relationships room_browser; do
               cp "build-zig/windows/tests/rpcn/$fixture.exe" "$CHECKS/"
             done
-            cp scripts/test_rpcn_client.py scripts/test_rpcn_friends.py "$CHECKS/"
+            cp scripts/test_rpcn_client.py scripts/test_rpcn_friends.py scripts/test_builder_session.py "$CHECKS/"
+            cp build-zig/windows/SDL2.dll build-zig/windows/SDL3.dll "$CHECKS/"
           fi
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -323,6 +324,13 @@ jobs:
           Copy-Item download/Builder.exe $dir
           $p = Start-Process "$dir\Builder.exe" -ArgumentList '--extract', "`"$env:RUNNER_TEMP\builder files`"" -Wait -PassThru
           if ($p.ExitCode -ne 0 -or !(Test-Path "$env:RUNNER_TEMP\builder files\package.json")) { throw "extraction failed" }
+      - name: Verify GUI engine bootstrap with the packaged Windows Python
+        shell: pwsh
+        run: |
+          $b = "$env:RUNNER_TEMP\builder files"
+          $checks = (Resolve-Path download/checks).Path
+          & "$b\toolchain\python\python.exe" -B -c "import sys,unittest; sys.path[:0]=sys.argv[1:]; unittest.main(module='test_builder_session',argv=['test_builder_session'])" "$b\scripts" "$checks"
+          if ($LASTEXITCODE -ne 0) { throw "Builder engine bootstrap tests failed" }
       - name: Run native Friends, lobby, and TLS checks
         shell: pwsh
         run: |

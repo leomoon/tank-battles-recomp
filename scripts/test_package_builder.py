@@ -155,7 +155,8 @@ class BuilderWindowLogicTests(unittest.TestCase):
         command = builder_session.engine_command({"pkg": "/p/game.pkg", "unlock": "/p/key.edat", "elf": "/p/EBOOT.elf",
                                               "output": "/games/Tank Battles", "jobs": 3, "workspace": ""})
         self.assertIn("--json", command)
-        self.assertIn("--stdin-control", command)
+        self.assertIn("-u", command)
+        self.assertNotIn("--stdin-control", command)
         self.assertEqual(command[command.index("--pkg") + 1], "/p/game.pkg")
         self.assertEqual(command[command.index("--output") + 1], "/games/Tank Battles")
         self.assertEqual(command[command.index("--jobs") + 1], "3")

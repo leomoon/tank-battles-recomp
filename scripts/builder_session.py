@@ -8,6 +8,8 @@ import queue
 import subprocess
 import sys
 import threading
+import time
+import uuid
 
 from player_folder import default_output, launcher_name, launcher_path
 from setup_engine import STAGES
@@ -56,7 +58,7 @@ def engine_command(values: dict) -> list[str]:
     python = Path(sys.executable)
     if python.name.lower() == "pythonw.exe":
         python = python.with_name("python.exe")
-    command = [str(python), "-E", "-s", str(ROOT / "scripts/setup_engine.py"), "--json", "--stdin-control"]
+    command = [str(python), "-E", "-s", "-u", str(ROOT / "scripts/setup_engine.py"), "--json"]
     if values.get("workspace"):
         command += ["--workspace", values["workspace"]]
     for option, key in (("--pkg", "pkg"), ("--unlock", "unlock"), ("--elf", "elf"), ("--keys", "keys"), ("--rap", "rap")):
@@ -125,33 +127,157 @@ class Model:
 
 
 class Engine:
-    def __init__(self, command: list[str]):
-        options = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                       encoding="utf-8", errors="replace", bufsize=1)
-        if os.name == "nt":
-            options["creationflags"] = subprocess.CREATE_NO_WINDOW
-        self.process = subprocess.Popen(command, **options)
+    """Bootstrap off the UI thread; retain diagnostics even when Python never starts."""
+    def __init__(self, command: list[str], log_dir: Path, startup_timeout=15):
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.log_path = log_dir / ("bootstrap-" + uuid.uuid4().hex + ".log")
+        self.control_path = self.log_path.with_suffix(".control")
+        self.command = command
+        self.startup_timeout = startup_timeout
+        self.process = None
         self.events: queue.Queue = queue.Queue()
-        threading.Thread(target=self._read, daemon=True).start()
+        self.cancelled = threading.Event()
+        self.finished = threading.Event()
+        # Created by the window, before preflight or Popen can fail.
+        self.log_path.write_text("Builder bootstrap\ncommand=" + subprocess.list2cmdline(command) +
+                                 "\nparent_python=" + sys.executable + "\ncwd=" + str(ROOT) + "\n", encoding="utf-8")
+        self.control_path.write_text("running")
+        self.events.put(dict(event="log", line=f"[bootstrap] Log: {self.log_path}"))
+        threading.Thread(target=self._run, daemon=True).start()
 
-    def _read(self):
-        for line in self.process.stdout:
-            line = line.strip()
-            if not line:
-                continue
+    def _log(self, text):
+        with self.log_path.open("a", encoding="utf-8") as log:
+            log.write(text + "\n")
+        self.events.put(dict(event="log", line="[bootstrap] " + text))
+
+    @staticmethod
+    def _options(recovery=False):
+        options = dict(stdin=subprocess.DEVNULL, cwd=str(ROOT))
+        if os.name == "nt":
+            options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | (
+                subprocess.CREATE_NEW_CONSOLE if recovery else subprocess.CREATE_NO_WINDOW)
+            if recovery:
+                startup = subprocess.STARTUPINFO()
+                startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                startup.wShowWindow = subprocess.SW_HIDE
+                options["startupinfo"] = startup
+        else:
+            options["start_new_session"] = True
+        return options
+
+    def _event(self, line):
+        line = line.rstrip("\r")
+        try:
+            event = json.loads(line)
+            if not isinstance(event, dict) or not isinstance(event.get("event"), str):
+                raise ValueError("Not an engine event")
+        except ValueError:
+            event = dict(event="log", line=line)
+        self.events.put(event)
+
+    def _run(self):
+        status = -1
+        try:
+            probe = [self.command[0], "-E", "-s", "-u", "-c", "import sys; print(sys.version, flush=True)"]
+            self._log("Python preflight: " + subprocess.list2cmdline(probe))
+            for attempt in range(2):
+                if self.cancelled.is_set():
+                    self.events.put(dict(event="result", ok=False, cancelled=True,
+                                         error="Setup was cancelled.", log=str(self.log_path)))
+                    return
+                try:
+                    checked = subprocess.run(probe, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                             timeout=self.startup_timeout, **self._options(recovery=bool(attempt)))
+                    self._log(f"Preflight exit={checked.returncode}: {checked.stdout.decode('utf-8', 'replace').strip()}")
+                    if checked.returncode or not checked.stdout.strip():
+                        raise RuntimeError("Bundled Python preflight failed")
+                    break
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    self._log(f"Preflight attempt {attempt + 1} failed: {error!r}")
+                    if attempt:
+                        raise
+            for attempt in range(2):
+                if self.cancelled.is_set():
+                    break
+                command = [*self.command, "--control-file", str(self.control_path)]
+                output_path = self.log_path.with_suffix(f".attempt-{attempt + 1}.log")
+                self._log(f"Attempt {attempt + 1}; recovery={bool(attempt)}; output={output_path}; command=" + subprocess.list2cmdline(command))
+                try:
+                    with output_path.open("wb", buffering=0) as output:
+                        self.process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
+                                                        **self._options(recovery=bool(attempt)))
+                    self._log(f"Popen succeeded; pid={self.process.pid}")
+                except OSError as error:
+                    self._log(f"Popen failed: {error!r}")
+                    if attempt == 0:
+                        continue
+                    raise
+                started = time.monotonic()
+                received = False
+                pending = b""
+                cancel_started = None
+                with output_path.open("rb") as output:
+                    while True:
+                        chunk = output.read()
+                        if chunk:
+                            received = True   # Includes output without a trailing newline.
+                            pending += chunk
+                            while b"\n" in pending:
+                                line, pending = pending.split(b"\n", 1)
+                                if line.strip():
+                                    self._event(line.decode("utf-8", "replace"))
+                            if len(pending) > 65536:
+                                self._event(pending.decode("utf-8", "replace"))
+                                pending = b""
+                        status = self.process.poll()
+                        if status is not None:
+                            # Read again after observing exit so the final event is not lost.
+                            pending += output.read()
+                            for line in pending.decode("utf-8", "replace").splitlines():
+                                if line.strip():
+                                    self._event(line)
+                            break
+                        if self.cancelled.is_set():
+                            if cancel_started is None:
+                                self.control_path.write_text("cancel")
+                                cancel_started = time.monotonic()
+                            if time.monotonic() - cancel_started > 5:
+                                from setup_engine import Children
+                                Children.stop(self.process)
+                        else:
+                            self.control_path.touch()  # Parent liveness for the engine.
+                        if not received and time.monotonic() - started >= self.startup_timeout:
+                            self.process.kill()  # No engine output: pipeline has not started.
+                            status = self.process.wait(timeout=5)
+                            self._log(f"The build engine did not start within {self.startup_timeout}s; exit={status}")
+                            break
+                        time.sleep(0.05)
+                self._log(f"Engine exit={status}; output_received={received}")
+                if self.cancelled.is_set() or received:
+                    break  # Never replay a build that may have started doing work.
+                if attempt == 1:
+                    raise RuntimeError(f"The build engine did not start (exit {status})")
+                self._log("Retrying engine startup once.")
+            if self.cancelled.is_set():
+                self.events.put(dict(event="result", ok=False, cancelled=True,
+                                     error="Setup was cancelled.", log=str(self.log_path)))
+        except Exception as error:
+            self._log(f"Startup failure: {error!r}")
+            self.events.put(dict(event="result", ok=False, error=f"Could not start the build engine: {error}",
+                                 action=f"See {self.log_path}", log=str(self.log_path)))
+        finally:
             try:
-                self.events.put(json.loads(line))
-            except ValueError:
-                self.events.put({"event": "log", "line": line})
-        self.process.wait()
-        self.events.put({"event": "exit", "status": self.process.returncode})
+                self.control_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.events.put(dict(event="exit", status=status))
+            self.finished.set()
 
     def cancel(self):
-        try:
-            self.process.stdin.write("cancel\n")
-            self.process.stdin.flush()
-        except OSError:
-            pass
+        self.cancelled.set()
+
+    def wait(self, timeout=None):
+        return self.finished.wait(timeout)
 
 
 class BuilderSession:
@@ -173,12 +299,15 @@ class BuilderSession:
             return False
         try:
             save_settings(chosen)
-            self.engine = Engine(engine_command(chosen))
-        except OSError as error:
+            from install_layout import Layout
+            workspace = Layout(ROOT, chosen.get("workspace")).workspace
+            self.engine = Engine(engine_command(chosen), workspace / "logs")
+        except (OSError, ValueError) as error:
             self.message, self.success = f"Could not start the build. {error}", False
             return False
         self.saved = chosen
         self.model = Model()
+        self.model.log_path = str(self.engine.log_path)
         self.output = Path(chosen["output"] or default_output())
         self.message, self.success = "Building. You can cancel and continue later.", None
         return True
@@ -198,7 +327,8 @@ class BuilderSession:
             self.model.apply(event)
         self.engine = None
         result = self.model.result or {
-            "ok": False, "error": "The build stopped unexpectedly.", "action": "Press Build to retry.",
+            "ok": False, "error": f"The build stopped unexpectedly (exit {event['status']}).",
+            "action": f"See {self.model.log_path}. Press Build to retry.",
         }
         self.success = bool(result.get("ok"))
         if self.success:

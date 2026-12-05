@@ -14,7 +14,15 @@ The standalone builders compile each player's private executable on the player's
 
 Every URL and SHA-256 is in [`ci/toolchain/manifest.json`](../ci/toolchain/manifest.json). Most digests are the publisher's own (Zig's index, GitHub release asset digests, PyPI). The Khronos tag archives and libiconv publish no digest; theirs were recorded when pinned and are marked so in the manifest.
 
-Targets: x86_64 Linux with a glibc 2.31 baseline (Ubuntu 20.04, Debian 11, Fedora 32 and newer), and x86_64 Windows 10 or newer with the mingw-w64 GNU ABI and the Universal CRT. Windows players import only Windows system DLLs (Universal CRT, kernel/user/GDI, Winsock, D3D12, DXGI, D3DCompiler_47). No libc++ or mingw runtime DLL is shipped or needed. Linux players link `libc`, `libm`, `libpthread` and `libdl`, and load Wayland, X11, xkbcommon, PulseAudio, ALSA, udev and the Vulkan driver at run time.
+Targets: x86_64 Linux with a glibc 2.31 baseline (Ubuntu 20.04, Debian 11, Fedora 32 and newer), and x86_64 Windows 10 or newer with the mingw-w64 GNU ABI and the Universal CRT. Windows players use the bundled SDL2-compat and SDL3 DLLs plus Windows system DLLs (Universal CRT, kernel/user/GDI, Winsock, D3D12, DXGI, D3DCompiler_47). No libc++ or mingw runtime DLL is shipped or needed. Linux players link `libc`, `libm`, `libpthread` and `libdl`, and load Wayland, X11, xkbcommon, PulseAudio, ALSA, udev and the Vulkan driver at run time.
+
+## Diagnosing builder startup
+
+Pressing Build creates `logs/bootstrap-<id>.log` in the selected workspace before starting a child process. The window reports that path. The log records the interpreter, exact engine command, Python version preflight, process ID or spawn exception, and exit status. Each launch attempt has a separate adjacent `.attempt-N.log` containing the engine's original output, including import failures before the normal setup log exists.
+
+Startup runs outside the window's UI thread. If no engine output arrives within 15 seconds, the window stops that child and retries startup once. Windows recovery uses a new hidden console instead of `CREATE_NO_WINDOW`. After any engine output, the builder never automatically replays the build; later configure/build silence is governed by the engine's own progress reporting. Failures show the bootstrap log and exit status rather than leaving an idle window.
+
+The engine receives `stdin=DEVNULL`. Cancellation uses a separate builder-owned control file with a heartbeat, so closing or losing the parent still stops the engine's owned build processes. The command-line `--stdin-control` interface remains available for existing automation.
 
 ## macOS (Apple Silicon)
 

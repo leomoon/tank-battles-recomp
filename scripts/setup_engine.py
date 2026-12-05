@@ -294,7 +294,7 @@ def keep_system_awake():
             set_state(continuous | previous)
 
 
-def install_cancellation(children: Children, stdin_control: bool):
+def install_cancellation(children: Children, stdin_control: bool, control_file=None):
     def cancel(*_):
         children.terminate_all()
         raise Cancelled()
@@ -310,6 +310,20 @@ def install_cancellation(children: Children, stdin_control: bool):
             children.terminate_all()
             signal.raise_signal(signal.SIGTERM)
         threading.Thread(target=watch, daemon=True).start()
+    if control_file:
+        def watch_file():
+            path = Path(control_file)
+            while True:
+                try:
+                    cancelled = path.read_text() == "cancel" or time.time() - path.stat().st_mtime > 30
+                except OSError:
+                    cancelled = True
+                if cancelled:
+                    children.terminate_all()
+                    signal.raise_signal(signal.SIGTERM)
+                    return
+                time.sleep(0.25)
+        threading.Thread(target=watch_file, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +519,7 @@ def run(args, config, reporter: Reporter, stdin_control=False, setup=run_setup) 
     port.EXECUTE = make_executor(children, reporter)
     writer = LineWriter(reporter.log)
     try:
-        install_cancellation(children, stdin_control)
+        install_cancellation(children, stdin_control, getattr(args, "control_file", None))
         with keep_system_awake(), contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
             try:
                 player = setup(args, config, reporter)
@@ -542,8 +556,11 @@ def main() -> int:
     parser.add_argument("--workspace")
     parser.add_argument("--json", action="store_true", help="One JSON event per line on stdout")
     parser.add_argument("--stdin-control", action="store_true", help="Cancel on a 'cancel' line or end of stdin")
+    parser.add_argument("--control-file", help="Builder-owned cancellation and heartbeat file")
     port.add_setup_arguments(parser)
     args = parser.parse_args()
+    if args.json:
+        print(json.dumps(dict(event="log", line="[bootstrap] Build engine started.")), flush=True)
     try:
         port.LAYOUT = Layout(port.ROOT, args.workspace)
         config = port.LAYOUT.load_config(args.config)
