@@ -1,5 +1,7 @@
 #include "rpcn/campaign_session.h"
 #include "rpcn/campaign_outcome.h"
+#include "rpcn/campaign_flow.h"
+#include "rpcn/campaign_pause.h"
 #include "rpcn/matching_data.h"
 #include <cassert>
 #include <cstring>
@@ -50,6 +52,61 @@ static Reply room_reply_fixture(const campaign::Mission& selected,unsigned slots
 }
 
 int main() {
+    campaign::PauseVotes host_pause,guest_pause;
+    host_pause.reset(99,2);guest_pause.reset(99,2);
+    guest_pause.local_menu(true);auto pause=guest_pause.packet(false);
+    assert(campaign::decode_pause(campaign::encode_pause(pause))==pause);
+    assert(host_pause.accept(pause,true) && host_pause.desired());
+    assert(!host_pause.accept(pause,true));
+    auto pause_state=host_pause.packet(true);
+    assert(!guest_pause.accept(pause,false));
+    assert(guest_pause.accept(pause_state,false) && guest_pause.paused());
+    host_pause.acknowledged(pause_state);assert(host_pause.paused());
+    host_pause.local_menu(true);guest_pause.local_menu(false);
+    assert(host_pause.accept(guest_pause.packet(false),true) && host_pause.desired());
+    host_pause.local_menu(false);assert(!host_pause.desired());
+    auto resume=host_pause.packet(true);assert(guest_pause.accept(resume,false) && !guest_pause.paused());
+    host_pause.acknowledged(resume);assert(!host_pause.paused());
+    guest_pause.reset(99,3);assert(!guest_pause.accept(resume,false));
+    const auto pause_bytes=campaign::encode_pause(resume);
+    for (size_t n=0;n<pause_bytes.size();++n)
+        rejects([&]{campaign::decode_pause(std::span(pause_bytes).first(n));});
+    for (const auto at:{4,5,6,7}) {
+        auto bad=pause_bytes;bad[at]=255;rejects([&]{campaign::decode_pause(bad);});
+    }
+    using Phase=campaign::MissionPhase;
+    using ChangeAction=campaign::MissionAction;
+    campaign::MissionGate host_gate,guest_gate;
+    host_gate.reset(99);guest_gate.reset(99);
+    auto choice=host_gate.propose(1,2);
+    const auto choice_bytes=campaign::encode_mission_change(choice);
+    assert(campaign::decode_mission_change(choice_bytes)==choice);
+    for (size_t n=0;n<choice_bytes.size();++n)
+        rejects([&]{campaign::decode_mission_change(std::span(choice_bytes).first(n));});
+    for (const auto at:{4,5,6,7,24,25,26,27}) {
+        auto bad=choice_bytes;bad[at]=255;
+        rejects([&]{campaign::decode_mission_change(bad);});
+    }
+    auto commit=choice;commit.action=ChangeAction::commit;
+    assert(!guest_gate.accept(commit) && !host_gate.can_commit());
+    assert(guest_gate.accept(choice) && guest_gate.accept(choice));
+    assert(!guest_gate.accept(commit)); // UI has not applied this choice.
+    assert(!guest_gate.apply(choice.sequence+1) && guest_gate.apply(choice.sequence));
+    auto ready_choice=choice;ready_choice.action=ChangeAction::ready;
+    assert(host_gate.accept(ready_choice) && host_gate.can_commit());
+    assert(guest_gate.accept(commit) && guest_gate.committed());
+    host_gate.commit();assert(host_gate.committed());
+    const auto changed=host_gate.propose(1,3);
+    assert(changed.sequence>choice.sequence && !host_gate.committed() && !host_gate.can_commit());
+    assert(!host_gate.accept(ready_choice));
+    assert(guest_gate.accept(changed) && !guest_gate.accept(commit) && !guest_gate.committed());
+    auto conflict=changed;conflict.mission=4;assert(!guest_gate.accept(conflict));
+    conflict=changed;conflict.session=98;assert(!guest_gate.accept(conflict));
+    host_gate.reset(99,2,Phase::progression);guest_gate.reset(99,2,Phase::progression);
+    assert(!guest_gate.accept(changed)); // Selection cannot release progression.
+    choice=host_gate.propose(2,0);assert(guest_gate.accept(choice));
+    guest_gate.reset(99,3,Phase::progression);
+    assert(!guest_gate.accept(choice)); // Previous attempt cannot advance a retry.
     campaign::Outcome result{99,1,0x422c0000,1,2}; // 43 seconds.
     const auto result_bytes=campaign::encode_outcome(result);
     assert(campaign::decode_outcome(result_bytes)==result);

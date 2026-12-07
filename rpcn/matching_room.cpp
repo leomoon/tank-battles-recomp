@@ -436,7 +436,8 @@ void copy_presence(Image& image,uint32_t at,const Fields& fields) {
 }
 
 Bytes campaign_outcome_request(uint64_t room,std::span<const unsigned char> payload) {
-    if (!room || payload.size()!=24) throw std::runtime_error("Invalid Campaign outcome request");
+    if (!room || (payload.size()!=24 && !(payload.size()==28 && campaign::prefix(payload,{'T','B','C','G'}))))
+        throw std::runtime_error("Invalid Campaign control request");
     Bytes body;
     number(body,1,room);wrapper(body,2,1); // Existing broadcast cast.
     data(body,4,Bytes(payload.begin(),payload.end()));wrapper(body,5,0);

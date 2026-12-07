@@ -2,6 +2,7 @@
 #include "fps_overlay.h"
 #include "rpcn/campaign_ui_bridge.h"
 #include "rpcn/matching_data.h"
+#include "rpcn/matching.h"
 #include <array>
 #include <cassert>
 #include <cstring>
@@ -14,6 +15,12 @@ static bool outcome_ready=false;
 static bool briefing_ready=false,briefing_confirmed=false;
 static unsigned begun_round=0;
 static unsigned mission_object=0xf000;
+static bool mission_choice_ready=false;
+static bool progression_choice=false,progression_ready=false;
+static uint8_t progression_chapter=1,progression_mission=3;
+static bool progression_terminal=false;
+static unsigned failed_objectives=0;
+static unsigned applied_missions=0;
 extern "C" {
 uint8_t vm_read8(uint64_t a) {return memory.at(a);}
 uint16_t vm_read16(uint64_t a) {return (vm_read8(a)<<8)|vm_read8(a+1);}
@@ -39,6 +46,10 @@ void tb_campaign_round_enter(ppu_context*);
 void tb_campaign_attempt_update(ppu_context*);
 int tb_campaign_finish_ready(ppu_context*);
 int tb_campaign_briefing_ready(ppu_context*,int);
+int tb_campaign_results_ready(ppu_context*,int);
+int tb_campaign_progression_ready(ppu_context*);
+void tb_campaign_save_payload(ppu_context*);
+void tb_campaign_progress_cleanup(ppu_context*);
 }
 namespace tb::rpcn {
 bool guest_range(uint64_t a,uint64_t n) {return a>=0x1000 && a<=memory.size() && n<=memory.size()-a;}
@@ -47,6 +58,22 @@ bool select_campaign(uint8_t chapter,uint8_t mission) {assert(chapter==1 && miss
 void campaign_begin_round(uint32_t round,uint8_t chapter,uint8_t mission) {begun_round=round;assert(chapter==1 && mission==2);}
 bool campaign_final_time(uint32_t& bits) {if(!outcome_ready)return false;bits=0x422c0000;return true;}
 bool campaign_briefing_ready(bool confirmed) {briefing_confirmed|=confirmed;return briefing_ready;}
+bool campaign_pause(bool open) {return open;}
+bool campaign_offer_mission(campaign::MissionPhase,uint8_t chapter,uint8_t mission,bool,bool) {
+    assert(chapter==1 && mission==2);return mission_choice_ready;
+}
+std::optional<campaign::MissionChange> campaign_mission_choice(campaign::MissionPhase phase) {
+    if (phase==campaign::MissionPhase::progression && progression_choice)
+        return campaign::MissionChange{99,1,begun_round,progression_chapter,progression_mission,phase,campaign::MissionAction::offer,progression_terminal};
+    return {};
+}
+bool campaign_apply_mission(campaign::MissionPhase,uint32_t) {++applied_missions;return true;}
+std::optional<campaign::MissionChange> campaign_committed_mission(campaign::MissionPhase phase) {
+    if (phase==campaign::MissionPhase::progression)
+        return progression_ready?campaign_mission_choice(phase):std::nullopt;
+    if (!mission_choice_ready) return {};
+    return campaign::MissionChange{99,1,0,1,2};
+}
 }
 void func_000DCE84(ppu_context*) {assert(false);}
 void func_000C4F50(ppu_context* c) {vm_write32(0x9064,0xaae108);vm_write32(0x9000,0x9300);vm_write32(0x9304,0x9400);vm_write32(0x9400,0x5678);c->gpr[3]=0x9000;}
@@ -64,6 +91,8 @@ void func_001551EC(ppu_context* c) {assert(c->gpr[3]==0xb000 && c->gpr[4]<2);c->
 void func_00034EDC(ppu_context* c) {assert(c->gpr[3]==0x2000+0x152c);}
 void func_0001F2E4(ppu_context* c) {c->gpr[3]=0x2000+0x152c;}
 void func_00033AB0(ppu_context* c) {c->gpr[3]=mission_object;}
+void func_0002DB30(ppu_context* c) {c->gpr[3]=failed_objectives;}
+void func_0002E748(ppu_context* c) {vm_write8(c->gpr[3]+0x20,c->gpr[4]);}
 void func_001536A0(ppu_context* c) {assert(c->gpr[3]==0xb000);++leaves;}
 void func_000B4CB0(ppu_context* c) {assert(c->gpr[3]==0);++creates;c->gpr[3]=0x9000;}
 void func_0001A1EC(ppu_context* c) {assert(c->gpr[3]==0x1000);c->gpr[3]=0x8000;}
@@ -149,6 +178,10 @@ int main() {
     assert(!tb_campaign_level_event(&ctx) && readiness==1); // Destruction retires private protocol controls.
     tb_campaign_match_enter(&ctx);
     assert(vm_read32(0x2000+0xfb8+0x520)==2);
+    vm_write8(0x2000+0x1e00,42); // Change only the guest's transient runtime progress.
+    vm_write32(0x17404,0x18000);auto save=ctx;save.gpr[30]=0x17000;
+    vm_write8(0x18000,42);vm_write8(0x181f8,42);tb_campaign_save_payload(&save);
+    assert(vm_read8(0x18000)==0 && vm_read8(0x181f8)==0); // Both serialized copies retain pre-join progress.
     tb_campaign_round_enter(&ctx);assert(!begun_round);
     assert(!tb_campaign_briefing_ready(&ctx,0) && !briefing_confirmed);
     assert(begun_round==1);
@@ -171,6 +204,41 @@ int main() {
     // still establish completion authority, without waiting for a briefing poll.
     tb_campaign_attempt_update(&ctx);assert(begun_round==3);
     assert(!tb_campaign_briefing_ready(&ctx,0) && begun_round==3);
+    vm_write32(0x2000+0x1d48,0x16000);vm_write32(0x2000+0x1d4c,0x16008);
+    vm_write32(0x16004,0x16100);vm_write32(0x16160,0x16200);vm_write32(0x16164,0x16214);
+    assert(!tb_campaign_results_ready(&ctx,0));
+    progression_choice=true;
+    assert(!tb_campaign_results_ready(&ctx,1) && applied_missions==1); // Guest cannot advance alone.
+    progression_ready=true;
+    assert(tb_campaign_results_ready(&ctx,0) && tb_campaign_progression_ready(&ctx));
+    assert(!tb_campaign_results_ready(&ctx,0)); // One commit cannot advance twice, even before indices change.
+    assert(!tb_campaign_results_ready(&ctx,1)); // A held/repeated confirm cannot replay it.
+    vm_write32(0x1030,3);
+    assert(!tb_campaign_results_ready(&ctx,0)); // Loading still uses the old mission object.
+    tb_campaign_attempt_update(&ctx);assert(begun_round==3); // Old object during next-map loading.
+    assert(tb_campaign_progression_ready(&ctx));
+    vm_write32(0x1030,2);vm_write32(0x16164,0x161ff);
+    assert(!tb_campaign_results_ready(&ctx,0)); // Malformed title table cannot authorize a map.
+    vm_write32(0x16164,0x16214);
+    // Crossing a chapter is permitted only after its last mission. Native
+    // tables, rather than an unconditional chapter jump, determine that edge.
+    mission_object=0xf200;tb_campaign_attempt_update(&ctx);assert(begun_round==4);
+    progression_chapter=2;progression_mission=0;
+    assert(!tb_campaign_results_ready(&ctx,0)); // Current chapter still has levels 3 and 4.
+    vm_write32(0x16164,0x1620c); // Current level 2 is now the last of three.
+    vm_write32(0x2000+0x1d4c,0x1600c); // One more chapter exists.
+    assert(tb_campaign_results_ready(&ctx,0));
+    assert(!tb_campaign_results_ready(&ctx,0));
+    mission_object=0xf300;tb_campaign_attempt_update(&ctx);assert(begun_round==5);
+    vm_write32(0x2000+0x1d4c,0x16008); // Final chapter, final mission.
+    progression_chapter=1;progression_mission=2;progression_terminal=true;
+    assert(tb_campaign_results_ready(&ctx,0));
+    assert(!tb_campaign_results_ready(&ctx,1)); // Terminal completion is also single-use.
+    mission_object=0xf400;tb_campaign_attempt_update(&ctx);assert(begun_round==6);
+    failed_objectives=1;
+    assert(tb_campaign_results_ready(&ctx,0)); // Native failure exits, it cannot advance to another map.
+    assert(!tb_campaign_results_ready(&ctx,0));
+    failed_objectives=0;
     outcome_ready=false;assert(!tb_campaign_finish_ready(&ctx));
     vm_write32(0x2000+0xfb8+0x520,1);
     assert(!claim_ui_shortcut()); // Guests use Friends, not another host invitation.
@@ -178,6 +246,10 @@ int main() {
     vm_write32(0x2000+0xfb8+0x520,2);vm_write8(0x5078,0);
     assert(!campaign::capture_guest_level_input()); // Gameplay inputs stay available.
     vm_write8(0x5078,1);campaign::sessions.clear();
+    tb_campaign_progress_cleanup(&ctx);
+    assert(vm_read8(0x2000+0x1e00)==0); // Restore before the next native autosave is scheduled.
+    vm_write8(0x18000,19);vm_write8(0x181f8,19);tb_campaign_save_payload(&save);
+    assert(vm_read8(0x18000)==19 && vm_read8(0x181f8)==19); // Later solo saves use their real payload.
     assert(!tb_campaign_join_level(&ctx));
     ctx.gpr[3]=1;tb_campaign_level_label(&ctx);assert(ctx.gpr[3]==1);
     vm_write32(0x2000+0xfb8+0x520,1);
@@ -195,6 +267,9 @@ int main() {
     ctx.gpr[3]=0x5000;tb_campaign_match_enter(&ctx);
     assert(vm_read32(0x2000+0xfb8+0x520)==1); // No second human before a peer is present.
     campaign::sessions.peer(host->epoch,true);
+    tb_campaign_match_enter(&ctx);
+    vm_write8(0x18000,23);vm_write8(0x181f8,23);tb_campaign_save_payload(&save);
+    assert(vm_read8(0x18000)==23 && vm_read8(0x181f8)==23); // Host saves keep native progress.
     campaign::invitation_failed();ctx.gpr[3]=0x5000;
     assert(!tb_campaign_level_event(&ctx) && leaves==before_cancel+1); // Keep a joined peer.
     campaign::sessions.peer(host->epoch+1,false);
@@ -202,6 +277,8 @@ int main() {
     ctx.gpr[3]=0x5000;tb_campaign_create_join_menu(&ctx);
     ctx.gpr[3]=0x5000;tb_campaign_start_or_solo(&ctx);assert(ctx.gpr[3]==0);
     assert(campaign::capture_guest_level_input()); // Freeze host selection during start.
+    ctx.gpr[3]=0x5000;ctx.gpr[5]=1;assert(!tb_campaign_level_event(&ctx) && starts==0);
+    mission_choice_ready=true; // Peer has applied and acknowledged both indices.
     ctx.gpr[3]=0x5000;ctx.gpr[5]=1;assert(!tb_campaign_level_event(&ctx) && starts==1);
     next_matching=5;
     ctx.gpr[3]=0x5000;assert(tb_campaign_level_event(&ctx));
@@ -214,6 +291,7 @@ int main() {
     assert(!tb_campaign_finish_ready(&ctx)); // Lost Campaign cannot apply solo rewards.
     tb_campaign_round_enter(&ctx);
     assert(tb_campaign_finish_ready(&ctx)); // A newly entered solo round is unaffected.
+    assert(vm_read8(0x2000+0x1e00)==0); // Guest transient progress cannot leak into later solo saves.
     // A malformed child cycle must terminate and refuse to claim the shortcut.
     vm_write32(0x4100+16,0x4100+16);
     assert(!claim_ui_shortcut());

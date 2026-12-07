@@ -3,6 +3,7 @@
 #include "client.h"
 #include "matching_data.h"
 #include "campaign_outcome.h"
+#include "campaign_pause.h"
 #include "fps_overlay.h"
 #include "stubs.h"
 #include "ppu_recomp.h"
@@ -129,6 +130,71 @@ struct PendingBriefing {
 };
 std::vector<PendingBriefing> pending_briefings; // At most ready + dismiss, or one host start.
 
+struct MissionChannel {
+    campaign::MissionGate gate;
+    uint64_t epoch=0;
+    uint32_t offered=0,ready=0,committed=0;
+    bool failed=false;
+    struct Pending {
+        campaign::MissionChange value;
+        std::future<Reply> reply;
+        std::chrono::steady_clock::time_point deadline;
+    };
+    std::optional<Pending> pending;
+    void reset(uint64_t generation,uint64_t nonce,uint32_t round,campaign::MissionPhase phase) {
+        epoch=generation;gate.reset(nonce,round,phase);pending.reset();
+        offered=ready=committed=0;failed=false;
+    }
+};
+MissionChannel selection_channel,progression_channel;
+campaign::PauseVotes pause_votes;
+uint64_t pause_epoch=0;
+bool pause_published=false,pause_failed=false;
+struct PendingPause {
+    campaign::Pause value;
+    std::future<Reply> reply;
+    std::chrono::steady_clock::time_point deadline;
+};
+std::optional<PendingPause> pending_pause;
+void reset_pause(uint64_t epoch=0,uint64_t nonce=0,uint32_t round=0) {
+    pause_epoch=epoch;pause_votes.reset(nonce,round);pending_pause.reset();
+    pause_published=pause_failed=false;
+}
+MissionChannel& mission_channel(campaign::MissionPhase phase) {
+    return phase==campaign::MissionPhase::selection?selection_channel:progression_channel;
+}
+void reset_mission_channels(uint64_t epoch=0,uint64_t nonce=0) {
+    selection_channel.reset(epoch,nonce,0,campaign::MissionPhase::selection);
+    progression_channel.reset(epoch,nonce,0,campaign::MissionPhase::progression);
+    reset_pause();
+}
+void send_mission(MissionChannel& channel,campaign::MissionChange value,
+                  const campaign::Selection& selected,const Relationships& who) {
+    if (channel.pending || channel.failed) return;
+    const auto ctx=std::find_if(contexts.begin(),contexts.end(),[&](const auto& entry) {
+        return entry.second.room==selected.room && entry.second.started;
+    });
+    if (ctx==contexts.end()) return;
+    const auto packet=frame_protobuf(ctx->second.communication_id,
+        campaign_outcome_request(selected.room,campaign::encode_mission_change(value)));
+    const auto deadline=std::chrono::steady_clock::now()+5s;
+    channel.pending.emplace(value,submit(Request::send_room_message,packet,who.generation,deadline),deadline);
+}
+void pump_mission_channel(MissionChannel& channel) {
+    if (!channel.pending) return;
+    auto& pending=*channel.pending;
+    const bool ready=pending.reply.wait_for(0ms)==std::future_status::ready;
+    if (!ready && std::chrono::steady_clock::now()<pending.deadline) return;
+    const auto reply=ready?pending.reply.get().body:Bytes{};
+    if (!reply.empty() && !reply[0]) {
+        if (pending.value.action==campaign::MissionAction::commit) channel.gate.commit();
+    } else if (!channel.failed) {
+        channel.failed=true;
+        tb_show_network_toast("CAMPAIGN MISSION CONNECTION FAILED","LEAVE AND INVITE YOUR FRIEND AGAIN");
+    }
+    channel.pending.reset();
+}
+
 void reset_briefing(uint64_t epoch=0,uint64_t nonce=0) {
     campaign_briefings.reset(nonce);briefing_epoch=epoch;pending_briefings.clear();
     briefing_ready_sent=briefing_dismiss_sent=briefing_start_sent=briefing_failed=false;
@@ -165,6 +231,7 @@ void leave(const Bytes& communication_id,uint64_t room) {
 void clear_matching() {
     campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;
     reset_briefing();
+    reset_mission_channels();
     campaign::sessions.clear();
     reset_signaling();
     initialized=false;
@@ -551,6 +618,22 @@ bool pump_matching() {
     const auto identity=status();
     const auto account=relationships();
     const auto selected=campaign::sessions.snapshot(account.endpoint,account.npid,account.generation);
+    if (!selected || selected->epoch!=selection_channel.epoch)
+        reset_mission_channels(selected?selected->epoch:0,selected?selected->selected.session:0);
+    pump_mission_channel(selection_channel);pump_mission_channel(progression_channel);
+    if (!selected || selected->epoch!=pause_epoch) reset_pause();
+    else if (pending_pause) {
+        const bool ready=pending_pause->reply.wait_for(0ms)==std::future_status::ready;
+        if (ready || std::chrono::steady_clock::now()>=pending_pause->deadline) {
+            const auto reply=ready?pending_pause->reply.get().body:Bytes{};
+            if (!reply.empty() && !reply[0]) pause_votes.acknowledged(pending_pause->value);
+            else if (!pause_failed) {
+                pause_failed=true;
+                tb_show_network_toast("CAMPAIGN PAUSE CONNECTION FAILED","LEAVE AND INVITE YOUR FRIEND AGAIN");
+            }
+            pending_pause.reset();
+        }
+    }
     if (!selected || selected->epoch!=briefing_epoch)
         reset_briefing(selected?selected->epoch:0,selected?selected->selected.session:0);
     std::erase_if(pending_briefings,[&](auto& item) {
@@ -714,6 +797,26 @@ bool pump_matching() {
                             campaign_briefings.accept(value);
                         continue;
                     }
+                    if (campaign::prefix(payload,{'T','B','C','G'})) {
+                        const auto value=campaign::decode_mission_change(payload);
+                        auto& channel=mission_channel(value.phase);
+                        const auto member=notice.result.member;
+                        const bool peer=member && member==room.campaign_peer && member!=room.campaign_local;
+                        const bool owner=member==room.owner;
+                        if (channel.epoch==selected->epoch && peer && !channel.failed &&
+                            ((selected->host && !owner && value.action==campaign::MissionAction::ready) ||
+                             (!selected->host && owner && value.action!=campaign::MissionAction::ready)))
+                            channel.gate.accept(value);
+                        continue;
+                    }
+                    if (campaign::prefix(payload,{'T','B','C','U'})) {
+                        const auto member=notice.result.member;
+                        const bool peer=member && member==room.campaign_peer && member!=room.campaign_local;
+                        if (pause_epoch==selected->epoch && peer && !pause_failed &&
+                            (selected->host?member!=room.owner:member==room.owner))
+                            pause_votes.accept(campaign::decode_pause(payload),selected->host);
+                        continue;
+                    }
                 }
             }
             if (selected && selected->room==notice.room && notice.event==0x1101 &&
@@ -794,11 +897,102 @@ void campaign_begin_round(uint32_t round,uint8_t chapter,uint8_t mission) {
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
     campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;
     if (!selected || !selected->room || !selected->peer_present || !round || chapter>=10 || mission>=5) return;
+    if (selected->epoch!=selection_channel.epoch)
+        reset_mission_channels(selected->epoch,selected->selected.session);
     campaign_outcomes.begin({selected->selected.session,round,0,chapter,mission});
     outcome_epoch=selected->epoch;
+    progression_channel.reset(selected->epoch,selected->selected.session,round,campaign::MissionPhase::progression);
+    reset_pause(selected->epoch,selected->selected.session,round);
     if (briefing_epoch!=selected->epoch) reset_briefing(selected->epoch,selected->selected.session);
     campaign_briefings.begin({selected->selected.session,round,chapter,mission,campaign::BriefingAction::ready});
     pending_briefings.clear();briefing_ready_sent=briefing_dismiss_sent=briefing_start_sent=briefing_failed=false;
+}
+
+bool campaign_offer_mission(campaign::MissionPhase phase,uint8_t chapter,uint8_t mission,bool commit,bool terminal) {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    if (!selected || !selected->host || !selected->room || !selected->peer_present ||
+        (phase!=campaign::MissionPhase::selection && phase!=campaign::MissionPhase::progression)) return false;
+    if (selected->epoch!=selection_channel.epoch)
+        reset_mission_channels(selected->epoch,selected->selected.session);
+    auto& channel=mission_channel(phase);
+    if (channel.failed || channel.epoch!=selected->epoch) return false;
+    auto value=channel.gate.current();
+    if (!value || value->chapter!=chapter || value->mission!=mission || value->terminal!=terminal) {
+        if (channel.pending) return false; // Coalesce rapid highlight changes.
+        try {value=channel.gate.propose(chapter,mission,terminal);}
+        catch (const std::runtime_error&) {return false;}
+        channel.offered=channel.committed=0;
+    }
+    if (!channel.pending && channel.offered!=value->sequence) {
+        send_mission(channel,*value,*selected,who);
+        if (channel.pending) channel.offered=value->sequence;
+    } else if (commit && !channel.pending && channel.gate.can_commit() && channel.committed!=value->sequence) {
+        value->action=campaign::MissionAction::commit;
+        send_mission(channel,*value,*selected,who);
+        if (channel.pending) channel.committed=value->sequence;
+    }
+    return channel.gate.committed();
+}
+
+std::optional<campaign::MissionChange> campaign_mission_choice(campaign::MissionPhase phase) {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    const auto& channel=mission_channel(phase);
+    return selected && selected->room && selected->peer_present && channel.epoch==selected->epoch && !channel.failed
+        ?channel.gate.current():std::nullopt;
+}
+
+bool campaign_apply_mission(campaign::MissionPhase phase,uint32_t sequence) {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    auto& channel=mission_channel(phase);
+    if (!selected || selected->host || !selected->room || !selected->peer_present ||
+        channel.failed || channel.epoch!=selected->epoch || !channel.gate.apply(sequence)) return false;
+    if (!channel.pending && channel.ready!=sequence) {
+        auto value=*channel.gate.current();value.action=campaign::MissionAction::ready;
+        send_mission(channel,value,*selected,who);
+        if (channel.pending) channel.ready=sequence;
+    }
+    return channel.ready==sequence;
+}
+
+std::optional<campaign::MissionChange> campaign_committed_mission(campaign::MissionPhase phase) {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    const auto& channel=mission_channel(phase);
+    return selected && selected->room && selected->peer_present && channel.epoch==selected->epoch &&
+        !channel.failed && channel.gate.committed()?channel.gate.current():std::nullopt;
+}
+
+bool campaign_pause(bool local_menu) {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    if (!selected || !selected->room || !selected->peer_present || pause_epoch!=selected->epoch || pause_failed)
+        return false;
+    pause_votes.local_menu(local_menu);
+    const bool desired=selected->host?pause_votes.desired():local_menu;
+    if (!pending_pause && desired!=pause_published) {
+        const auto ctx=std::find_if(contexts.begin(),contexts.end(),[&](const auto& entry) {
+            return entry.second.room==selected->room && entry.second.started;
+        });
+        if (ctx!=contexts.end()) {
+            try {
+                const auto value=pause_votes.packet(selected->host);
+                const auto packet=frame_protobuf(ctx->second.communication_id,
+                    campaign_outcome_request(selected->room,campaign::encode_pause(value)));
+                const auto deadline=std::chrono::steady_clock::now()+5s;
+                pending_pause.emplace(value,submit(Request::send_room_message,packet,who.generation,deadline),deadline);
+                pause_published=desired;
+            } catch (const std::runtime_error&) {pause_failed=true;}
+        }
+    }
+    return pause_votes.paused();
 }
 
 bool campaign_briefing_ready(bool confirmed) {

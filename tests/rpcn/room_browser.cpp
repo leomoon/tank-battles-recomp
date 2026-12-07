@@ -5,6 +5,7 @@
 #include "rpcn/matching.h"
 #include "rpcn/matching_data.h"
 #include "rpcn/campaign_outcome.h"
+#include "rpcn/campaign_pause.h"
 #include <array>
 #include <cassert>
 #include <cstring>
@@ -207,6 +208,24 @@ int main(){
     assert(callbacks.size()==1 && !callbacks.back()[4]);
     assert(campaign::sessions.snapshot("fixture","BrowserPlayer",1)->room==900);
     notify_campaign_join(900,campaign_host->selected);
+    using Phase=campaign::MissionPhase;
+    using MissionAction=campaign::MissionAction;
+    assert(!campaign_offer_mission(Phase::selection,1,2,true));
+    const auto choice=*campaign_mission_choice(Phase::selection);
+    const auto selection_requests=submitted.size();
+    assert(!campaign_offer_mission(Phase::selection,1,2,true) && submitted.size()==selection_requests);
+    response.set_value({{0}});pump_matching();
+    auto ack=choice;ack.action=MissionAction::commit;
+    notify_campaign(900,17,campaign::encode_mission_change(ack));
+    assert(!campaign_committed_mission(Phase::selection)); // Guest cannot commit.
+    ack.action=MissionAction::ready;
+    notify_campaign(900,18,campaign::encode_mission_change(ack));
+    assert(!campaign_offer_mission(Phase::selection,1,2,true) && submitted.size()==selection_requests);
+    notify_campaign(900,17,campaign::encode_mission_change(ack));
+    assert(!campaign_offer_mission(Phase::selection,1,2,true) && submitted.size()==selection_requests+1);
+    assert(!campaign_committed_mission(Phase::selection)); // Host also waits for send acknowledgement.
+    response.set_value({{0}});pump_matching();
+    assert(campaign_committed_mission(Phase::selection)->mission==2);
     // The guest's dismiss request can precede host RoundEnter, but not skip
     // another mission, come from a stranger or grant itself start authority.
     using Action=campaign::BriefingAction;
@@ -220,15 +239,25 @@ int main(){
     // A fresh round cannot inherit a previous dismiss; host confirm waits for
     // the exact negotiated peer to reach briefing before releasing either.
     campaign_begin_round(2,1,0);
+    assert(!campaign_pause(true));response.set_value({{0}});pump_matching();assert(campaign_pause(true));
+    campaign::Pause pause_vote{campaign_host->selected.session,2,1,campaign::PauseAction::request,true};
+    notify_campaign(900,18,campaign::encode_pause(pause_vote)); // Stranger cannot keep host paused.
+    assert(campaign_pause(false));response.set_value({{0}});pump_matching();assert(!campaign_pause(false));
+    notify_campaign(900,17,campaign::encode_pause(pause_vote));
+    assert(!campaign_pause(false));response.set_value({{0}});pump_matching();assert(campaign_pause(false));
+    pause_vote.sequence=2;pause_vote.paused=false;
+    notify_campaign(900,17,campaign::encode_pause(pause_vote));
+    assert(campaign_pause(false));response.set_value({{0}});pump_matching();assert(!campaign_pause(false));
+    const auto before_second_start=submitted.size();
     assert(!campaign_briefing_ready(true));
     guest_ready.round=2;guest_ready.action=Action::start;
     notify_campaign(900,17,campaign::encode_briefing(guest_ready));
-    assert(!campaign_briefing_ready(false) && submitted.size()==before_start+1);
+    assert(!campaign_briefing_ready(false) && submitted.size()==before_second_start);
     guest_ready.action=Action::ready;
     notify_campaign(900,18,campaign::encode_briefing(guest_ready));
-    assert(!campaign_briefing_ready(false) && submitted.size()==before_start+1);
+    assert(!campaign_briefing_ready(false) && submitted.size()==before_second_start);
     notify_campaign(900,17,campaign::encode_briefing(guest_ready));
-    assert(!campaign_briefing_ready(false) && submitted.size()==before_start+2);
+    assert(!campaign_briefing_ready(false) && submitted.size()==before_second_start+1);
     response.set_value({{0}});pump_matching();assert(campaign_briefing_ready(false));
     uint32_t timer=0x422c0000;
     assert(!campaign_final_time(timer) && submitted.back()==Request::send_room_message);
@@ -284,6 +313,33 @@ int main(){
     assert(!call("sceNpMatching2JoinRoom",{context,request,options,out}));
     response.set_value(campaign_reply({1,0,45},905,false));pump_matching();
     campaign_begin_round(1,1,0);
+    assert(!campaign_pause(true));response.set_value({{0}});pump_matching();
+    campaign::Pause pause_notice{45,1,1,campaign::PauseAction::state,true};
+    notify_campaign(905,17,campaign::encode_pause(pause_notice));assert(!campaign_pause(true));
+    notify_campaign(905,16,campaign::encode_pause(pause_notice));assert(campaign_pause(true));
+    assert(campaign_pause(false));response.set_value({{0}});pump_matching();
+    pause_notice.sequence=2;pause_notice.paused=false;
+    notify_campaign(905,16,campaign::encode_pause(pause_notice));assert(!campaign_pause(false));
+    campaign::MissionChange selected_mission{45,1,0,1,2,Phase::selection,MissionAction::offer};
+    notify_campaign(905,17,campaign::encode_mission_change(selected_mission));
+    assert(!campaign_mission_choice(Phase::selection)); // Local guest cannot offer a mission.
+    notify_campaign(905,16,campaign::encode_mission_change(selected_mission));
+    assert(campaign_mission_choice(Phase::selection)==selected_mission);
+    auto selected_commit=selected_mission;selected_commit.action=MissionAction::commit;
+    notify_campaign(905,16,campaign::encode_mission_change(selected_commit));
+    assert(!campaign_committed_mission(Phase::selection)); // UI has not applied the proposal.
+    assert(campaign_apply_mission(Phase::selection,1));response.set_value({{0}});pump_matching();
+    notify_campaign(906,16,campaign::encode_mission_change(selected_commit));
+    assert(!campaign_committed_mission(Phase::selection));
+    notify_campaign(905,16,campaign::encode_mission_change(selected_commit));
+    assert(campaign_committed_mission(Phase::selection)->mission==2);
+    auto next=selected_mission;next.phase=Phase::progression;next.round=1;next.mission=3;
+    notify_campaign(905,16,campaign::encode_mission_change(next));
+    assert(campaign_mission_choice(Phase::progression)==next);
+    auto next_commit=next;next_commit.action=MissionAction::commit;
+    assert(campaign_apply_mission(Phase::progression,1));response.set_value({{0}});pump_matching();
+    notify_campaign(905,16,campaign::encode_mission_change(next_commit));
+    assert(campaign_committed_mission(Phase::progression));
     assert(!campaign_briefing_ready(false));response.set_value({{0}});pump_matching();
     // Only host start closes the guest's briefing, even after local confirm.
     assert(!campaign_briefing_ready(true));response.set_value({{0}});pump_matching();
@@ -311,6 +367,8 @@ int main(){
     notify_outcome(906,16,final);assert(!campaign_final_time(timer));
     notify_outcome(905,16,final);assert(campaign_final_time(timer) && timer==final.remaining);
     campaign_begin_round(2,1,0);notify_outcome(905,16,final);assert(!campaign_final_time(timer));
+    notify_campaign(905,16,campaign::encode_mission_change(next_commit));
+    assert(!campaign_mission_choice(Phase::progression));
     campaign::sessions.clear();
     search();assert(!call("sceNpMatching2DestroyContext",{context}));pump_matching();
     assert(!panel && callbacks.empty());

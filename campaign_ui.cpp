@@ -41,6 +41,7 @@ uint32_t waiting_menu=0,waiting_level=0;
 bool campaign_started=false;
 bool host_start=false;
 bool starting=false;
+bool restore_selection=false;
 std::chrono::steady_clock::time_point start_deadline;
 uint32_t last_matching_state=~0u;
 void drain(ppu_context& ctx) {
@@ -102,6 +103,39 @@ uint32_t find(uint32_t widget,const char* name) {
     unsigned budget=256;
     return find_bounded(widget,name,budget);
 }
+uint32_t selected_index(ppu_context* ctx,uint32_t widget) {
+    auto guest=*ctx;guest.gpr[3]=widget;func_0014B1D4(&guest);drain(guest);
+    return guest.gpr[3];
+}
+bool select_index(ppu_context* ctx,uint32_t widget,unsigned index) {
+    if (selected_index(ctx,widget)==index) return true;
+    const auto items=children(widget);
+    if (index>=items.size()) return false;
+    const auto show=[&](uint32_t item,bool visible) {
+        if (!guest_range(item,0x80)) return false;
+        const auto table=vm_read32(item);
+        if (!guest_range(table,0x24)) return false;
+        const auto opd=vm_read32(table+0x20);
+        if (!guest_range(opd,8)) return false;
+        auto guest=*ctx;guest.gpr[3]=item;guest.gpr[4]=visible;guest.gpr[5]=1;
+        guest.ctr=vm_read32(opd);guest.gpr[2]=vm_read32(opd+4);
+        ps3_indirect_call(&guest);drain(guest);return true;
+    };
+    // Show the desired item before hiding its predecessor. Native radio lists
+    // keep one item active and otherwise restore the previous selection.
+    if (!show(items[index],true)) return false;
+    for (unsigned i=0;i<items.size();++i)
+        if (i!=index && !show(items[i],false)) return false;
+    return selected_index(ctx,widget)==index;
+}
+bool apply_selection(ppu_context* ctx,uint32_t level,uint8_t chapter,uint8_t mission) {
+    const auto chapters=find(level,"Chapters");
+    if (!chapters || !select_index(ctx,chapters,chapter)) return false;
+    const auto missions=find(level,"levellist");
+    if (!missions || !select_index(ctx,missions,mission)) return false;
+    vm_write32(app()+0x2c,chapter);vm_write32(app()+0x30,mission);
+    return true;
+}
 uint32_t active_level() {
     if (campaign_started && selection()) return 0;
     const auto a=app();
@@ -155,6 +189,13 @@ extern "C" int tb_campaign_level_event(ppu_context* ctx) {
             if (ctx->gpr[3]!=waiting_level || !guest_range(waiting_menu,0x80) || vm_read32(waiting_menu+0x64)!=0) {
                 waiting_menu=0;return 0;
             }
+            if (restore_selection && apply_selection(ctx,waiting_level,current->selected.chapter,current->selected.mission))
+                restore_selection=false;
+            if (!current->host) {
+                if (const auto choice=campaign_mission_choice(campaign::MissionPhase::selection);
+                    choice && apply_selection(ctx,waiting_level,choice->chapter,choice->mission))
+                    campaign_apply_mission(campaign::MissionPhase::selection,choice->sequence);
+            }
             // The matching widget owns the existing setup/start protocol. Its
             // update normally stops when a different menu is on top. Keep only
             // that protocol running beneath the visible Campaign selector.
@@ -176,7 +217,16 @@ extern "C" int tb_campaign_level_event(ppu_context* ctx) {
                 const auto state=vm_read32(matching+0x2bc);
                 if (state!=last_matching_state) {last_matching_state=state;trace("readiness",state,current->host);}
                 guest=*ctx;func_00154508(&guest);guest.gpr[4]=2;func_00154150(&guest);drain(guest);
-                if (current->host && host_start && current->peer_present) {
+                const auto chapters=find(waiting_level,"Chapters"),missions=find(waiting_level,"levellist");
+                bool choice_ready=false;
+                if (current->host && !restore_selection && chapters && missions) {
+                    const auto chapter=selected_index(ctx,chapters),mission=selected_index(ctx,missions);
+                    if (chapter<10 && mission<5) {
+                        vm_write32(a+0x2c,chapter);vm_write32(a+0x30,mission);
+                        choice_ready=campaign_offer_mission(campaign::MissionPhase::selection,chapter,mission,host_start);
+                    }
+                }
+                if (current->host && host_start && current->peer_present && choice_ready) {
                     guest=*ctx;guest.gpr[3]=matching;
                     func_000DD370(&guest);drain(guest);
                     trace("start-request-result",guest.gpr[3]);
@@ -187,6 +237,9 @@ extern "C" int tb_campaign_level_event(ppu_context* ctx) {
                     tb_show_network_toast("CAMPAIGN START TIMED OUT","TRY AGAIN OR LEAVE THE SESSION");
                 }
                 if (state==5 && current->peer_present) {
+                    const auto agreed=campaign_committed_mission(campaign::MissionPhase::selection);
+                    if (!agreed) return 0;
+                    vm_write32(a+0x2c,agreed->chapter);vm_write32(a+0x30,agreed->mission);
                     vm_write32(vm_read32(a+0x20)+0xfb8+0x520,2);
                     guest=*ctx;guest.gpr[3]=waiting_menu;
                     func_000D5F34(&guest);drain(guest);
@@ -335,7 +388,7 @@ extern "C" int tb_campaign_join_level(ppu_context* ctx) {
 
 extern "C" void tb_campaign_release_waiting(ppu_context* ctx) {
     const auto lobby=waiting_menu;
-    waiting_menu=0;waiting_level=0;waiting_epoch=0;starting=false;host_start=false;
+    waiting_menu=0;waiting_level=0;waiting_epoch=0;starting=false;host_start=false;restore_selection=false;
     if (!guest_range(lobby,0x80)) return;
     const auto vtable=vm_read32(lobby);
     if (!guest_range(vtable,8)) return;
@@ -380,6 +433,7 @@ extern "C" void tb_campaign_create_join_menu(ppu_context* ctx) {
         // The selector destructor below owns their original native deletion.
         vm_write32(lobby+0x64,0); // Protocol/roster updates only, no menu callback.
         waiting_menu=lobby;waiting_level=level;waiting_epoch=current->epoch;
+        restore_selection=true;
     }
     if (current && current->room) {
         const auto a=app(),scene=a?vm_read32(a+0x20):0;
