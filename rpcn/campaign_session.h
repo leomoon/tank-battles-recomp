@@ -118,6 +118,7 @@ struct Selection {
     uint64_t identity_generation=0, epoch=0, expected_room=0, room=0;
     bool host=false;
     std::chrono::steady_clock::time_point deadline;
+    bool peer_present=false;
 };
 class Sessions {
     mutable std::mutex mutex;
@@ -151,7 +152,12 @@ public:
             (selected->expected_room && selected->expected_room!=room) ||
             (selected->room && selected->room!=room) ||
             (!selected->room && std::chrono::steady_clock::now()>=selected->deadline)) return false;
-        selected->room=room;return true;
+        selected->room=room;selected->peer_present=!selected->host;return true;
+    }
+    void peer(uint64_t captured_epoch,bool present) {
+        std::lock_guard guard(mutex);
+        if (selected && selected->epoch==captured_epoch && selected->room)
+            selected->peer_present=present;
     }
     void clear(uint64_t captured_epoch=0) {
         std::lock_guard guard(mutex);

@@ -1,4 +1,5 @@
 #include "basic.h"
+#include "campaign_ui_bridge.h"
 #include "friend_name.h"
 #include "friends.h"
 #include "matching_data.h"
@@ -88,6 +89,7 @@ void close_panel() {
     allowed_recipients.clear();outgoing={};
 }
 void result(uint32_t event,int32_t status=0) {
+    if (event==13 && status) campaign::invitation_failed();
     if (callback && callbacks.size()<64) callbacks.push_back({event,uint64_t(int64_t(status)),0,callback_arg});
     fprintf(stderr,"[rpcn-basic] callback event=%u result=0x%08x\n",event,uint32_t(status));
 }
@@ -353,6 +355,8 @@ uint32_t send(ppu_context* c) {
         try {
             const auto now=std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
+            message.subject="Campaign co-op";
+            message.body="Join my Campaign level select.";
             message.data=campaign::wrap_invitation({session->selected,session->room,
                 static_cast<uint64_t>(now)+120,std::move(message.data)});
         } catch (const std::runtime_error&) { return invalid; }
@@ -476,7 +480,9 @@ void pump_basic(bool system_dialog,bool room_exited) {
     if (friends_ui && (!tb_friends_panel_visible() || system_dialog)) close_friends();
     if (tb_friends_take_toggle() && !room_exited && !system_dialog && !sending.valid()) {
         const bool received=tb_friend_request_toast_visible();
-        if (friends_ui && received) {
+        if (!friends_ui && panel==Panel::none && !received && campaign::claim_ui_shortcut()) {
+            // The active solo Campaign level selector owns this shortcut.
+        } else if (friends_ui && received) {
             auto& ui=*friends_ui;ui.name.cancel();ui.section=FriendsSection::received;
             ui.selected=ui.action_selected=0;ui.selected_user.clear();ui.details=ui.confirm_remove=false;
             ui.status.clear();ui.unconfirmed=false;
@@ -557,7 +563,9 @@ void pump_basic(bool system_dialog,bool room_exited) {
                     }
                 } catch (const std::runtime_error&) {
                     selected.reset();result(14,-1);close_panel();
-                    tb_show_network_toast("INVITATION IS UNAVAILABLE","CHECK VERSION OR REQUEST A NEW INVITE");
+                    if (campaign::sessions.snapshot(observed.endpoint,observed.npid,observed.generation))
+                        tb_show_network_toast("LEAVE THE CURRENT CAMPAIGN FIRST","USE BACK BEFORE ACCEPTING AN INVITATION");
+                    else tb_show_network_toast("INVITATION IS UNAVAILABLE","CHECK VERSION OR REQUEST A NEW INVITE");
                     return;
                 }
                 if (!(receive_options&1)) inbox.erase(inbox.begin()+choice);
@@ -607,6 +615,8 @@ void register_basic() {
             const bool shortcut=(buttons&0x1001)==0x1001;
             if (!shortcut_held.exchange(shortcut) && shortcut) tb_friends_request_toggle();
             auto handling=tb_panel_input(buttons);
+            if (handling==PanelPadInput::passthrough && campaign::capture_guest_level_input())
+                handling=(buttons&0x2000)?PanelPadInput::back:PanelPadInput::captured;
             if (shortcut) handling=PanelPadInput::captured;
             if (handling!=PanelPadInput::passthrough) {
                 const bool forward_back=handling==PanelPadInput::back;

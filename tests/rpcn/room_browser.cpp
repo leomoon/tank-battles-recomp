@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstring>
 #include <map>
+#include <thread>
 
 using namespace tb::rpcn;
 using Callback=std::array<uint64_t,8>;
@@ -185,6 +186,25 @@ int main(){
     assert(!call("sceNpMatching2CreateJoinRoom",{context,request,options,out}));
     response.set_value(campaign_reply(campaign_host->selected,900,true));pump_matching();
     assert(callbacks.size()==1 && !callbacks.back()[4]);
+    assert(campaign::sessions.snapshot("fixture","BrowserPlayer",1)->room==900);
+    campaign::sessions.clear();
+    // The invitation deadline limits establishment, not an already bound room.
+    // Place it close to expiry without making the fixture wait two minutes.
+    const campaign::Mission established{1,0,55};
+    assert(campaign::sessions.begin(established,"fixture","BrowserPlayer",1,0,true,
+        std::chrono::steady_clock::now()-std::chrono::milliseconds(119500)));
+    auto established_host=campaign::sessions.snapshot("fixture","BrowserPlayer",1);
+    assert(campaign::sessions.bind(established_host->epoch,900,established));
+    std::this_thread::sleep_for(std::chrono::milliseconds(550));
+    callbacks.clear();std::memset(memory.data()+request,0,48);vm_write64(request,900);
+    assert(!call("sceNpMatching2SetRoomDataInternal",{context,request,options,out}));
+    response.set_value({{0}});pump_matching();
+    assert(callbacks.size()==1 && !callbacks.back()[4]);
+    assert(campaign::sessions.snapshot("fixture","BrowserPlayer",1)->room==900);
+    callbacks.clear();
+    assert(!call("sceNpMatching2SetRoomDataInternal",{context,request,options,out}));
+    response.set_value({{1}});pump_matching();
+    assert(callbacks.size()==1 && callbacks.back()[4]);
     assert(campaign::sessions.snapshot("fixture","BrowserPlayer",1)->room==900);
     campaign::sessions.clear();
     // An exact-room invite is required; a different room cannot even submit.

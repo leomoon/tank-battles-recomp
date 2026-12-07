@@ -487,7 +487,9 @@ uint32_t perform(Op operation, const ppu_context& c) {
         completions.back().campaign_epoch=selected?selected->epoch:0;
         if (selected) {
             completions.back().campaign_identity_generation=account.generation;
-            completions.back().campaign_deadline=selected->deadline;
+            completions.back().campaign_deadline=
+                (command==Request::create_room || command==Request::join_room)
+                    ?selected->deadline:std::chrono::steady_clock::now()+8s;
         }
         if (out) vm_write32(out,request);
         return 0;
@@ -529,7 +531,8 @@ bool pump_matching() {
             if (contexts.contains(item.context) && account.generation==item.campaign_identity_generation)
                 answer(item.context,item.event,item.id,item.callback,timeout);
             item.cancelled=true;
-            campaign::sessions.clear(item.campaign_epoch);
+            if (item.command==Request::create_room || item.command==Request::join_room)
+                campaign::sessions.clear(item.campaign_epoch);
         }
         if (item.campaign_epoch && (!selected || selected->epoch!=item.campaign_epoch)) item.cancelled=true;
         if (item.reply.wait_for(0ms)!=std::future_status::ready) return false;
@@ -608,7 +611,9 @@ bool pump_matching() {
                 error=server_unavailable;
             }
         }
-        if (error && item.campaign_epoch) campaign::sessions.clear(item.campaign_epoch);
+        if (error && item.campaign_epoch &&
+            (item.command==Request::create_room || item.command==Request::join_room))
+            campaign::sessions.clear(item.campaign_epoch);
         if (error && !item.cancelled && item.command==Request::join_room)
             tb_show_network_toast(error==0x80022b19?"ROOM IS FULL":"ROOM IS UNAVAILABLE","REFRESH THE PUBLIC ROOM LIST");
         if (!item.cancelled) answer(item.context,item.event,item.id,item.callback,error,std::move(image));
@@ -637,6 +642,10 @@ bool pump_matching() {
                 notice.result.image=Image{Bytes(28),{}};
                 notice.result.image.write(0,1,1);
                 tb_show_network_toast("CAMPAIGN CLIENT IS INCOMPATIBLE","ASK BOTH PLAYERS TO UPDATE");
+            }
+            if (selected && selected->room==notice.room && notice.result.member!=room.owner) {
+                if (notice.event==0x1101) campaign::sessions.peer(selected->epoch,true);
+                else if (notice.event==0x1102) campaign::sessions.peer(selected->epoch,false);
             }
             const bool owner_left=notice.event==0x1102 && notice.result.member==room.owner;
             if (owner_left && !(room.room_flags & room_owner_auto_grant)) {

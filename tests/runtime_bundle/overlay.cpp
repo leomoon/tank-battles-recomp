@@ -236,13 +236,14 @@ int main(){
  assert(pixels[871*region.width+60]==0xffffc766u); // Eighth row on the last page.
  tb_friends_panel_close();
 
- // All room and invitation states use the Friends panel's dimensions.
+ // Campaign reuses the send picker; every send/accept/room state must keep
+ // the Friends panel dimensions at the same drawable size.
  for (const auto size:std::array<std::array<unsigned,2>,4>{{{320,180},{450,300},{1280,720},{3840,2160}}}) {
   assert(tb_friends_panel_show(manager));
   tb_overlay_region expected{};
   assert(tb_draw_overlay(pixels.data(),size[0],size[1],0,&expected));
   tb_friends_panel_close();
-  for (auto kind:{InvitePicker::rooms,InvitePicker::searching_rooms,InvitePicker::invitations}) {
+  for (auto kind:{InvitePicker::friends,InvitePicker::rooms,InvitePicker::searching_rooms,InvitePicker::invitations}) {
    for (auto count:{0u,1u,5u}) {
     tb_panel_show(kind,std::span<const std::string>(friends).first(count),0);
     std::fill(pixels.begin(),pixels.end(),0xa5a5a5a5);

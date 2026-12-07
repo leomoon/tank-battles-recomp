@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 from patch_online_pacing import patch_pacing
+from patch_campaign_ui import patch_campaign_ui
 
 
 SIGNATURE = "void func_001530E0(ppu_context* ctx) {\n    PPU_MM_SNAP\n"
@@ -34,6 +35,7 @@ def patch_score_menu(path, source):
 
 def patch(directory):
     patch_pacing(directory)
+    patch_campaign_ui(directory)
     matches = []
     score_matches = []
     for path in Path(directory).glob("ppu_recomp_*.cpp"):

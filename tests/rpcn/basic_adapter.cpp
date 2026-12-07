@@ -97,7 +97,8 @@ bool tb_friends_panel_show(const FriendsPanelView& view,bool nested) {
 bool tb_friends_panel_visible() {return friend_panel;}
 void tb_friends_panel_close() {friend_panel=false;}
 bool tb_show_friends_hint() {return true;}
-void tb_show_network_toast(const char*,const char*) {}
+static std::string network_heading;
+void tb_show_network_toast(const char* heading,const char*) {network_heading=heading;}
 extern "C" void tb_friends_request_toggle() {toggle_requested=true;}
 extern "C" int tb_friends_take_toggle() {return std::exchange(toggle_requested,false);}
 extern "C" int tb_friends_window_focused() {return focused;}
@@ -518,6 +519,14 @@ int main() {
  assert(campaign_guest && !campaign_guest->host && campaign_guest->expected_room==56);
  vm_write32(size,24);assert(!call("sceNpBasicRecvMessageAttachmentLoad",{1,data,size}));
  assert(vm_read32(size)==24 && vm_read64(data)==56);
+ // A second invitation cannot silently replace an active Campaign.
+ notices.push_back({10,make_notice(submitted_payload)});pump_basic();
+ assert(!call("sceNpBasicRecvMessageCustom",{3,0,0xffffffff}));
+ for(size_t i=1;i<displayed_choices.size();++i){buttons=0x40;pump_basic();}
+ buttons=0x4000;pump_basic();pump_basic();
+ assert(!panel && callbacks.back()[0]==14 && callbacks.back()[1]);
+ assert(network_heading=="LEAVE THE CURRENT CAMPAIGN FIRST");
+ assert(campaign::sessions.snapshot(endpoint,account,generation)->epoch==campaign_guest->epoch);
  campaign::sessions.clear();
  auto expired=sent_campaign;expired.data=campaign::wrap_invitation({campaign_mission,56,now-1,invite->original});
  const auto before_expired=callbacks.size();
