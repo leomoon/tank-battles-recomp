@@ -1,4 +1,5 @@
 #include "rpcn/basic.h"
+#include "rpcn/campaign_session.h"
 #include "fps_overlay.h"
 #include "execution_policy_api.h"
 #include "ppu_recomp.h"
@@ -481,6 +482,51 @@ int main() {
  const auto before_teardown=callbacks.size();
  reset_basic();pump_basic();
  assert(!panel && !friend_panel && callbacks.size()==before_teardown);
+ // Campaign uses the existing picker and keeps the native attachment intact.
+ assert(!call("sceNpBasicRegisterContextSensitiveHandler",{context,handler,123}));
+ const campaign::Mission campaign_mission{1,0,42};
+ assert(campaign::sessions.begin(campaign_mission,endpoint,account,generation,0,true));
+ auto campaign_host=campaign::sessions.snapshot(endpoint,account,generation);assert(campaign_host);
+ assert(campaign::sessions.bind(campaign_host->epoch,56,campaign_mission));
+ peer_online=true;mutual={{"PlayerB",true,0}};++revision;
+ vm_write32(message+16,0);vm_write32(message+20,0);
+ assert(!call("sceNpBasicSendMessageGui",{message,0xffffffff}));
+ assert(displayed_choices==std::vector<std::string>({"PlayerB","MANAGE FRIENDS"}));
+ buttons=0x4000;pump_basic();assert(!panel);
+ auto make_notice=[](const std::vector<unsigned char>& encoded) {
+     assert(encoded.size()>6 && encoded[4]==10);
+     size_t offset=5;uint32_t size=0;unsigned shift=0;
+     while(true){assert(offset<encoded.size() && shift<32);auto byte=encoded[offset++];size|=uint32_t(byte&127)<<shift;if(!(byte&128))break;shift+=7;}
+     assert(size<=encoded.size()-offset);
+     std::vector<unsigned char> notice={'P','l','a','y','e','r','B',0};
+     for(unsigned i=0;i<4;++i)notice.push_back(size>>(8*i));
+     notice.insert(notice.end(),encoded.begin()+offset,encoded.begin()+offset+size);return notice;
+ };
+ const auto now=static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+     std::chrono::system_clock::now().time_since_epoch()).count());
+ auto sent_campaign=decode_basic_notification(make_notice(submitted_payload));
+ auto invite=campaign::unwrap_invitation(sent_campaign.data,now);assert(invite);
+ assert(invite->room==56 && invite->selected==campaign_mission);
+ assert(invite->original.size()==24 && invite->original[7]==56);
+ campaign::sessions.clear();
+ notices.push_back({10,make_notice(submitted_payload)});pump_basic();
+ assert(!call("sceNpBasicRecvMessageCustom",{3,0,0xffffffff}));
+ // Earlier Battle invitations can remain in the inbox; select the new last row.
+ for(size_t i=1;i<displayed_choices.size();++i){buttons=0x40;pump_basic();}
+ buttons=0x4000;pump_basic();assert(!panel && callbacks.back()[0]==14 && callbacks.back()[1]==0);
+ auto campaign_guest=campaign::sessions.snapshot(endpoint,account,generation);
+ assert(campaign_guest && !campaign_guest->host && campaign_guest->expected_room==56);
+ vm_write32(size,24);assert(!call("sceNpBasicRecvMessageAttachmentLoad",{1,data,size}));
+ assert(vm_read32(size)==24 && vm_read64(data)==56);
+ campaign::sessions.clear();
+ auto expired=sent_campaign;expired.data=campaign::wrap_invitation({campaign_mission,56,now-1,invite->original});
+ const auto before_expired=callbacks.size();
+ notices.push_back({10,make_notice(encode_basic_message(expired,{account}))});pump_basic();
+ assert(callbacks.size()==before_expired);
+ auto unsupported=sent_campaign;unsupported.data[8]=2;
+ notices.push_back({10,make_notice(encode_basic_message(unsupported,{account}))});pump_basic();
+ assert(callbacks.size()==before_expired);
+ reset_basic();
  puts("PASS: friend actions, input, connection transitions and invitation callback lifetime");
 }
 

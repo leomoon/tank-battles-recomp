@@ -135,10 +135,30 @@ Bytes attr(uint32_t at, bool integer) {
     return out;
 }
 
-void attr_array(Bytes& out,unsigned field,uint32_t pointer_count,bool integer=false) {
+void attr_array(Bytes& out,unsigned field,uint32_t pointer_count,bool integer=false,
+                const campaign::Mission* member_mission=nullptr) {
     const auto ptr=vm_read32(pointer_count), count=vm_read32(pointer_count+4), size=integer?8u:12u;
     check_array(ptr,count,size);
-    for (uint32_t i=0;i<count;++i) data(out,field,attr(ptr+size*i,integer));
+    if (!member_mission) {
+        for (uint32_t i=0;i<count;++i) data(out,field,attr(ptr+size*i,integer));
+        return;
+    }
+    if (integer || count>1 || (count && vm_read16(ptr)!=campaign::member_attribute))
+        throw std::runtime_error("Unexpected Campaign member attributes");
+    const auto original=count?guest_bytes(vm_read32(ptr+4),vm_read32(ptr+8),128):Bytes{};
+    Bytes item;wrapper(item,1,campaign::member_attribute);
+    data(item,2,campaign::wrap_member(*member_mission,original));data(out,field,item);
+}
+
+void campaign_attr(Bytes& out,unsigned field,uint32_t pointer_count,uint16_t id,
+                   const campaign::Mission& selected) {
+    const auto ptr=vm_read32(pointer_count),count=vm_read32(pointer_count+4);
+    check_array(ptr,count,12);
+    for (uint32_t i=0;i<count;++i)
+        if (vm_read16(ptr+12*i)==id)
+            throw std::runtime_error("Campaign attribute conflicts with title data");
+    attr_array(out,field,pointer_count);
+    Bytes item;wrapper(item,1,id);data(item,2,campaign::encode(selected));data(out,field,item);
 }
 
 void presence(Bytes& out,unsigned field,uint32_t at) {
@@ -161,18 +181,24 @@ void user_list(Bytes& out,unsigned field,uint32_t pointer_count) {
     }
 }
 
-Bytes create_request(uint32_t req) {
+Bytes create_request(uint32_t req,const campaign::Mission* selected) {
     Bytes out;
     number(out,1,vm_read32(req));
     number(out,2,vm_read64(req+8));
-    number(out,3,vm_read32(req+16));
-    number(out,4,vm_read32(req+20));
-    attr_array(out,5,req+24);
+    number(out,3,selected?2:vm_read32(req+16));
+    // Campaign is invitation-only. Keep the title's other room flags, while
+    // retaining its existing hidden/private-room mechanism on stock RPCN.
+    number(out,4,vm_read32(req+20)|(selected?0x10000000u:0u));
+    if (selected) campaign_attr(out,5,req+24,campaign::room_attribute,*selected);
+    else attr_array(out,5,req+24);
     attr_array(out,6,req+32,true);
     attr_array(out,7,req+40);
-    attr_array(out,8,req+48);
+    if (selected) campaign_attr(out,8,req+48,campaign::external_attribute,*selected);
+    else attr_array(out,8,req+48);
     if (auto ptr=vm_read32(req+56)) guest_data(out,9,ptr,8,8);
     const auto groups=vm_read32(req+60), count=vm_read32(req+64);
+    if (selected && (count || vm_read32(req+68)))
+        throw std::runtime_error("Campaign rooms require the standard two-slot layout");
     check_array(groups,count,16);
     for (uint32_t i=0;i<count;++i) {
         const auto group=groups+i*16;
@@ -189,7 +215,7 @@ Bytes create_request(uint32_t req) {
     user_list(out,12,req+72);
     user_list(out,13,req+80);
     if (auto ptr=vm_read32(req+88)) guest_data(out,14,ptr,8,8);
-    attr_array(out,15,req+92);
+    attr_array(out,15,req+92,false,selected);
     wrapper(out,16,vm_read8(req+100));
     if (const auto sig=vm_read32(req+104)) {
         if (!guest_range(sig,8)) throw std::runtime_error("Invalid Matching2 signaling option");
@@ -282,8 +308,15 @@ void image_attrs(Image& image,uint32_t ptr,const std::vector<View>& fields,Attri
         image.write(at,attr_fields.wrapped(1),2);
         if (integer) image.write(at+4,attr_fields.value(2),4);
         else {
-            write_blob(image,at+4,attr_fields.bytes(2),1024);
-            image.write(at+8,attr_fields.bytes(2).size(),4);
+            auto bytes=attr_fields.bytes(2);
+            std::optional<campaign::Member> capability;
+            if (kind==Attribute::member && attr_fields.wrapped(1)==campaign::member_attribute) {
+                try { capability=campaign::unwrap_member(bytes); }
+                catch (const std::runtime_error&) { /* Validation rejects this room before guest delivery. */ }
+                if (capability) bytes=capability->original;
+            }
+            write_blob(image,at+4,bytes,1024);
+            image.write(at+8,bytes.size(),4);
         }
     }
 }
@@ -320,6 +353,18 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
     result.room=fields.value(4);
     result.owner=fields.wrapped(8);
     result.flags=fields.value(10);
+    for (const auto value:fields.each(11)) {
+        const Fields attribute(Fields(value).bytes(3));
+        if (attribute.wrapped(1)!=campaign::room_attribute) continue;
+        const auto bytes=attribute.bytes(2);
+        // Empty stock attributes are ordinary Battle rooms. Non-empty reserved
+        // data must either be compatible Campaign metadata or be rejected.
+        if (!campaign::prefix(bytes,{'T','B','C','P'})) continue;
+        try {
+            if (result.campaign) throw std::runtime_error("Duplicate Campaign room attribute");
+            result.campaign=campaign::decode(bytes);
+        } catch (const std::runtime_error&) { result.campaign_valid=false; }
+    }
     image.write(at,fields.wrapped(1),2);
     constexpr unsigned sizes[]={4,8,8,8,4};
     constexpr unsigned offsets[]={4,8,16,24,32};
@@ -331,6 +376,18 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
         image.pointer(previous,entry);
         previous=entry;
         const auto id=static_cast<uint16_t>(row.value(3));
+        std::optional<campaign::Mission> capability;
+        for (const auto value:row.each(8)) {
+            const Fields attribute(Fields(value).bytes(2));
+            if (attribute.wrapped(1)!=campaign::member_attribute) continue;
+            try {
+                if (auto member=campaign::unwrap_member(attribute.bytes(2))) {
+                    if (capability) throw std::runtime_error("Duplicate Campaign member capability");
+                    capability=member->selected;
+                }
+            } catch (const std::runtime_error&) { result.campaign_valid=false; }
+        }
+        result.campaign_members.emplace_back(id,capability);
         const auto name=Fields(row.bytes(1)).bytes(1);
         if (std::ranges::equal(name,npid)) {
             image.pointer(at+44,entry);
@@ -343,6 +400,11 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
     groups(image,at+52,fields.each(9));
     image.write(at+60,result.flags,4);
     image_attrs(image,at+64,fields.each(11),Attribute::internal);
+    if (result.campaign) {
+        if (fields.value(6)!=2 || result.count>2) result.campaign_valid=false;
+        for (const auto& [id,capability]:result.campaign_members)
+            if (!id || capability!=result.campaign) result.campaign_valid=false;
+    }
     return at;
 }
 
@@ -380,7 +442,7 @@ Bytes frame_protobuf(Bytes communication_id, const Bytes& body) {
     return communication_id;
 }
 
-Bytes room_request(Request command,uint32_t req) {
+Bytes room_request(Request command,uint32_t req,const campaign::Mission* selected) {
     size_t size=8;
     switch (command) {
     case Request::create_room: size=108; break;
@@ -398,21 +460,28 @@ Bytes room_request(Request command,uint32_t req) {
         for (unsigned i=0;i<8;++i) out.push_back(static_cast<unsigned char>(room>>(i*8)));
         return out;
     }
-    if (command==Request::create_room) return create_request(req);
+    if (command==Request::create_room) return create_request(req,selected);
     if (command==Request::search_room) return search_request(req);
     Bytes out;
     number(out,1,vm_read64(req));
     if (command==Request::join_room) {
         if (auto ptr=vm_read32(req+8)) guest_data(out,2,ptr,8,8);
         if (auto ptr=vm_read32(req+12)) guest_data(out,3,ptr,8,8);
-        attr_array(out,4,req+16);
+        attr_array(out,4,req+16,false,selected);
         presence(out,5,req+24);
         wrapper(out,6,vm_read8(req+44));
     } else if (command==Request::leave_room) {
         presence(out,2,req+8);
     } else if (command==Request::set_room_data) {
-        number(out,2,vm_read32(req+8));
-        number(out,3,vm_read32(req+12));
+        number(out,2,vm_read32(req+8)|(selected?0x10000000u:0u));
+        number(out,3,vm_read32(req+12)|(selected?0x10000000u:0u));
+        if (selected) {
+            const auto attrs=vm_read32(req+16),count=vm_read32(req+20);
+            check_array(attrs,count,12);
+            for (uint32_t i=0;i<count;++i)
+                if (vm_read16(attrs+12*i)==campaign::room_attribute)
+                    throw std::runtime_error("Campaign session metadata is immutable during a room");
+        }
         attr_array(out,4,req+16);
         const auto groups=vm_read32(req+24), group_count=vm_read32(req+28);
         check_array(groups,group_count,3);
@@ -503,6 +572,18 @@ RoomNotice room_notice(const Notification& notification,std::string_view npid) {
         const Fields update(joined.bytes(2)), row(update.bytes(1));
         output.event=0x1101;
         result.member=row.value(3);
+        std::optional<campaign::Mission> capability;
+        for (const auto value:row.each(8)) {
+            const Fields attribute(Fields(value).bytes(2));
+            if (attribute.wrapped(1)!=campaign::member_attribute) continue;
+            try {
+                if (auto member=campaign::unwrap_member(attribute.bytes(2))) {
+                    if (capability) throw std::runtime_error("Duplicate Campaign member capability");
+                    capability=member->selected;
+                }
+            } catch (const std::runtime_error&) { result.campaign_valid=false; }
+        }
+        result.campaign_members.emplace_back(result.member,capability);
         image.allocate(28);
         image.pointer(0,member(image,row));
         image.write(4,update.wrapped(2),1);

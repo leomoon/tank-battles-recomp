@@ -16,6 +16,7 @@ static std::map<uint32_t,tank_battles_override_fn> handlers;
 static std::vector<Callback> callbacks;
 static std::promise<Reply> response;
 static Bytes last_packet;
+static std::vector<Request> submitted;
 static unsigned searches=0;
 static uint32_t buttons=0;
 static bool panel=false, online=true;
@@ -48,16 +49,22 @@ void tb_show_network_toast(const char* heading,const char*){toast=heading;}
 namespace tb::rpcn {
 bool enabled(){return true;}
 Status status(){return {online?State::online:State::offline,"BrowserPlayer",1,"fixture"};}
+Relationships relationships(){Relationships r;if(online){r.endpoint="fixture";r.npid="BrowserPlayer";r.generation=1;}return r;}
 void register_signaling(){}
 void reset_signaling(){}
 void pump_signaling(){}
 std::vector<Notification> take_notifications(){return {};}
 std::future<Reply> submit(Request command,Bytes packet){
+    submitted.push_back(command);
     response=std::promise<Reply>();
     auto future=response.get_future();
     if(command==Request::server_list) response.set_value({{0,1,0,1,0}});
     else {if(command==Request::search_room) ++searches;last_packet=std::move(packet);}
     return future;
+}
+std::future<Reply> submit(Request command,Bytes packet,uint64_t generation,std::chrono::steady_clock::time_point deadline){
+    assert(generation==1 && deadline>std::chrono::steady_clock::now());
+    return submit(command,std::move(packet));
 }
 }
 
@@ -66,7 +73,8 @@ static void number(Bytes& output,unsigned field,uint64_t value){
     do {output.push_back((value&127)|(value>=128?128:0));value>>=7;} while(value);
 }
 static void data(Bytes& output,unsigned field,const Bytes& value){
-    output.push_back(field*8+2);output.push_back(value.size());
+    output.push_back(field*8+2);
+    auto n=value.size();do{output.push_back((n&127)|(n>=128?128:0));n>>=7;}while(n);
     output.insert(output.end(),value.begin(),value.end());
 }
 static Bytes room(uint64_t id,const char* host,unsigned players=1,unsigned slots=4,unsigned open_public=~0u){
@@ -77,6 +85,25 @@ static Bytes room(uint64_t id,const char* host,unsigned players=1,unsigned slots
     wrapped.clear();number(wrapped,1,players);data(row,10,wrapped);
     data(user,1,Bytes(host,host+std::strlen(host)));data(row,12,user);
     return row;
+}
+static Reply campaign_reply(const campaign::Mission& mission,uint64_t room_id,bool host,bool compatible=true){
+    Bytes internal,attribute,wrapper,payload,reply;
+    number(internal,4,room_id);number(internal,6,2);
+    number(wrapper,1,16);data(internal,8,wrapper);
+    for(unsigned i=0;i<(host?1u:2u);++i){
+        Bytes row,user,member_attribute,attribute_record,id;
+        const char* name=i==0?(host?"BrowserPlayer":"Host"):"BrowserPlayer";
+        data(user,1,Bytes(name,name+std::strlen(name)));data(row,1,user);number(row,3,16+i);
+        if(compatible){
+            number(id,1,0x59);data(member_attribute,1,id);
+            data(member_attribute,2,campaign::wrap_member(mission,{}));
+            data(attribute_record,2,member_attribute);data(row,8,attribute_record);
+        }
+        data(internal,7,row);
+    }
+    wrapper.clear();number(wrapper,1,0x58);data(attribute,1,wrapper);
+    data(attribute,2,campaign::encode(mission));data(payload,3,attribute);data(internal,11,payload);
+    payload.clear();data(payload,1,internal);reply=frame_protobuf({},payload);reply.insert(reply.begin(),0);return {reply};
 }
 static Reply search_result(std::initializer_list<Bytes> rooms){
     Bytes body;
@@ -152,6 +179,34 @@ int main(){
         assert(!panel && callbacks.size()==1 && callbacks.back()[2]==0x0102 && callbacks.back()[4]);
         assert(toast==(code==16?"ROOM IS FULL":"ROOM IS UNAVAILABLE"));
     }
+    // Campaign creation uses the normal callback path and identity deadline.
+    callbacks.clear();std::memset(memory.data()+request,0,108);vm_write32(request+16,4);
+    assert(select_campaign(1,0));auto campaign_host=campaign::sessions.snapshot("fixture","BrowserPlayer",1);assert(campaign_host);
+    assert(!call("sceNpMatching2CreateJoinRoom",{context,request,options,out}));
+    response.set_value(campaign_reply(campaign_host->selected,900,true));pump_matching();
+    assert(callbacks.size()==1 && !callbacks.back()[4]);
+    assert(campaign::sessions.snapshot("fixture","BrowserPlayer",1)->room==900);
+    campaign::sessions.clear();
+    // An exact-room invite is required; a different room cannot even submit.
+    assert(campaign::sessions.begin({1,0,42},"fixture","BrowserPlayer",1,901,false));
+    std::memset(memory.data()+request,0,48);vm_write64(request,902);
+    const auto before_wrong=submitted.size();
+    assert(call("sceNpMatching2JoinRoom",{context,request,options,out})==0x8002230a);
+    assert(submitted.size()==before_wrong);
+    vm_write64(request,901);callbacks.clear();
+    assert(!call("sceNpMatching2JoinRoom",{context,request,options,out}));
+    response.set_value(campaign_reply({1,0,42},901,false,false));pump_matching();
+    assert(callbacks.size()==1 && callbacks.back()[4] && submitted.back()==Request::leave_room);
+    assert(!campaign::sessions.snapshot("fixture","BrowserPlayer",1));
+    // A completed old join leaves its room without binding a replacement session.
+    assert(campaign::sessions.begin({1,0,43},"fixture","BrowserPlayer",1,903,false));
+    vm_write64(request,903);callbacks.clear();
+    assert(!call("sceNpMatching2JoinRoom",{context,request,options,out}));
+    campaign::sessions.clear();assert(campaign::sessions.begin({2,0,44},"fixture","BrowserPlayer",1,904,false));
+    response.set_value(campaign_reply({1,0,43},903,false));pump_matching();
+    assert(callbacks.empty() && submitted.back()==Request::leave_room);
+    assert(campaign::sessions.snapshot("fixture","BrowserPlayer",1)->expected_room==904);
+    campaign::sessions.clear();
     search();assert(!call("sceNpMatching2DestroyContext",{context}));pump_matching();
     assert(!panel && callbacks.empty());
     puts("PASS: public room selection, empty and single results, refresh, full rooms, cancellation and context cleanup");

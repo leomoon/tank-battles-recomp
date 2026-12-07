@@ -1,6 +1,6 @@
 # Online Campaign co-op investigation
 
-Online Campaign is under investigation. The released Campaign choices remain solo and two local controllers. The existing online Battle implementation is the starting point; a connected lobby or equal FPS does not establish synchronized Campaign gameplay.
+Online Campaign is under investigation. The released Campaign choices remain solo and two local controllers. All Campaign co-op changes are client-side. The RPCN server, server configuration and Ansible must remain unchanged. The existing online Battle implementation is the starting point; a connected lobby or equal FPS does not establish synchronized Campaign gameplay.
 
 ## Title and entry points
 
@@ -83,3 +83,15 @@ Retain RPCN authentication, friendships, rooms, invitations, signaling, peer UDP
 Add a thin Campaign session layer to negotiate mode/capability, chapter/mission and two-human ownership. Give the host authority over final time/rewards and mission transitions, and extend the existing readiness barriers before loading. Validate campaign turret/mine/zone behavior and progress ownership before enabling the feature normally. Preserve the observed timer discrepancy as an unresolved correctness issue; no pacing change is justified by the near-60-FPS samples.
 
 The investigation captures and `state-comparison.json` / `controller-ownership.json` are local evidence, not release assets. Captures `A/mission-success.png`, `B/mission-success.png`, and both `mission1-debrief.png` files under the local investigation directory preserve the observed success and timer/reward disagreement.
+
+## Campaign session negotiation
+
+The client session layer reuses stock RPCN binary attributes and Basic invitation attachments. It adds no server command, dependency, database field, configuration or deployment change. `rpcn/campaign_session.h` defines the bounded metadata codec and identity-scoped selection state; `select_campaign` prepares a fresh host selection for the subsequent existing Create Game operation. Production Campaign UI routing is a separate implementation step.
+
+Campaign metadata is 24 bytes: magic `TBCP`, format version, Campaign mode, zero-based chapter/mission, exactly two human slots, reserved byte, metadata length, required capability bits and a nonzero session nonce. Room internal attribute `0x58` and external attribute `0x56` carry this metadata. Existing title attributes are preserved; a collision with the reserved IDs fails instead of overwriting title data. Campaign rooms request exactly two slots and retain the existing hidden/private-room flag, including during title room-data updates.
+
+Member attribute `0x59` wraps the title's original member data with the session capability. The adapter unwraps it before exposing member data to the title. The 128-byte RPCN member-attribute limit is enforced, and a joined Campaign room must contain no more than two members with matching capabilities. An incompatible joining member closes the owned Campaign session through normal leave/closure handling because the existing server protocol has no kick operation. Battle rooms retain their existing four-player capacity and request encoding.
+
+Basic Campaign invitations wrap the original opaque title attachment with the selected mission, nonce, exact room ID and a two-minute expiration. Validation runs at receipt and again at acceptance/send confirmation. The native attachment bytes are restored before delivery to the guest. A different room, expired metadata, unsupported version or incompatible room reply cannot start Campaign gameplay. Account/server generation changes, replacement selections and local epochs invalidate old work; a successful late join leaves the obsolete room without binding a replacement session. Campaign create/join requests use the existing generation/deadline-aware RPCN submission path and bounded completion handling.
+
+The focused fixtures exercise metadata parsing, incompatible members and third-member denial, exact-room invitation acceptance, original attachment preservation, expired/unsupported invitations, late join cleanup, and existing Battle room/invitation/Manage Friends behavior. They establish client adapter behavior; the production Campaign UI and end-to-end progression remain subsequent work.

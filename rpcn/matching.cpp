@@ -15,6 +15,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <span>
 #include <utility>
 
@@ -67,6 +68,9 @@ struct Completion {
     Bytes communication_id;
     bool cancelled=false;
     uint16_t previous_owner=0;
+    uint64_t campaign_epoch=0;
+    uint64_t campaign_identity_generation=0;
+    std::chrono::steady_clock::time_point campaign_deadline=std::chrono::steady_clock::time_point::max();
 };
 
 struct GuestCall {
@@ -135,6 +139,7 @@ void leave(const Bytes& communication_id,uint64_t room) {
 }
 
 void clear_matching() {
+    campaign::sessions.clear();
     reset_signaling();
     initialized=false;
     discovery_event_pending=false;
@@ -449,8 +454,15 @@ uint32_t perform(Op operation, const ppu_context& c) {
         const bool browse=operation==Op::search_room && c.lr==0x001cc8f0 && cb.opd;
         if (browse && browser) return 0x8002231f;
         Bytes data;
+        const auto account=relationships();
+        const auto selected=campaign::sessions.snapshot(account.endpoint,account.npid,account.generation);
         try {
-            data=room_request(command,req);
+            if (selected && command==Request::create_room && (!selected->host || selected->room))
+                return invalid_argument;
+            if (selected && command==Request::join_room &&
+                (!guest_range(req,48) || selected->host || selected->expected_room!=vm_read64(req)))
+                return invalid_argument;
+            data=room_request(command,req,selected?&selected->selected:nullptr);
         } catch (const std::runtime_error& error) {
             if (trace_enabled()) fprintf(stderr,"[rpcn-matching] command=%u %s\n",static_cast<unsigned>(command),error.what());
             return invalid_argument;
@@ -458,7 +470,9 @@ uint32_t perform(Op operation, const ppu_context& c) {
         Bytes packet=ctx.communication_id;
         if (command==Request::ping_room_owner) packet.insert(packet.end(),data.begin(),data.end());
         else packet=frame_protobuf(std::move(packet),data);
-        auto reply=submit(command,browse?packet:std::move(packet));
+        auto reply=selected && (command==Request::create_room || command==Request::join_room)
+            ?submit(command,std::move(packet),account.generation,selected->deadline)
+            :submit(command,browse?packet:std::move(packet));
         if (!reply.valid()) return server_unavailable;
         if (operation==Op::leave_room && ctx.room && vm_read64(req)==ctx.room) room_exited=true;
         const auto request=request_id(opt);
@@ -470,6 +484,11 @@ uint32_t perform(Op operation, const ppu_context& c) {
             return 0;
         }
         completions.push_back({ctx_id,codes[index],request,cb,command,std::move(reply),ctx.communication_id});
+        completions.back().campaign_epoch=selected?selected->epoch:0;
+        if (selected) {
+            completions.back().campaign_identity_generation=account.generation;
+            completions.back().campaign_deadline=selected->deadline;
+        }
         if (out) vm_write32(out,request);
         return 0;
     }
@@ -502,7 +521,17 @@ bool pump_matching() {
         if (ctx.discovery.valid() && ctx.discovery.wait_for(0ms)==std::future_status::ready)
             finish_discovery(id,ctx);
     const auto identity=status();
+    const auto account=relationships();
+    const auto selected=campaign::sessions.snapshot(account.endpoint,account.npid,account.generation);
     std::erase_if(completions,[&](auto& item) {
+        if (item.campaign_epoch && !item.cancelled &&
+            std::chrono::steady_clock::now()>=item.campaign_deadline) {
+            if (contexts.contains(item.context) && account.generation==item.campaign_identity_generation)
+                answer(item.context,item.event,item.id,item.callback,timeout);
+            item.cancelled=true;
+            campaign::sessions.clear(item.campaign_epoch);
+        }
+        if (item.campaign_epoch && (!selected || selected->epoch!=item.campaign_epoch)) item.cancelled=true;
         if (item.reply.wait_for(0ms)!=std::future_status::ready) return false;
         const auto reply=item.reply.get();
         uint32_t error=0;
@@ -527,8 +556,24 @@ bool pump_matching() {
                 auto result=room_reply(item.command,reply,identity.npid);
                 auto ctx=contexts.find(item.context);
                 const bool joined=item.command==Request::join_room || item.command==Request::create_room;
-                if (joined && (item.cancelled || ctx==contexts.end()))
+                const bool campaign_mismatch=joined && !item.cancelled &&
+                    (!result.campaign_valid || result.campaign.has_value()!=bool(item.campaign_epoch) ||
+                     (selected && selected->epoch!=item.campaign_epoch) ||
+                     (item.campaign_epoch && (!selected || selected->epoch!=item.campaign_epoch ||
+                       result.campaign!=std::optional(selected->selected) ||
+                       (selected->host?(result.member!=result.owner || result.count!=1):
+                                        (result.member==result.owner || result.count!=2)) ||
+                       !campaign::sessions.bind(item.campaign_epoch,result.room,*result.campaign))));
+                if (campaign_mismatch) {
                     leave(item.communication_id,result.room);
+                    if (item.campaign_epoch) campaign::sessions.clear(item.campaign_epoch);
+                    error=invalid_argument;
+                    tb_show_network_toast("CAMPAIGN SESSION IS UNAVAILABLE","CHECK CLIENT VERSION AND INVITATION");
+                    result.image={};
+                }
+                if (campaign_mismatch) { /* Never deliver an incompatible room to the title. */ }
+                else if (joined && (item.cancelled || ctx==contexts.end()))
+                    { leave(item.communication_id,result.room);if(item.campaign_epoch)campaign::sessions.clear(item.campaign_epoch); }
                 else if (ctx!=contexts.end() && !item.cancelled) {
                     if (joined) {
                         ctx->second.room=result.room;
@@ -563,6 +608,7 @@ bool pump_matching() {
                 error=server_unavailable;
             }
         }
+        if (error && item.campaign_epoch) campaign::sessions.clear(item.campaign_epoch);
         if (error && !item.cancelled && item.command==Request::join_room)
             tb_show_network_toast(error==0x80022b19?"ROOM IS FULL":"ROOM IS UNAVAILABLE","REFRESH THE PUBLIC ROOM LIST");
         if (!item.cancelled) answer(item.context,item.event,item.id,item.callback,error,std::move(image));
@@ -579,6 +625,19 @@ bool pump_matching() {
             const bool message=notice.event==0x2102;
             const auto cb=message?ctx->second.room_message:ctx->second.room_event;
             auto& room=ctx->second;
+            if (selected && selected->room==notice.room && notice.event==0x1101 &&
+                (!notice.result.campaign_valid || notice.result.campaign_members.size()!=1 ||
+                 notice.result.campaign_members.front().second!=std::optional(selected->selected))) {
+                // A legacy/unnegotiated member cannot enter Campaign gameplay.
+                // Stock RPCN has no kick command, so close this owned session
+                // using the normal leave path instead of fabricating a kick.
+                leave(room.communication_id,notice.room);
+                campaign::sessions.clear(selected->epoch);
+                notice.event=0x1104;
+                notice.result.image=Image{Bytes(28),{}};
+                notice.result.image.write(0,1,1);
+                tb_show_network_toast("CAMPAIGN CLIENT IS INCOMPATIBLE","ASK BOTH PLAYERS TO UPDATE");
+            }
             const bool owner_left=notice.event==0x1102 && notice.result.member==room.owner;
             if (owner_left && !(room.room_flags & room_owner_auto_grant)) {
                 // Stock RPCN elects a successor even when automatic transfer is disabled.
@@ -592,6 +651,7 @@ bool pump_matching() {
                 notice.result.image=std::move(closure);
             }
             if (notice.event==0x1104) {
+                if (selected && selected->room==notice.room) campaign::sessions.clear(selected->epoch);
                 room_exited=true;
                 room.room=0;
                 room.owner=0;
@@ -626,6 +686,18 @@ bool pump_matching() {
         return !cellSysutilQueueGuestCallbackArgs(call.opd,call.args.data());
     });
     return std::exchange(room_exited,false);
+}
+
+bool select_campaign(uint8_t chapter,uint8_t mission) {
+    const auto account=relationships();
+    if (account.npid.empty()) return false;
+    try {
+        std::random_device random;
+        uint64_t nonce=(uint64_t(random())<<32)|random();
+        if (!nonce) return false;
+        return campaign::sessions.begin({chapter,mission,nonce},account.endpoint,account.npid,
+                                        account.generation,0,true);
+    } catch (const std::exception&) { return false; }
 }
 
 void register_matching() {

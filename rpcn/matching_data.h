@@ -1,4 +1,5 @@
 #pragma once
+#include "campaign_session.h"
 
 #include "client.h"
 #include "peer_udp.h"
@@ -53,9 +54,12 @@ struct RoomResult {
     uint16_t owner=0;
     uint16_t member=0;
     uint16_t count=0;
+    std::optional<campaign::Mission> campaign;
+    bool campaign_valid=true;
+    std::vector<std::pair<uint16_t,std::optional<campaign::Mission>>> campaign_members;
 };
 
-Bytes room_request(Request command, uint32_t guest_request);
+Bytes room_request(Request command, uint32_t guest_request, const campaign::Mission* selected=nullptr);
 Bytes frame_protobuf(Bytes communication_id, const Bytes& body);
 RoomResult room_reply(Request command, const Reply& reply, std::string_view npid);
 

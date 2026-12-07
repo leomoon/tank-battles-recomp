@@ -348,6 +348,15 @@ uint32_t send(ppu_context* c) {
         message.id || message.type!=3 || message.subtype>1 || (message.features&0x7ff8)) return invalid;
     message.subject=*subject;message.body=*body;
     for (uint32_t i=0;i<size;++i) message.data.push_back(vm_read8(data+i));
+    if (const auto session=campaign::sessions.snapshot(observed.endpoint,observed.npid,observed.generation)) {
+        if (!session->host || !session->room) return invalid;
+        try {
+            const auto now=std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            message.data=campaign::wrap_invitation({session->selected,session->room,
+                static_cast<uint64_t>(now)+120,std::move(message.data)});
+        } catch (const std::runtime_error&) { return invalid; }
+    }
     allowed_recipients.clear();
     if (count && !guest_range(npids,uint64_t(count)*36)) return invalid;
     for (uint32_t i=0;i<count;++i) {
@@ -435,6 +444,7 @@ template<uint32_t (*call)(ppu_context*)> void handle(ppu_context* c) {
 }
 }
 void reset_basic() {
+    campaign::sessions.clear();
     std::lock_guard guard(basic_lock);
     close_panel();callback=callback_arg=0;communication.clear();events.clear();callbacks.clear();
     inbox.clear();selected.reset();sending={};
@@ -443,6 +453,7 @@ void reset_basic() {
 void pump_basic(bool system_dialog,bool room_exited) {
     std::lock_guard guard(basic_lock);
     if (room_exited) {
+        campaign::sessions.clear();
         cancel_invitation();
         close_friends();
         selected.reset();
@@ -482,6 +493,11 @@ void pump_basic(bool system_dialog,bool room_exited) {
         try {
             auto message=decode_basic_notification(notice.body);
             if (message.communication_id!=communication || inbox.size()>=64) continue;
+            const auto now=std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            // Validate early, then validate again at acceptance because an
+            // invitation can expire while its picker is open.
+            (void)campaign::unwrap_invitation(message.data,static_cast<uint64_t>(now));
             message.id=next_id++;
             fprintf(stderr,"[rpcn-basic] received sender=%s type=%u subtype=%u features=0x%08x bytes=%zu id=%llu\n",
                 message.sender.c_str(),message.type,message.subtype,message.features,message.data.size(),(unsigned long long)message.id);
@@ -509,6 +525,16 @@ void pump_basic(bool system_dialog,bool room_exited) {
                 });
                 if (!available) { result(13,-1);close_panel(); }
                 else {
+                    try {
+                        const auto now=std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch()).count();
+                        if (auto invite=campaign::unwrap_invitation(outgoing.data,static_cast<uint64_t>(now))) {
+                            const auto session=campaign::sessions.snapshot(observed.endpoint,observed.npid,observed.generation);
+                            if (!session || !session->host || session->room!=invite->room ||
+                                session->selected!=invite->selected)
+                                throw std::runtime_error("Campaign invitation belongs to an old session");
+                        }
+                    } catch (const std::runtime_error&) {result(13,-1);close_panel();return;}
                     send_deadline=std::chrono::steady_clock::now()+6s;
                     send_generation=observed.generation;
                     sending=submit(Request::send_message,encode_basic_message(outgoing,{choices[choice]}),
@@ -518,6 +544,22 @@ void pump_basic(bool system_dialog,bool room_exited) {
                 }
             } else if (!choices.empty()) {
                 selected=inbox[choice];
+                try {
+                    const auto now=std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                    if (auto invite=campaign::unwrap_invitation(selected->data,static_cast<uint64_t>(now))) {
+                        if (!campaign::sessions.begin(invite->selected,observed.endpoint,observed.npid,
+                                                      observed.generation,invite->room,false))
+                            throw std::runtime_error("A Campaign session is already active");
+                        selected->data=std::move(invite->original);
+                    } else if (campaign::sessions.snapshot(observed.endpoint,observed.npid,observed.generation)) {
+                        throw std::runtime_error("Leave the Campaign session before accepting Battle");
+                    }
+                } catch (const std::runtime_error&) {
+                    selected.reset();result(14,-1);close_panel();
+                    tb_show_network_toast("INVITATION IS UNAVAILABLE","CHECK VERSION OR REQUEST A NEW INVITE");
+                    return;
+                }
                 if (!(receive_options&1)) inbox.erase(inbox.begin()+choice);
                 if (events.size()<64) events.push_back({14,*selected});
                 result(14);close_panel();
