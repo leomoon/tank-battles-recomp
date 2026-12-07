@@ -162,7 +162,7 @@ target_link_libraries(rpcn_worker PRIVATE Threads::Threads)
 add_test(NAME rpcn_worker_lifecycle COMMAND rpcn_worker)
 set_tests_properties(rpcn_worker_lifecycle PROPERTIES TIMEOUT 10)
 
-add_executable(campaign_ui campaign_ui.cpp "${PORT_ROOT}/campaign_ui.cpp")
+add_executable(campaign_ui campaign_ui.cpp "${PORT_ROOT}/campaign_ui.cpp" "${PORT_ROOT}/campaign_gameplay.cpp")
 target_include_directories(campaign_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/abi" "${PORT_ROOT}" "${SDK}/include")
 target_compile_definitions(campaign_ui PRIVATE PPU_NO_INLINE_LOADS NOMINMAX)
 if(MSVC)

@@ -1,4 +1,5 @@
 #include "rpcn/campaign_session.h"
+#include "rpcn/campaign_outcome.h"
 #include "rpcn/matching_data.h"
 #include <cassert>
 #include <cstring>
@@ -49,6 +50,56 @@ static Reply room_reply_fixture(const campaign::Mission& selected,unsigned slots
 }
 
 int main() {
+    campaign::Outcome result{99,1,0x422c0000,1,2}; // 43 seconds.
+    const auto result_bytes=campaign::encode_outcome(result);
+    assert(campaign::decode_outcome(result_bytes)==result);
+    for (size_t n=0;n<result_bytes.size();++n)
+        rejects([&]{campaign::decode_outcome(std::span(result_bytes).first(n));});
+    for (unsigned offset:{4u,5u,6u,7u}) {
+        auto bytes=result_bytes;bytes[offset]=255;
+        rejects([&]{campaign::decode_outcome(bytes);});
+    }
+    campaign::Outcomes outcomes;
+    assert(!outcomes.accept(result));
+    outcomes.begin({99,1,0,1,2});
+    auto wrong=result;wrong.session=98;assert(!outcomes.accept(wrong));
+    wrong=result;wrong.round=2;assert(!outcomes.accept(wrong));
+    wrong=result;wrong.mission=3;assert(!outcomes.accept(wrong));
+    wrong=result;wrong.remaining=0x7fc00000;assert(!outcomes.accept(wrong));
+    wrong.remaining=0xbf800000;assert(!outcomes.accept(wrong));
+    assert(outcomes.accept(result) && outcomes.accept(result)); // Idempotent duplicate.
+    wrong=result;wrong.remaining=0x42300000;assert(!outcomes.accept(wrong));
+    assert(outcomes.result()==result);
+    outcomes.begin({99,2,0,1,2});assert(!outcomes.accept(result) && !outcomes.result());
+    outcomes.clear();assert(!outcomes.accept(result));
+    using Action=campaign::BriefingAction;
+    campaign::Briefing ready{99,1,1,2,Action::ready};
+    const auto briefing_bytes=campaign::encode_briefing(ready);
+    assert(campaign::decode_briefing(briefing_bytes)==ready);
+    for (size_t n=0;n<briefing_bytes.size();++n)
+        rejects([&]{campaign::decode_briefing(std::span(briefing_bytes).first(n));});
+    for (const auto at:{4,7,20,23}) {
+        auto bad=briefing_bytes;bad[at]=255;
+        rejects([&]{campaign::decode_briefing(bad);});
+    }
+    campaign::Briefings briefings;briefings.reset(99);
+    auto dismiss=ready;dismiss.action=Action::dismiss;
+    assert(briefings.accept(dismiss)); // A ready peer may arrive before local RoundEnter.
+    assert(briefings.accept(ready)); // A duplicate ready cannot downgrade dismissal.
+    briefings.begin(ready);assert(briefings.can_start() && !briefings.started());
+    briefings.release();assert(briefings.started());
+    ready.round=2;briefings.begin(ready);
+    assert(!briefings.can_start() && !briefings.started() && !briefings.accept(dismiss));
+    briefings.confirm();assert(!briefings.can_start());
+    assert(briefings.accept(ready) && briefings.can_start());
+    auto wrong_briefing=ready;wrong_briefing.session=98;assert(!briefings.accept(wrong_briefing));
+    wrong_briefing=ready;wrong_briefing.mission=3;assert(!briefings.accept(wrong_briefing));
+    wrong_briefing=ready;wrong_briefing.round=4;assert(!briefings.accept(wrong_briefing));
+    ready.action=Action::start;assert(briefings.accept(ready) && briefings.started());
+    briefings.reset();assert(!briefings.started() && !briefings.accept(ready));
+    const auto outcome_packet=fields(campaign_outcome_request(90,result_bytes));
+    assert(outcome_packet.values.at(1)==90 && outcome_packet.blobs.at(4).front()==result_bytes);
+    assert(fields(outcome_packet.blobs.at(2).front()).values.at(1)==1);
     const campaign::Mission selected{1,2,0x1020304050607080};
     auto metadata=campaign::encode(selected);assert(campaign::decode(metadata)==selected);
     for(unsigned i: {4u,5u,6u,7u,8u,9u,10u,11u,12u}){auto bad=metadata;bad[i]=255;rejects([&]{campaign::decode(bad);});}

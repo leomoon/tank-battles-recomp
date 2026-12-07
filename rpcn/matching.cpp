@@ -2,6 +2,7 @@
 #include "signaling.h"
 #include "client.h"
 #include "matching_data.h"
+#include "campaign_outcome.h"
 #include "fps_overlay.h"
 #include "stubs.h"
 #include "ppu_recomp.h"
@@ -54,6 +55,7 @@ struct Context {
     uint64_t room=0;
     uint32_t room_flags=0;
     uint16_t owner=0;
+    uint16_t campaign_local=0,campaign_peer=0;
     bool started=false;
 };
 
@@ -109,6 +111,28 @@ std::vector<GuestCall> calls;
 std::optional<RoomBrowser> browser;
 bool discovery_event_pending=false;
 uint32_t discovery_event_node=0;
+campaign::Outcomes campaign_outcomes;
+uint64_t outcome_epoch=0;
+struct PendingOutcome {
+    campaign::Outcome value;
+    std::future<Reply> reply;
+    std::chrono::steady_clock::time_point deadline;
+};
+std::optional<PendingOutcome> pending_outcome;
+campaign::Briefings campaign_briefings;
+uint64_t briefing_epoch=0;
+bool briefing_ready_sent=false,briefing_dismiss_sent=false,briefing_start_sent=false,briefing_failed=false;
+struct PendingBriefing {
+    campaign::BriefingAction action;
+    std::future<Reply> reply;
+    std::chrono::steady_clock::time_point deadline;
+};
+std::vector<PendingBriefing> pending_briefings; // At most ready + dismiss, or one host start.
+
+void reset_briefing(uint64_t epoch=0,uint64_t nonce=0) {
+    campaign_briefings.reset(nonce);briefing_epoch=epoch;pending_briefings.clear();
+    briefing_ready_sent=briefing_dismiss_sent=briefing_start_sent=briefing_failed=false;
+}
 
 bool trace_enabled() {
     static const bool enabled = [] {
@@ -139,6 +163,8 @@ void leave(const Bytes& communication_id,uint64_t room) {
 }
 
 void clear_matching() {
+    campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;
+    reset_briefing();
     campaign::sessions.clear();
     reset_signaling();
     initialized=false;
@@ -525,6 +551,34 @@ bool pump_matching() {
     const auto identity=status();
     const auto account=relationships();
     const auto selected=campaign::sessions.snapshot(account.endpoint,account.npid,account.generation);
+    if (!selected || selected->epoch!=briefing_epoch)
+        reset_briefing(selected?selected->epoch:0,selected?selected->selected.session:0);
+    std::erase_if(pending_briefings,[&](auto& item) {
+        const bool ready=item.reply.wait_for(0ms)==std::future_status::ready;
+        if (!ready && std::chrono::steady_clock::now()<item.deadline) return false;
+        const auto reply=ready?item.reply.get().body:Bytes{};
+        if (!reply.empty() && !reply[0]) {
+            if (item.action==campaign::BriefingAction::start && !briefing_failed) campaign_briefings.release();
+        } else if (!briefing_failed) {
+            briefing_failed=true;
+            tb_show_network_toast("CAMPAIGN START CONNECTION FAILED","LEAVE AND INVITE YOUR FRIEND AGAIN");
+        }
+        return true;
+    });
+    if (!selected || selected->epoch!=outcome_epoch) {
+        campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;
+    } else if (pending_outcome) {
+        const bool ready=pending_outcome->reply.wait_for(0ms)==std::future_status::ready;
+        if (ready || std::chrono::steady_clock::now()>=pending_outcome->deadline) {
+            const auto reply=ready?pending_outcome->reply.get().body:Bytes{};
+            if (!reply.empty() && !reply[0]) campaign_outcomes.accept(pending_outcome->value);
+            else {
+                campaign::sessions.clear(outcome_epoch);
+                tb_show_network_toast("CAMPAIGN RESULT CONNECTION FAILED","LEAVE AND INVITE YOUR FRIEND AGAIN");
+            }
+            pending_outcome.reset();
+        }
+    }
     std::erase_if(completions,[&](auto& item) {
         if (item.campaign_epoch && !item.cancelled &&
             std::chrono::steady_clock::now()>=item.campaign_deadline) {
@@ -582,6 +636,11 @@ bool pump_matching() {
                         ctx->second.room=result.room;
                         ctx->second.owner=result.owner;
                         ctx->second.room_flags=result.flags;
+                        ctx->second.campaign_local=result.member;
+                        ctx->second.campaign_peer=0;
+                        if (item.campaign_epoch)
+                            for (const auto& [member,capability]:result.campaign_members)
+                                if (member!=result.member && capability==result.campaign) ctx->second.campaign_peer=member;
                     }
                     if (item.command==Request::leave_room && ctx->second.room==result.room) {
                         ctx->second.room=0;
@@ -630,6 +689,33 @@ bool pump_matching() {
             const bool message=notice.event==0x2102;
             const auto cb=message?ctx->second.room_message:ctx->second.room_event;
             auto& room=ctx->second;
+            if (message && selected && selected->room==notice.room) {
+                const auto at=notice.result.image.read(12,4),size=notice.result.image.read(16,4);
+                const auto& bytes=notice.result.image.bytes;
+                if (at<=bytes.size() && size<=bytes.size()-at) {
+                    const auto payload=std::span(bytes).subspan(at,size);
+                    if (campaign::prefix(payload,{'T','B','C','O'})) {
+                        // RPCN authenticates the sender member. Only this room's
+                        // owner can publish a result for the negotiated mission.
+                        if (!selected->host && notice.result.member==room.owner && outcome_epoch==selected->epoch)
+                            campaign_outcomes.accept(campaign::decode_outcome(payload));
+                        continue; // Never expose internal envelopes to the title.
+                    }
+                    if (campaign::prefix(payload,{'T','B','C','B'})) {
+                        const auto member=notice.result.member;
+                        const bool sender_peer=member && member==room.campaign_peer;
+                        const auto value=campaign::decode_briefing(payload);
+                        // The negotiated guest can request dismissal, but only
+                        // the authenticated room owner releases the start gate.
+                        const bool owner=member==room.owner;
+                        if (briefing_epoch==selected->epoch && sender_peer && member!=room.campaign_local &&
+                            ((selected->host && !owner && value.action!=campaign::BriefingAction::start) ||
+                             (!selected->host && owner && value.action==campaign::BriefingAction::start)))
+                            campaign_briefings.accept(value);
+                        continue;
+                    }
+                }
+            }
             if (selected && selected->room==notice.room && notice.event==0x1101 &&
                 (!notice.result.campaign_valid || notice.result.campaign_members.size()!=1 ||
                  notice.result.campaign_members.front().second!=std::optional(selected->selected))) {
@@ -644,8 +730,13 @@ bool pump_matching() {
                 tb_show_network_toast("CAMPAIGN CLIENT IS INCOMPATIBLE","ASK BOTH PLAYERS TO UPDATE");
             }
             if (selected && selected->room==notice.room && notice.result.member!=room.owner) {
-                if (notice.event==0x1101) campaign::sessions.peer(selected->epoch,true);
-                else if (notice.event==0x1102) campaign::sessions.peer(selected->epoch,false);
+                if (notice.event==0x1101) {
+                    room.campaign_peer=notice.result.member;
+                    campaign::sessions.peer(selected->epoch,true);
+                } else if (notice.event==0x1102) {
+                    room.campaign_peer=0;
+                    campaign::sessions.peer(selected->epoch,false);
+                }
             }
             const bool owner_left=notice.event==0x1102 && notice.result.member==room.owner;
             if (owner_left && !(room.room_flags & room_owner_auto_grant)) {
@@ -695,6 +786,72 @@ bool pump_matching() {
         return !cellSysutilQueueGuestCallbackArgs(call.opd,call.args.data());
     });
     return std::exchange(room_exited,false);
+}
+
+void campaign_begin_round(uint32_t round,uint8_t chapter,uint8_t mission) {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;
+    if (!selected || !selected->room || !selected->peer_present || !round || chapter>=10 || mission>=5) return;
+    campaign_outcomes.begin({selected->selected.session,round,0,chapter,mission});
+    outcome_epoch=selected->epoch;
+    if (briefing_epoch!=selected->epoch) reset_briefing(selected->epoch,selected->selected.session);
+    campaign_briefings.begin({selected->selected.session,round,chapter,mission,campaign::BriefingAction::ready});
+    pending_briefings.clear();briefing_ready_sent=briefing_dismiss_sent=briefing_start_sent=briefing_failed=false;
+}
+
+bool campaign_briefing_ready(bool confirmed) {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    if (!selected || selected->epoch!=briefing_epoch || !selected->room || !selected->peer_present || briefing_failed) return false;
+    if (campaign_briefings.started()) return true;
+    if (confirmed) campaign_briefings.confirm();
+    auto value=campaign_briefings.current();
+    if (!value) return false;
+    const auto ctx=std::find_if(contexts.begin(),contexts.end(),[&](const auto& entry) {
+        return entry.second.room==selected->room && entry.second.started;
+    });
+    if (ctx==contexts.end()) return false;
+    const auto send=[&](campaign::BriefingAction action) {
+        value->action=action;
+        const auto packet=frame_protobuf(ctx->second.communication_id,
+            campaign_outcome_request(selected->room,campaign::encode_briefing(*value)));
+        const auto deadline=std::chrono::steady_clock::now()+5s;
+        pending_briefings.push_back({action,submit(Request::send_room_message,packet,who.generation,deadline),deadline});
+    };
+    if (selected->host) {
+        if (!briefing_start_sent && campaign_briefings.can_start()) {
+            send(campaign::BriefingAction::start);briefing_start_sent=true;
+        }
+    } else if (confirmed && !briefing_dismiss_sent) {
+        send(campaign::BriefingAction::dismiss);briefing_dismiss_sent=briefing_ready_sent=true;
+    } else if (!briefing_ready_sent) {
+        send(campaign::BriefingAction::ready);briefing_ready_sent=true;
+    }
+    return false;
+}
+
+bool campaign_final_time(uint32_t& remaining_bits) {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    if (!selected || selected->epoch!=outcome_epoch || !selected->room || !selected->peer_present) return false;
+    if (const auto result=campaign_outcomes.result()) {remaining_bits=result->remaining;return true;}
+    if (!selected->host || pending_outcome || !campaign::valid_time(remaining_bits)) return false;
+    const auto current=campaign_outcomes.current();
+    if (!current) return false;
+    const auto ctx=std::find_if(contexts.begin(),contexts.end(),[&](const auto& entry) {
+        return entry.second.room==selected->room && entry.second.started;
+    });
+    if (ctx==contexts.end()) return false;
+    auto value=*current;value.remaining=remaining_bits;
+    const auto packet=frame_protobuf(ctx->second.communication_id,
+        campaign_outcome_request(selected->room,campaign::encode_outcome(value)));
+    const auto deadline=std::chrono::steady_clock::now()+5s;
+    pending_outcome.emplace(value,submit(Request::send_room_message,packet,who.generation,deadline),deadline);
+    return false;
 }
 
 bool select_campaign(uint8_t chapter,uint8_t mission) {

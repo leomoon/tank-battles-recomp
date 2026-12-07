@@ -435,6 +435,14 @@ void copy_presence(Image& image,uint32_t at,const Fields& fields) {
 
 }
 
+Bytes campaign_outcome_request(uint64_t room,std::span<const unsigned char> payload) {
+    if (!room || payload.size()!=24) throw std::runtime_error("Invalid Campaign outcome request");
+    Bytes body;
+    number(body,1,room);wrapper(body,2,1); // Existing broadcast cast.
+    data(body,4,Bytes(payload.begin(),payload.end()));wrapper(body,5,0);
+    return body;
+}
+
 Bytes frame_protobuf(Bytes communication_id, const Bytes& body) {
     for (unsigned i=0;i<4;++i)
         communication_id.push_back(static_cast<unsigned char>(body.size()>>(i*8)));

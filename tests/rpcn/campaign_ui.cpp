@@ -1,4 +1,5 @@
 #include "ppu_recomp.h"
+#include "fps_overlay.h"
 #include "rpcn/campaign_ui_bridge.h"
 #include "rpcn/matching_data.h"
 #include <array>
@@ -6,8 +7,12 @@
 #include <cstring>
 
 static std::array<uint8_t,0xb00000> memory;
-static unsigned creates=0,transitions=0,toasts=0,leaves=0;
+static unsigned creates=0,transitions=0,toasts=0,leaves=0,readiness=0,deletes=0;
+static unsigned starts=0,pad_deletes=0,owner_status=0,next_matching=0;
 static bool online=true;
+static bool outcome_ready=false;
+static bool briefing_ready=false,briefing_confirmed=false;
+static unsigned begun_round=0;
 extern "C" {
 uint8_t vm_read8(uint64_t a) {return memory.at(a);}
 uint16_t vm_read16(uint64_t a) {return (vm_read8(a)<<8)|vm_read8(a+1);}
@@ -16,25 +21,53 @@ void vm_write8(uint64_t a,uint8_t v) {memory.at(a)=v;}
 void vm_write16(uint64_t a,uint16_t v) {vm_write8(a,v>>8);vm_write8(a+1,v);}
 void vm_write32(uint64_t a,uint32_t v) {vm_write16(a,v>>16);vm_write16(a+2,v);}
 PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*)=nullptr;
-void ps3_indirect_call(ppu_context* c) {assert(c->ctr==0x1234 && c->gpr[3]==0x8000 && c->gpr[4]==0x9000);++transitions;}
+void ps3_indirect_call(ppu_context* c) {
+    if (c->ctr==0x6789) {assert(c->gpr[3]==0xd000);++pad_deletes;return;}
+    if (c->ctr==0x5678) {assert(c->gpr[3]==0x9000);++deletes;return;}
+    assert(c->ctr==0x1234 && c->gpr[3]==0x8000 && c->gpr[4]==0x9000);++transitions;
+}
 int tb_campaign_level_event(ppu_context*);
 int tb_campaign_join_level(ppu_context*);
 void tb_campaign_level_label(ppu_context*);
+void tb_campaign_create_join_menu(ppu_context*);
+void tb_campaign_match_enter(ppu_context*);
+void tb_campaign_start_or_solo(ppu_context*);
+void tb_campaign_widget_destroy(ppu_context*);
+void tb_campaign_controller_update(ppu_context*);
+void tb_campaign_round_enter(ppu_context*);
+int tb_campaign_finish_ready(ppu_context*);
+int tb_campaign_briefing_ready(ppu_context*,int);
 }
 namespace tb::rpcn {
 bool guest_range(uint64_t a,uint64_t n) {return a>=0x1000 && a<=memory.size() && n<=memory.size()-a;}
 Relationships relationships() {Relationships who;who.endpoint="server";who.npid="Guest";who.generation=1;return who;}
 bool select_campaign(uint8_t chapter,uint8_t mission) {assert(chapter==1 && mission==2);return online;}
+void campaign_begin_round(uint32_t round,uint8_t chapter,uint8_t mission) {begun_round=round;assert(chapter==1 && mission==2);}
+bool campaign_final_time(uint32_t& bits) {if(!outcome_ready)return false;bits=0x422c0000;return true;}
+bool campaign_briefing_ready(bool confirmed) {briefing_confirmed|=confirmed;return briefing_ready;}
 }
 void func_000DCE84(ppu_context*) {assert(false);}
+void func_000C4F50(ppu_context* c) {vm_write32(0x9064,0xaae108);vm_write32(0x9000,0x9300);vm_write32(0x9304,0x9400);vm_write32(0x9400,0x5678);c->gpr[3]=0x9000;}
+void func_000C6B1C(ppu_context* c) {c->gpr[3]=0x5000;}
+void func_000DE4C0(ppu_context* c) {assert(c->gpr[3]==0xa100 && c->gpr[5]==1);++readiness;if(next_matching)vm_write32(0xa3bc,next_matching);vm_write8(0x1464,0);vm_write8(0x20a0,0);}
+void func_000DD370(ppu_context* c) {assert(c->gpr[3]==0xa100);++starts;vm_write32(0xa3bc,2);}
+void func_000D5F34(ppu_context* c) {c->gpr[3]=0x9000;}
 void func_001694C8(ppu_context* c) {c->gpr[3]=0xa000;}
 void func_00169284(ppu_context* c) {assert(c->gpr[3]==0xa000 && c->gpr[4]<=1);}
 void func_00154508(ppu_context* c) {c->gpr[3]=0xb000;}
+void func_001AF47C(ppu_context* c) {assert(c->gpr[3]==0xb000);c->gpr[3]=16;}
+void func_00156924(ppu_context* c) {assert(c->gpr[3]==0xb000 && c->gpr[4]==16 && !c->gpr[5]);c->gpr[3]=0;}
+void func_00154150(ppu_context* c) {assert(c->gpr[3]==0xb000 && c->gpr[4]==2);}
+void func_001551EC(ppu_context* c) {assert(c->gpr[3]==0xb000 && c->gpr[4]<2);c->gpr[3]=owner_status;}
+void func_00034EDC(ppu_context* c) {assert(c->gpr[3]==0x2000+0x152c);}
+void func_0001F2E4(ppu_context* c) {c->gpr[3]=0x2000+0x152c;}
+void func_00033AB0(ppu_context* c) {c->gpr[3]=0xf000;}
 void func_001536A0(ppu_context* c) {assert(c->gpr[3]==0xb000);++leaves;}
 void func_000B4CB0(ppu_context* c) {assert(c->gpr[3]==0);++creates;c->gpr[3]=0x9000;}
 void func_0001A1EC(ppu_context* c) {assert(c->gpr[3]==0x1000);c->gpr[3]=0x8000;}
 void func_0014B1D4(ppu_context* c) {c->gpr[3]=vm_read32(c->gpr[3]+0x2bc);}
 void tb_show_network_toast(const char*,const char*) {++toasts;}
+bool tb_panel_visible(InvitePicker) {return false;}
 
 static void widget(uint32_t a,const char* name) {
     const auto length=std::strlen(name);
@@ -52,6 +85,8 @@ static void child(uint32_t parent,uint32_t value) {
 int main() {
     using tb::rpcn::campaign::claim_ui_shortcut;
     assert(!claim_ui_shortcut());
+    ppu_context solo{};tb_campaign_start_or_solo(&solo);assert(solo.gpr[3]==0x9000);
+    assert(!tb_campaign_briefing_ready(&solo,0) && tb_campaign_briefing_ready(&solo,1));
     vm_write32(0xaf1b38,0x1000);vm_write32(0x1020,0x2000);vm_write32(0x1028,1);
     vm_write32(0x2000+0xfb8+0x520,1);vm_write32(0x20a4,0x4000);
     widget(0x4000,"menustack");widget(0x5000,"localmultiplayermap");
@@ -84,11 +119,48 @@ int main() {
     assert(tb_campaign_join_level(&ctx));
     assert(vm_read32(0x1028)==1 && vm_read32(0x102c)==1 && vm_read32(0x1030)==2);
     assert(campaign::capture_guest_level_input());
+    vm_write32(0xc000,0xa76ac8);vm_write32(0xc030,0);vm_write32(0xc074,0xd000);
+    vm_write32(0xd000,0xa76af8);vm_write32(0xa76afc,0xe000);vm_write32(0xe000,0x6789);
+    auto controller=ctx;controller.gpr[3]=0xc000;
+    tb_campaign_controller_update(&controller);assert(vm_read32(0xc074)==0xd000 && !pad_deletes);
+    owner_status=2;tb_campaign_controller_update(&controller);assert(vm_read32(0xc074)==0xd000);
+    owner_status=1;tb_campaign_controller_update(&controller);
+    assert(!vm_read32(0xc074) && pad_deletes==1 && controller.gpr[3]==0xc000);
+    tb_campaign_controller_update(&controller);assert(pad_deletes==1);
+    vm_write32(0xc074,0xd000);vm_write32(0xd000,0xa773d8);
+    tb_campaign_controller_update(&controller);assert(vm_read32(0xc074)==0xd000); // Preserve AI.
+    vm_write32(0xd000,0xa76af8);vm_write32(0xc030,4);
+    tb_campaign_controller_update(&controller);assert(vm_read32(0xc074)==0xd000); // Human slots only.
+    tb_campaign_start_or_solo(&ctx);assert(ctx.gpr[3]==0); // Guest cannot enter independently.
+    tb_campaign_create_join_menu(&ctx);assert(ctx.gpr[3]==0x5000);
+    widget(0xa100,"matching");vm_write32(0xa100,0xa77e18);child(0x9000,0xa100);
+    vm_write32(0x4110,0x4120);vm_write32(0x4120,0x4100);vm_write32(0x4128,0x9000);
+    ctx.gpr[3]=0x5000;ctx.gpr[4]=0x5000;ctx.gpr[5]=1;
+    vm_write8(0x1464,1);
+    vm_write8(0x20a0,1);
+    assert(!tb_campaign_level_event(&ctx) && readiness==1 && !vm_read8(0x1464));
+    assert(vm_read8(0x20a0)==1); // Preserve an in-flight native confirm transition.
+    vm_write8(0x20a0,0);
+    ctx.gpr[3]=0x6000;tb_campaign_widget_destroy(&ctx);assert(deletes==0);
+    ctx.gpr[3]=0x5000;tb_campaign_widget_destroy(&ctx);assert(deletes==1);
+    tb_campaign_widget_destroy(&ctx);assert(deletes==1);
+    assert(!tb_campaign_level_event(&ctx) && readiness==1); // Destruction retires private protocol controls.
+    tb_campaign_match_enter(&ctx);
+    assert(vm_read32(0x2000+0xfb8+0x520)==2);
+    tb_campaign_round_enter(&ctx);assert(begun_round==1);
+    assert(!tb_campaign_briefing_ready(&ctx,0) && !briefing_confirmed);
+    assert(!tb_campaign_briefing_ready(&ctx,1) && briefing_confirmed);
+    briefing_ready=true;assert(tb_campaign_briefing_ready(&ctx,0));
+    assert(!tb_campaign_finish_ready(&ctx));
+    outcome_ready=true;assert(tb_campaign_finish_ready(&ctx) && vm_read32(0xf004)==0x422c0000);
+    tb_campaign_round_enter(&ctx);assert(begun_round==2);
+    outcome_ready=false;assert(!tb_campaign_finish_ready(&ctx));
+    vm_write32(0x2000+0xfb8+0x520,1);
     assert(!claim_ui_shortcut()); // Guests use Friends, not another host invitation.
     ctx.gpr[3]=1;tb_campaign_level_label(&ctx);assert(ctx.gpr[3]==0);
-    vm_write32(0x2000+0xfb8+0x520,2);
+    vm_write32(0x2000+0xfb8+0x520,2);vm_write8(0x5078,0);
     assert(!campaign::capture_guest_level_input()); // Gameplay inputs stay available.
-    campaign::sessions.clear();
+    vm_write8(0x5078,1);campaign::sessions.clear();
     assert(!tb_campaign_join_level(&ctx));
     ctx.gpr[3]=1;tb_campaign_level_label(&ctx);assert(ctx.gpr[3]==1);
     vm_write32(0x2000+0xfb8+0x520,1);
@@ -103,12 +175,28 @@ int main() {
     assert(campaign::sessions.begin(chosen,"server","Guest",1,0,true));
     host=campaign::sessions.snapshot("server","Guest",1);
     assert(campaign::sessions.bind(host->epoch,21,chosen));
+    ctx.gpr[3]=0x5000;tb_campaign_match_enter(&ctx);
+    assert(vm_read32(0x2000+0xfb8+0x520)==1); // No second human before a peer is present.
     campaign::sessions.peer(host->epoch,true);
     campaign::invitation_failed();ctx.gpr[3]=0x5000;
     assert(!tb_campaign_level_event(&ctx) && leaves==before_cancel+1); // Keep a joined peer.
     campaign::sessions.peer(host->epoch+1,false);
     assert(campaign::sessions.snapshot("server","Guest",1)->peer_present);
+    ctx.gpr[3]=0x5000;tb_campaign_create_join_menu(&ctx);
+    ctx.gpr[3]=0x5000;tb_campaign_start_or_solo(&ctx);assert(ctx.gpr[3]==0);
+    assert(campaign::capture_guest_level_input()); // Freeze host selection during start.
+    ctx.gpr[3]=0x5000;ctx.gpr[5]=1;assert(!tb_campaign_level_event(&ctx) && starts==1);
+    next_matching=5;
+    ctx.gpr[3]=0x5000;assert(tb_campaign_level_event(&ctx));
+    assert(vm_read32(0x2000+0xfb8+0x520)==2 && !campaign::capture_guest_level_input());
+    const auto started_transitions=transitions;
+    ctx.gpr[3]=0x5000;assert(!tb_campaign_level_event(&ctx) && transitions==started_transitions);
+    assert(vm_read32(0x2000+0xfb8+0x520)==2); // Old selector updates cannot reset gameplay.
+    tb_campaign_widget_destroy(&ctx);
     campaign::sessions.clear();
+    assert(!tb_campaign_finish_ready(&ctx)); // Lost Campaign cannot apply solo rewards.
+    tb_campaign_round_enter(&ctx);
+    assert(tb_campaign_finish_ready(&ctx)); // A newly entered solo round is unaffected.
     // A malformed child cycle must terminate and refuse to claim the shortcut.
     vm_write32(0x4100+16,0x4100+16);
     assert(!claim_ui_shortcut());

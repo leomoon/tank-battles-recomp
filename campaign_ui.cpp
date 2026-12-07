@@ -12,6 +12,7 @@
 #include <vector>
 
 extern "C" void ps3_indirect_call(ppu_context*);
+extern "C" void tb_campaign_release_waiting(ppu_context*);
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 
 extern void func_000B4CB0(ppu_context*);
@@ -22,12 +23,31 @@ extern void func_0014B1D4(ppu_context*);
 extern void func_000DCE84(ppu_context*);
 extern void func_00154508(ppu_context*);
 extern void func_001536A0(ppu_context*);
+extern void func_00154150(ppu_context*);
+extern void func_001AF47C(ppu_context*);
+extern void func_00156924(ppu_context*);
+extern void func_000C4F50(ppu_context*);
+extern void func_000C6B1C(ppu_context*);
+extern void func_000DE4C0(ppu_context*);
+extern void func_000D5F34(ppu_context*);
+extern void func_000DD370(ppu_context*);
 
 namespace {
 using namespace tb::rpcn;
 constexpr uint32_t application=0xaf1b38,level_callback=0xaae228;
 uint32_t pending_menu=0;
-uint64_t invite_epoch=0,entered_guest_epoch=0,cancel_epoch=0;
+uint64_t invite_epoch=0,entered_guest_epoch=0,cancel_epoch=0,waiting_epoch=0;
+uint32_t waiting_menu=0,waiting_level=0;
+bool campaign_started=false;
+bool host_start=false;
+bool starting=false;
+std::chrono::steady_clock::time_point start_deadline;
+uint32_t last_matching_state=~0u;
+void drain(ppu_context& ctx) {
+    while (g_trampoline_fn) {
+        const auto next=g_trampoline_fn;g_trampoline_fn=nullptr;next(&ctx);
+    }
+}
 std::optional<campaign::Selection> selection() {
     const auto who=relationships();
     return campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
@@ -83,10 +103,11 @@ uint32_t find(uint32_t widget,const char* name) {
     return find_bounded(widget,name,budget);
 }
 uint32_t active_level() {
+    if (campaign_started && selection()) return 0;
     const auto a=app();
     if (!a || vm_read32(a+0x28)!=1) return 0;
     const auto scene=vm_read32(a+0x20);
-    if (!guest_range(scene,0x14dc) || vm_read32(scene+0xfb8+0x520)!=1) return 0;
+    if (!guest_range(scene,0x14dc) || (vm_read32(scene+0xfb8+0x520)!=1 && !selection())) return 0;
     const auto root=vm_read32(scene+0xa4);
     const auto level=find(root,"localmultiplayermap");
     return level && vm_read32(level+0x64)==level_callback?level:0;
@@ -105,7 +126,7 @@ bool request_invite() {
 bool guest_level_input() {
     if (!active_level()) return false;
     const auto current=selection();
-    return current && !current->host && current->room;
+    return current && current->room && (!current->host || starting);
 }
 void invitation_failed() {
     const auto current=selection();
@@ -121,6 +142,69 @@ struct Register {
 }
 
 extern "C" int tb_campaign_level_event(ppu_context* ctx) {
+    if (campaign_started && selection()) return 0;
+    if (active_level()==ctx->gpr[3] && selection()) {
+        const auto scene=vm_read32(app()+0x20);
+        vm_write32(scene+0xfb8+0x520,1);
+    }
+    if (waiting_menu && !campaign_started && ctx->gpr[5]==1 && active_level()==ctx->gpr[3]) {
+        const auto current=selection();
+        if (!current || current->epoch!=waiting_epoch) tb_campaign_release_waiting(ctx);
+        else {
+            const auto a=app();
+            if (ctx->gpr[3]!=waiting_level || !guest_range(waiting_menu,0x80) || vm_read32(waiting_menu+0x64)!=0) {
+                waiting_menu=0;return 0;
+            }
+            // The matching widget owns the existing setup/start protocol. Its
+            // update normally stops when a different menu is on top. Keep only
+            // that protocol running beneath the visible Campaign selector.
+            uint32_t matching=0;
+            for (auto child:children(waiting_menu)) if (named(child,"matching")) {matching=child;break;}
+            if (matching && guest_range(matching,0x590) && vm_read32(matching)==0xa77e18) {
+                const auto scene=vm_read32(a+0x20);
+                const auto transition=vm_read8(scene+0xa0);
+                auto guest=*ctx;func_00154508(&guest);guest.gpr[4]=2;func_00154150(&guest);drain(guest);
+                guest=*ctx;guest.gpr[3]=matching;
+                const auto delta_bits=vm_read32(0xae9df0);
+                float delta;std::memcpy(&delta,&delta_bits,sizeof delta);
+                guest.fpr[1]=delta;
+                func_000DE4C0(&guest);drain(guest);
+                // The private Battle protocol owns a separate countdown UI.
+                // Preserve the visible selector's in-flight menu transition.
+                vm_write8(a+0x464,0);
+                vm_write8(scene+0xa0,transition);
+                const auto state=vm_read32(matching+0x2bc);
+                if (state!=last_matching_state) {last_matching_state=state;trace("readiness",state,current->host);}
+                guest=*ctx;func_00154508(&guest);guest.gpr[4]=2;func_00154150(&guest);drain(guest);
+                if (current->host && host_start && current->peer_present) {
+                    guest=*ctx;guest.gpr[3]=matching;
+                    func_000DD370(&guest);drain(guest);
+                    trace("start-request-result",guest.gpr[3]);
+                    host_start=false;
+                }
+                if (starting && std::chrono::steady_clock::now()>=start_deadline && state!=5) {
+                    starting=false;host_start=false;
+                    tb_show_network_toast("CAMPAIGN START TIMED OUT","TRY AGAIN OR LEAVE THE SESSION");
+                }
+                if (state==5 && current->peer_present) {
+                    vm_write32(vm_read32(a+0x20)+0xfb8+0x520,2);
+                    guest=*ctx;guest.gpr[3]=waiting_menu;
+                    func_000D5F34(&guest);drain(guest);
+                    const auto next_menu=guest.gpr[3];
+                    guest.gpr[3]=a;func_0001A1EC(&guest);drain(guest);
+                    const auto manager=guest.gpr[3];
+                    const auto opd=vm_read32(vm_read32(manager)+0x18);
+                    guest.gpr[4]=next_menu;guest.gpr[3]=manager;
+                    guest.ctr=vm_read32(opd);guest.gpr[2]=vm_read32(opd+4);
+                    ps3_indirect_call(&guest);drain(guest);
+                    campaign_started=true;starting=false;
+                    trace("start-campaign",current->room);
+                    ctx->gpr[3]=0;return 1;
+                }
+            }
+            if (active_level()!=ctx->gpr[3]) {ctx->gpr[3]=0;return 1;}
+        }
+    }
     if (ctx->gpr[5]!=1) return 0;
     if (cancel_epoch && active_level()==ctx->gpr[3]) {
         const auto epoch=cancel_epoch;cancel_epoch=0;
@@ -191,6 +275,31 @@ extern "C" int tb_campaign_level_event(ppu_context* ctx) {
     return 1;
 }
 
+extern "C" void tb_campaign_start_or_solo(ppu_context* ctx) {
+    const auto current=selection();
+    if (!current) {func_000D5F34(ctx);drain(*ctx);return;}
+    if (starting) {ctx->gpr[3]=0;return;}
+    if (!current->host || !current->peer_present || !waiting_menu || waiting_epoch!=current->epoch) {
+        tb_show_network_toast("WAITING FOR CAMPAIGN PARTNER","WAIT FOR YOUR FRIEND TO JOIN");
+        ctx->gpr[3]=0;return;
+    }
+    const auto level=active_level();
+    const auto chapters=find(level,"Chapters"),missions=find(level,"levellist");
+    if (chapters && missions) {
+        auto guest=*ctx;guest.gpr[3]=chapters;func_0014B1D4(&guest);
+        const auto chapter=guest.gpr[3];guest.gpr[3]=missions;func_0014B1D4(&guest);
+        if (chapter<10 && guest.gpr[3]<5) {
+            vm_write32(app()+0x2c,chapter);vm_write32(app()+0x30,guest.gpr[3]);
+            host_start=true;starting=true;
+            start_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+            trace("host-start-request",chapter,guest.gpr[3]);
+        }
+    }
+    // The original menu stack ignores a null constructor result. Retain the
+    // Campaign selector while the existing start/readiness exchange completes.
+    ctx->gpr[3]=0;
+}
+
 extern "C" void tb_campaign_level_enter(ppu_context*) {
     const auto current=selection();
     const auto a=app();
@@ -222,4 +331,67 @@ extern "C" int tb_campaign_join_level(ppu_context* ctx) {
     tb_show_network_toast("CAMPAIGN CO-OP","WAITING FOR HOST TO START");
     trace("guest-level",current->room,current->epoch);
     return 1;
+}
+
+extern "C" void tb_campaign_release_waiting(ppu_context* ctx) {
+    const auto lobby=waiting_menu;
+    waiting_menu=0;waiting_level=0;waiting_epoch=0;starting=false;host_start=false;
+    if (!guest_range(lobby,0x80)) return;
+    const auto vtable=vm_read32(lobby);
+    if (!guest_range(vtable,8)) return;
+    const auto opd=vm_read32(vtable+4);
+    if (!guest_range(opd,8)) return;
+    auto guest=*ctx;guest.gpr[3]=lobby;
+    guest.ctr=vm_read32(opd);guest.gpr[2]=vm_read32(opd+4);
+    ps3_indirect_call(&guest);drain(guest);
+}
+extern "C" void tb_campaign_widget_destroy(ppu_context* ctx) {
+    if (waiting_level && ctx->gpr[3]==waiting_level) tb_campaign_release_waiting(ctx);
+}
+
+extern "C" void tb_campaign_create_join_menu(ppu_context* ctx) {
+    const auto current=selection();
+    tb_campaign_release_waiting(ctx);
+    waiting_epoch=0;host_start=false;campaign_started=false;last_matching_state=~0u;
+    auto guest=*ctx;
+    uint32_t lobby=0;
+    if (current && current->room) {
+        func_000C4F50(&guest);drain(guest);
+        if (guest_range(guest.gpr[3],0x80) && vm_read32(guest.gpr[3]+0x64)==0xaae108)
+            lobby=guest.gpr[3];
+    }
+    if (current && current->room) {
+        guest=*ctx;func_00154508(&guest);drain(guest);
+        const auto engine=guest.gpr[3];
+        guest.gpr[4]=2;func_00154150(&guest);drain(guest);
+        guest.gpr[3]=engine;func_001AF47C(&guest);drain(guest);
+        const auto local_member=guest.gpr[3];
+        if (local_member && local_member<=0xffff) {
+            guest.gpr[3]=engine;guest.gpr[4]=local_member;guest.gpr[5]=0;
+            func_00156924(&guest);drain(guest);
+            trace("bind-local-player",local_member,guest.gpr[3]);
+            trace("local-registry",vm_read32(engine+0x28),vm_read32(engine+0x60));
+        }
+    }
+    guest=*ctx;func_000C6B1C(&guest);drain(guest);
+    const auto level=guest.gpr[3];
+    if (lobby && guest_range(level,0x80)) {
+        // Keep protocol controls outside the GUI update/render/input tree.
+        // The selector destructor below owns their original native deletion.
+        vm_write32(lobby+0x64,0); // Protocol/roster updates only, no menu callback.
+        waiting_menu=lobby;waiting_level=level;waiting_epoch=current->epoch;
+    }
+    if (current && current->room) {
+        const auto a=app(),scene=a?vm_read32(a+0x20):0;
+        if (guest_range(scene,0x14dc)) {
+            vm_write32(scene+0xfb8+0x520,1);
+            vm_write8(scene+0xa0,0);vm_write8(a+0x464,0);
+        }
+    }
+    ctx->gpr[3]=level;
+}
+
+extern "C" int tb_campaign_has_room() {
+    const auto current=selection();
+    return current && current->room;
 }

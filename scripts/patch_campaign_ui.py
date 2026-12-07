@@ -18,6 +18,7 @@ JOIN_HOOK = ('        ctx->lr = 0x000B4C50;\n'
              '        if (tb_campaign_join_level(ctx)) func_000C6B1C(ctx);\n'
              '        else func_000C4F50(ctx);\n'
              '        DRAIN_TRAMPOLINE(ctx);\n')
+GAMEPLAY_JOIN_HOOK = JOIN_HOOK.replace('func_000C6B1C(ctx)', 'tb_campaign_create_join_menu(ctx)')
 
 
 def patch_campaign_ui(directory):
@@ -58,7 +59,7 @@ def patch_campaign_ui(directory):
         raise ValueError('Missing or ambiguous Campaign join-menu function')
     path = joins[0]
     source = edits[path]
-    if JOIN_HOOK not in source:
+    if JOIN_HOOK not in source and GAMEPLAY_JOIN_HOOK not in source:
         if source.count(JOIN) != 1 or JOIN_DECLARATION in source:
             raise ValueError('Unexpected Campaign join-menu layout')
         source = source.replace(JOIN, JOIN_HOOK, 1)

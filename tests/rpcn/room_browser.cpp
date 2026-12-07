@@ -4,11 +4,13 @@
 #include "fps_overlay.h"
 #include "rpcn/matching.h"
 #include "rpcn/matching_data.h"
+#include "rpcn/campaign_outcome.h"
 #include <array>
 #include <cassert>
 #include <cstring>
 #include <map>
 #include <thread>
+#include <utility>
 
 using namespace tb::rpcn;
 using Callback=std::array<uint64_t,8>;
@@ -24,6 +26,7 @@ static bool panel=false, online=true;
 static InvitePicker panel_kind;
 static std::vector<std::string> labels;
 static std::string toast;
+static std::vector<Notification> notifications;
 
 extern "C" {
 uint32_t ppu_vm_size=memory.size();
@@ -54,7 +57,7 @@ Relationships relationships(){Relationships r;if(online){r.endpoint="fixture";r.
 void register_signaling(){}
 void reset_signaling(){}
 void pump_signaling(){}
-std::vector<Notification> take_notifications(){return {};}
+std::vector<Notification> take_notifications(){return std::exchange(notifications,{});}
 std::future<Reply> submit(Request command,Bytes packet){
     submitted.push_back(command);
     response=std::promise<Reply>();
@@ -105,6 +108,22 @@ static Reply campaign_reply(const campaign::Mission& mission,uint64_t room_id,bo
     wrapper.clear();number(wrapper,1,0x58);data(attribute,1,wrapper);
     data(attribute,2,campaign::encode(mission));data(payload,3,attribute);data(internal,11,payload);
     payload.clear();data(payload,1,internal);reply=frame_protobuf({},payload);reply.insert(reply.begin(),0);return {reply};
+}
+static void notify_campaign(uint64_t room_id,uint16_t sender,const Bytes& payload) {
+    Bytes message;number(message,1,1);Bytes cast;number(cast,1,1);data(message,2,cast);
+    data(message,5,payload);
+    auto wire=frame_protobuf({},message);
+    for (unsigned i=0;i<2;++i) wire.insert(wire.begin(),static_cast<unsigned char>(sender>>(8*(1-i))));
+    for (unsigned i=0;i<8;++i) wire.insert(wire.begin()+i,static_cast<unsigned char>(room_id>>(8*i)));
+    notifications.push_back({9,std::move(wire)});pump_matching();
+}
+static void notify_campaign_join(uint64_t room_id,const campaign::Mission& mission) {
+    Bytes row,user,attribute,id,record,update,joined;
+    data(user,1,Bytes{'G','u','e','s','t'});data(row,1,user);number(row,3,17);
+    number(id,1,0x59);data(attribute,1,id);data(attribute,2,campaign::wrap_member(mission,{}));
+    data(record,2,attribute);data(row,8,record);
+    data(update,1,row);number(joined,1,room_id);data(joined,2,update);
+    notifications.push_back({0,frame_protobuf({},joined)});pump_matching();
 }
 static Reply search_result(std::initializer_list<Bytes> rooms){
     Bytes body;
@@ -187,6 +206,38 @@ int main(){
     response.set_value(campaign_reply(campaign_host->selected,900,true));pump_matching();
     assert(callbacks.size()==1 && !callbacks.back()[4]);
     assert(campaign::sessions.snapshot("fixture","BrowserPlayer",1)->room==900);
+    notify_campaign_join(900,campaign_host->selected);
+    // The guest's dismiss request can precede host RoundEnter, but not skip
+    // another mission, come from a stranger or grant itself start authority.
+    using Action=campaign::BriefingAction;
+    campaign::Briefing guest_ready{campaign_host->selected.session,1,1,0,Action::dismiss};
+    notify_campaign(900,17,campaign::encode_briefing(guest_ready));
+    campaign_begin_round(1,1,0);
+    const auto before_start=submitted.size();
+    assert(!campaign_briefing_ready(false) && submitted.size()==before_start+1);
+    assert(!campaign_briefing_ready(false) && submitted.size()==before_start+1);
+    response.set_value({{0}});pump_matching();assert(campaign_briefing_ready(false));
+    // A fresh round cannot inherit a previous dismiss; host confirm waits for
+    // the exact negotiated peer to reach briefing before releasing either.
+    campaign_begin_round(2,1,0);
+    assert(!campaign_briefing_ready(true));
+    guest_ready.round=2;guest_ready.action=Action::start;
+    notify_campaign(900,17,campaign::encode_briefing(guest_ready));
+    assert(!campaign_briefing_ready(false) && submitted.size()==before_start+1);
+    guest_ready.action=Action::ready;
+    notify_campaign(900,18,campaign::encode_briefing(guest_ready));
+    assert(!campaign_briefing_ready(false) && submitted.size()==before_start+1);
+    notify_campaign(900,17,campaign::encode_briefing(guest_ready));
+    assert(!campaign_briefing_ready(false) && submitted.size()==before_start+2);
+    response.set_value({{0}});pump_matching();assert(campaign_briefing_ready(false));
+    uint32_t timer=0x422c0000;
+    assert(!campaign_final_time(timer) && submitted.back()==Request::send_room_message);
+    const auto outcome_request_count=submitted.size();
+    assert(!campaign_final_time(timer) && submitted.size()==outcome_request_count);
+    response.set_value({{0}});pump_matching();
+    timer=0;assert(campaign_final_time(timer) && timer==0x422c0000);
+    campaign_begin_round(2,1,0);
+    assert(!campaign_final_time(timer));response.set_value({{0}});pump_matching();
     campaign::sessions.clear();
     // The invitation deadline limits establishment, not an already bound room.
     // Place it close to expiry without making the fixture wait two minutes.
@@ -226,6 +277,40 @@ int main(){
     response.set_value(campaign_reply({1,0,43},903,false));pump_matching();
     assert(callbacks.empty() && submitted.back()==Request::leave_room);
     assert(campaign::sessions.snapshot("fixture","BrowserPlayer",1)->expected_room==904);
+    campaign::sessions.clear();
+    // Only the room owner may supply an outcome, bound to session and round.
+    assert(campaign::sessions.begin({1,0,45},"fixture","BrowserPlayer",1,905,false));
+    vm_write64(request,905);callbacks.clear();
+    assert(!call("sceNpMatching2JoinRoom",{context,request,options,out}));
+    response.set_value(campaign_reply({1,0,45},905,false));pump_matching();
+    campaign_begin_round(1,1,0);
+    assert(!campaign_briefing_ready(false));response.set_value({{0}});pump_matching();
+    // Only host start closes the guest's briefing, even after local confirm.
+    assert(!campaign_briefing_ready(true));response.set_value({{0}});pump_matching();
+    campaign::Briefing start_briefing{45,1,1,0,Action::start};
+    notify_campaign(905,17,campaign::encode_briefing(start_briefing));assert(!campaign_briefing_ready(false));
+    auto bad_briefing=start_briefing;bad_briefing.session=44;
+    notify_campaign(905,16,campaign::encode_briefing(bad_briefing));assert(!campaign_briefing_ready(false));
+    bad_briefing=start_briefing;bad_briefing.mission=1;
+    notify_campaign(905,16,campaign::encode_briefing(bad_briefing));assert(!campaign_briefing_ready(false));
+    bad_briefing=start_briefing;bad_briefing.action=Action::dismiss;
+    notify_campaign(905,16,campaign::encode_briefing(bad_briefing));assert(!campaign_briefing_ready(false));
+    notify_campaign(905,16,campaign::encode_briefing(start_briefing));assert(campaign_briefing_ready(false));
+    const auto notify_outcome=[&](uint64_t room_id,uint16_t sender,campaign::Outcome value) {
+        Bytes message;number(message,1,1);Bytes cast;number(cast,1,1);data(message,2,cast);
+        data(message,5,campaign::encode_outcome(value));
+        auto wire=frame_protobuf({},message);
+        for (unsigned i=0;i<2;++i) wire.insert(wire.begin(),static_cast<unsigned char>(sender>>(8*(1-i))));
+        for (unsigned i=0;i<8;++i) wire.insert(wire.begin()+i,static_cast<unsigned char>(room_id>>(8*i)));
+        notifications.push_back({9,std::move(wire)});pump_matching();
+    };
+    const campaign::Outcome final{45,1,0x422c0000,1,0};
+    notify_outcome(905,17,final);timer=0;assert(!campaign_final_time(timer));
+    auto stale=final;stale.round=2;notify_outcome(905,16,stale);assert(!campaign_final_time(timer));
+    stale=final;stale.session=44;notify_outcome(905,16,stale);assert(!campaign_final_time(timer));
+    notify_outcome(906,16,final);assert(!campaign_final_time(timer));
+    notify_outcome(905,16,final);assert(campaign_final_time(timer) && timer==final.remaining);
+    campaign_begin_round(2,1,0);notify_outcome(905,16,final);assert(!campaign_final_time(timer));
     campaign::sessions.clear();
     search();assert(!call("sceNpMatching2DestroyContext",{context}));pump_matching();
     assert(!panel && callbacks.empty());
