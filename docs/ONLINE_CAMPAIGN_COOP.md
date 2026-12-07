@@ -1,0 +1,85 @@
+# Online Campaign co-op investigation
+
+Online Campaign is under investigation. The released Campaign choices remain solo and two local controllers. The existing online Battle implementation is the starting point; a connected lobby or equal FPS does not establish synchronized Campaign gameplay.
+
+## Title and entry points
+
+The following addresses refer to NPUB30154 with decrypted EBOOT SHA-256 `31c0bba8b4cd6fc90a374b387c76e69c591081c0dc8fc8ee7b82e4fa3594c533` and module TOC `0x00AE26E0`. They describe the locally analyzed title, not a generic PS3 ABI. Generated translations and purchased assets are excluded from version control.
+
+| Component | Confirmed title location | Meaning |
+| --- | --- | --- |
+| Application | Pointer at `0x00AF1B38`; getter `0x0001EFE0` | Scene at application `+0x20`, game mode at `+0x28`, Campaign chapter/mission indices at `+0x2C` / `+0x30`. |
+| Main-menu event handler | `0x000CBE88` | Campaign selection writes mode `1`; Online Battle selection writes mode `0`. |
+| Campaign player selector | Constructor `0x000D45C0`, events `0x000D4E88` | `single` and `coop` choices. Co-op availability checks local input devices 0 and 1 and each device's connected flag at `+0x604`. |
+| Campaign configuration | Getter `0x0001F3A0`, scene `+0xFB8` | Selecting solo/local co-op writes `1` / `2` at configuration `+0x520`. |
+| Input devices | Getter `0x0019F87C`, device lookup `0x0019E4A8` | Device records at manager `+0xE50 + port*0x608`; real pad polling updates their connected state. |
+| Campaign chapter/mission selector | `0x000C6B1C` | Reached after choosing the human-player count. Camouflage selection uses `0x000BF630`. |
+| Match state | Vtable `0x00A77918`; Enter `0x000981F4`, Update `0x000983A0` | Common loading state. Its update selects `StateRound` or `StateRoundOnlineInit`. |
+| Round state | Vtable `0x00A779C0`; Enter `0x0009D704`, Update entry `0x000AAC5C` | Campaign initialization reads mission metadata from scene `+0x1D18`, then resolves chapter/mission data. `0x000AACD0` is an update continuation, not a separate safe entry point. |
+| Online round initialization | Vtable `0x00A779F8`; Enter `0x000ADB34`, Update `0x000AD394` | Existing peer readiness/loading path to retain. |
+| Online session flag | Network object pointer at `0x00AFCDF0`, byte `+8`; getter `0x0001918C` | Separate from the application's Campaign/Battle mode. Changing the menu mode alone does not negotiate a session. |
+| Actor controller binding | `0x0004B6C8`; actor controller pointer at `+0x3A0` | Tests the online-session flag. The online branch binds through the existing player/controller registry and creates an `OnlineController` wrapper around the actor controller. |
+| Controller factory/update | Factory `0x0004AC8C`, vtable `0x00A76AC8`, Update `0x00048F30` | Factory selection includes online and local controller paths. Online update reads the network player registry and, for a locally owned player, resolves the existing input device. |
+
+The online-session flag and game mode being separate makes a reuse experiment possible. It does not prove that the original online actor registry can represent the Campaign enemy roster, objectives, or progression.
+
+## Existing synchronization and investigation gaps
+
+| Area | Existing mechanism to retain | Campaign proof still required |
+| --- | --- | --- |
+| Accounts, rooms, invitations | `rpcn/client.cpp`, `matching.cpp`, `matching_room.cpp`, `basic.cpp`, `basic_wire.cpp` and current Friends UI | Negotiate Campaign mode, selected mission, exactly two humans and compatible clients. |
+| Peer traffic | Existing signaling and `peer_udp.cpp`; native title datagrams | No replacement transport or replication protocol is justified by the entry-gate restriction. |
+| Human input and actor ownership | Original online actor-controller binding and player registry | Bind the two Campaign player actors to different peers, with one local pad per computer. |
+| AI | Existing `OnlineController` can wrap another actor controller; Battle already supports AI | Determine how Campaign enemy actors enter the online registry, which peer drives each AI controller, and whether turret controllers use the same path. |
+| Simulation timing | Original online frame/header handling and current guarded render recovery | Preserve simulation progression and validate equal movement speed; matching completed-frame rates alone are insufficient. See [Online correctness testing](ONLINE_CORRECTNESS_TESTING.md). |
+| RNG | Existing `MSG_RANDOM_SEED` message and `RandomContextLehmer`; online initialization calls `0x0016C9B0` | The traced initialization resets the two RNG contexts through `0x000F322C` with seed `0x670EEA4C`. Preserve this path and verify Campaign scripts do not consume authoritative random state independently. |
+| Projectiles, terrain, pickups and damage | Original Battle simulation and its event stream | Compare actual effects on both peers. Shared classes and identical maps alone do not prove synchronization. |
+| Campaign objectives and outcome | Original Campaign round logic and local co-op results | Identify additional state not carried by Battle, including shared lives, success/failure and mission transitions. |
+| Saving | Original Campaign save path | Host progress ownership, guest save preservation and exactly-once completion remain to be implemented. |
+
+The decrypted first mission contains two player tank placements, one enemy tank and blocks. Across Campaign mission maps, the object classes include `Tank`, `Block`, `Dummy`, `Powerup`, `Turret`, `Mine` and `Zone`. Therefore a successful first-mission experiment must not be generalized to all Campaign missions without checking turret, mine and zone/objective behavior. Campaign tank templates share the normal tank/template format but use distinct enemy behavior parameters.
+
+## Development probe
+
+The disposable probe retains Online Battle room creation, peer connection and the original online-session flag, then switches the common `StateMatch::Enter` boundary to Campaign mode and two human players. Chapter/mission indices default to zero. It is opt-in only in a developer build and modifies no RPCN server configuration or protocol. This deliberately tests the existing machinery before designing additional messages.
+
+`scripts/campaign_coop_probe.py` verifies the EBOOT hash and original match-entry instruction anchors before touching generated sources. Apply is idempotent; restore removes only its delimited insertion and preserves other title patches. Both peers must be manually configured for the same mission. The script is intentionally absent from normal preparation and release workflows, and its injected code is compiled out when `TB_DEVELOPER_DIAGNOSTICS=OFF`.
+
+```sh
+# After normal title preparation/configuration, before the developer build:
+python scripts/campaign_coop_probe.py apply recompiled --elf /path/to/EBOOT.elf
+# To inspect natural pickups, select zero-based chapter 1, mission 0 instead:
+python scripts/campaign_coop_probe.py apply recompiled --elf /path/to/EBOOT.elf --chapter 1
+# Set this only for each disposable test process, then create/join Online Battle:
+TB_CAMPAIGN_COOP_PROBE=battle-to-campaign ./build/TankBattlesRecomp /path/to/EBOOT.elf --rpcn-profile /private/test-profile.ini
+# Restore the generated source and rebuild before returning to ordinary play:
+python scripts/campaign_coop_probe.py restore recompiled --elf /path/to/EBOOT.elf
+python -m unittest discover -s scripts -p test_campaign_coop_probe.py
+```
+
+The probe runs as two ungrouped Linux windows with `RelayDiagA` and `RelayDiagB` on `play.lmx.to`, separate writable profiles, and the existing same-host UDP test adapter. Same-host testing is not cross-machine or cross-platform acceptance. Test control uses per-process guest input; native SDL controller handling is retained. Local captures and detailed traces live under `analysis/campaign-coop/step1/`.
+
+## Initial two-peer findings
+
+The first-mission probe loads the same Campaign briefing and three tank actors on both peers while keeping the existing online connection. Each account controls its own human tank; controlled movement and shots appear on both views. The invited player kills the enemy and both peers show mission success with the same player-two kill count. Both windows display approximately 59 to 60 completed FPS in this observation. A timeout also returns both to the same mission briefing and reduces the shared remaining tries from three to two. These observations support reuse of the existing actor controller and gameplay transport, not a replacement simulation protocol.
+
+Two concrete gaps prevent treating that as a finished feature:
+
+- The first success debrief awards the host 43 remaining seconds and 4,800 points, while the invitee receives 44 seconds and 4,900 points. Kill counts agree. Final mission time and rewards therefore need explicit authority; the cause of the timer difference has not yet been isolated.
+- Continuing from debrief can load different Campaign maps on the two peers. The existing Battle session does not by itself establish agreed chapter/mission progression. A common readiness barrier must carry and verify both Campaign indices before scene initialization.
+
+The first mission has no placed pickup and its enemy template specifies no death pickup. A pickup claim therefore requires a different natural mission, rather than adding a fabricated pickup to the first map. Chapter 2 Mission 1 contains rocket-launcher pickups and destructible sandbag blocks and was used for the terrain/pickup probe.
+
+The Chapter 2 Mission 1 probe verifies natural rocket-launcher pickup collection by both human roles, weapon changes and sandbag destruction visible on both peers. The shared score increases from 0 to 500 after both pickups and to 650 during the subsequent structure-destruction observation. These are actual mission objects; no synthetic pickup or damage event was injected.
+
+A controlled comparison during a retry measures 60.02 host / 59.67 invited completed FPS. A one-second right input moves the host's tank on both peers; after queued movement settles, both guest actor positions are exactly `(-25.335899353027344, -8.5760498046875, 0)`. The intervening asynchronously sampled positions differ during movement, so those samples do not establish frame-exact agreement. The host's patrol enemy remains stationary during this bounded sample; patrol behavior and later AI variants still require broader validation.
+
+Live controller records confirm the existing authority model. All three tanks have `OnlineController` vtable `0x00A76AC8`. Slot 0 has an inner `GamepadController` (`0x00A76AF8`) only on A; slot 1 has an inner gamepad controller only on B. Enemy slot 4 has an inner `AITankController` (`0x00A773D8`) only on A. Remote wrappers have a null inner controller and consume the original network controller stream. Thus the existing actor registry already represents an enemy beyond the four human Battle slots. `OnlineController::Update` takes message type 4 keyed by controller slot, copies the received control state from message `+0x2C`, and applies it through the existing controller abstraction. Projectiles, terrain, pickups and damage continue through the original simulation; the observed gameplay effects do not justify a new per-object replication protocol.
+
+## Reuse decision
+
+Retain RPCN authentication, friendships, rooms, invitations, signaling, peer UDP, the original frame/readiness and RNG paths, actor registry, online controller wrapping and the original Campaign simulation. The bounded two-peer prototype establishes a viable first-mission gameplay path, with natural terrain and pickup coverage on Chapter 2 Mission 1. This completes the investigation gate, not release acceptance.
+
+Add a thin Campaign session layer to negotiate mode/capability, chapter/mission and two-human ownership. Give the host authority over final time/rewards and mission transitions, and extend the existing readiness barriers before loading. Validate campaign turret/mine/zone behavior and progress ownership before enabling the feature normally. Preserve the observed timer discrepancy as an unresolved correctness issue; no pacing change is justified by the near-60-FPS samples.
+
+The investigation captures and `state-comparison.json` / `controller-ownership.json` are local evidence, not release assets. Captures `A/mission-success.png`, `B/mission-success.png`, and both `mission1-debrief.png` files under the local investigation directory preserve the observed success and timer/reward disagreement.
