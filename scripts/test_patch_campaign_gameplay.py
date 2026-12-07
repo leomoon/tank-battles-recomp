@@ -14,6 +14,7 @@ class CampaignGameplayPatchTests(unittest.TestCase):
                 game.DESTROY + game.DESTROY_ANCHOR + '    return;\n}\n' +
                 game.CONTROLLER + game.CONTROLLER_ANCHOR + '    return;\n}\n' +
                 game.ROUND + game.ROUND_ANCHOR + '    return;\n}\n' +
+                game.UPDATE + game.UPDATE_ANCHOR + '    return;\n}\n' +
                 'void func_000A84C0(ppu_context* ctx) {\n' + game.FINISH +
                 'loc_000A84F4:\n    return;\n}\n' +
                 'void func_000AACD0(ppu_context* ctx) {\n' + game.BRIEFING_POLL +
@@ -53,6 +54,8 @@ class CampaignGameplayPatchTests(unittest.TestCase):
                            good + game.CONTROLLER_DECL,
                            good.replace(game.ROUND, ''),
                            good.replace(game.ROUND_ANCHOR, ''),
+                           good.replace(game.UPDATE_ANCHOR, ''),
+                           good + game.UPDATE_DECL,
                            good.replace(game.FINISH, ''),
                            good.replace(game.BRIEFING_POLL, ''),
                            good.replace(game.BRIEFING_INPUT, ''),

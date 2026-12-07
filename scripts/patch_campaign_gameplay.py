@@ -33,6 +33,10 @@ ROUND = 'void func_0009D704(ppu_context* ctx) {\n    PPU_MM_SNAP\n'
 ROUND_HOOK = '    tb_campaign_round_enter(ctx);\n'
 ROUND_DECL = 'extern "C" void tb_campaign_round_enter(ppu_context*);\n'
 ROUND_ANCHOR = '        ctx->lr = 0x0009D794; func_0001918C(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+UPDATE = 'void func_000AAC5C(ppu_context* ctx) {\n    PPU_MM_SNAP\n'
+UPDATE_DECL = 'extern "C" void tb_campaign_attempt_update(ppu_context*);\n'
+UPDATE_HOOK = '    tb_campaign_attempt_update(ctx);\n'
+UPDATE_ANCHOR = '        ctx->gpr[19] = ppc_rldicl(ctx->gpr[3], 0, 32);\n'
 FINISH = '        ctx->lr = 0x000A8A10; func_0009CE9C(ctx); DRAIN_TRAMPOLINE(ctx);\n'
 FINISH_HOOK = '        if (!tb_campaign_finish_ready(ctx)) goto loc_000A84F4;\n' + FINISH
 FINISH_DECL = 'extern "C" int tb_campaign_finish_ready(ppu_context*);\n'
@@ -151,6 +155,22 @@ def patch_campaign_gameplay(directory):
         source=source.replace(INCLUDE,INCLUDE+ROUND_DECL,1).replace(ROUND,ROUND+ROUND_HOOK,1)
     elif source.count(ROUND_DECL)!=1:
         raise ValueError('Incomplete Campaign round declaration')
+    edits[path]=source
+    updates=[p for p, source in edits.items() if UPDATE in source]
+    if len(updates)!=1:
+        raise ValueError('Missing or ambiguous Campaign attempt update')
+    path=updates[0]
+    source=edits[path]
+    begin=source.index(UPDATE)
+    end=source.index('\n}\n',begin)
+    if source[begin:end].count(UPDATE_ANCHOR)!=1:
+        raise ValueError('Unexpected Campaign attempt update instructions')
+    if UPDATE+UPDATE_HOOK not in source:
+        if UPDATE_DECL in source or UPDATE_HOOK in source:
+            raise ValueError('Incomplete Campaign attempt update hook')
+        source=source.replace(INCLUDE,INCLUDE+UPDATE_DECL,1).replace(UPDATE,UPDATE+UPDATE_HOOK,1)
+    elif source.count(UPDATE_DECL)!=1:
+        raise ValueError('Incomplete Campaign attempt update declaration')
     edits[path]=source
     path=finishers[0]
     source=edits[path]

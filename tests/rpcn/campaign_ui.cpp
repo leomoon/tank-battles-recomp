@@ -13,6 +13,7 @@ static bool online=true;
 static bool outcome_ready=false;
 static bool briefing_ready=false,briefing_confirmed=false;
 static unsigned begun_round=0;
+static unsigned mission_object=0xf000;
 extern "C" {
 uint8_t vm_read8(uint64_t a) {return memory.at(a);}
 uint16_t vm_read16(uint64_t a) {return (vm_read8(a)<<8)|vm_read8(a+1);}
@@ -35,6 +36,7 @@ void tb_campaign_start_or_solo(ppu_context*);
 void tb_campaign_widget_destroy(ppu_context*);
 void tb_campaign_controller_update(ppu_context*);
 void tb_campaign_round_enter(ppu_context*);
+void tb_campaign_attempt_update(ppu_context*);
 int tb_campaign_finish_ready(ppu_context*);
 int tb_campaign_briefing_ready(ppu_context*,int);
 }
@@ -61,7 +63,7 @@ void func_00154150(ppu_context* c) {assert(c->gpr[3]==0xb000 && c->gpr[4]==2);}
 void func_001551EC(ppu_context* c) {assert(c->gpr[3]==0xb000 && c->gpr[4]<2);c->gpr[3]=owner_status;}
 void func_00034EDC(ppu_context* c) {assert(c->gpr[3]==0x2000+0x152c);}
 void func_0001F2E4(ppu_context* c) {c->gpr[3]=0x2000+0x152c;}
-void func_00033AB0(ppu_context* c) {c->gpr[3]=0xf000;}
+void func_00033AB0(ppu_context* c) {c->gpr[3]=mission_object;}
 void func_001536A0(ppu_context* c) {assert(c->gpr[3]==0xb000);++leaves;}
 void func_000B4CB0(ppu_context* c) {assert(c->gpr[3]==0);++creates;c->gpr[3]=0x9000;}
 void func_0001A1EC(ppu_context* c) {assert(c->gpr[3]==0x1000);c->gpr[3]=0x8000;}
@@ -147,13 +149,28 @@ int main() {
     assert(!tb_campaign_level_event(&ctx) && readiness==1); // Destruction retires private protocol controls.
     tb_campaign_match_enter(&ctx);
     assert(vm_read32(0x2000+0xfb8+0x520)==2);
-    tb_campaign_round_enter(&ctx);assert(begun_round==1);
+    tb_campaign_round_enter(&ctx);assert(!begun_round);
     assert(!tb_campaign_briefing_ready(&ctx,0) && !briefing_confirmed);
+    assert(begun_round==1);
     assert(!tb_campaign_briefing_ready(&ctx,1) && briefing_confirmed);
     briefing_ready=true;assert(tb_campaign_briefing_ready(&ctx,0));
     assert(!tb_campaign_finish_ready(&ctx));
     outcome_ready=true;assert(tb_campaign_finish_ready(&ctx) && vm_read32(0xf004)==0x422c0000);
-    tb_campaign_round_enter(&ctx);assert(begun_round==2);
+    vm_write32(0x1030,3);assert(!tb_campaign_finish_ready(&ctx));vm_write32(0x1030,2);
+    // A native failed-attempt retry allocates another mission object without
+    // re-entering the outer round. It must retire both the old release and time.
+    mission_object=0xf100;briefing_ready=false;outcome_ready=false;
+    assert(!tb_campaign_finish_ready(&ctx));
+    assert(!tb_campaign_briefing_ready(&ctx,0) && begun_round==2);
+    assert(!tb_campaign_briefing_ready(&ctx,0) && begun_round==2);
+    assert(!tb_campaign_finish_ready(&ctx));
+    outcome_ready=true;assert(tb_campaign_finish_ready(&ctx) && vm_read32(0xf104)==0x422c0000);
+    tb_campaign_round_enter(&ctx);
+    assert(!tb_campaign_finish_ready(&ctx));
+    // Later missions may skip briefing entirely. Their ordinary update must
+    // still establish completion authority, without waiting for a briefing poll.
+    tb_campaign_attempt_update(&ctx);assert(begun_round==3);
+    assert(!tb_campaign_briefing_ready(&ctx,0) && begun_round==3);
     outcome_ready=false;assert(!tb_campaign_finish_ready(&ctx));
     vm_write32(0x2000+0xfb8+0x520,1);
     assert(!claim_ui_shortcut()); // Guests use Friends, not another host invitation.

@@ -15,10 +15,29 @@ extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 namespace {
 uint64_t round_epoch=0;
 uint32_t round_serial=0;
+uint32_t attempt_object=0,attempt_chapter=0,attempt_mission=0;
 void drain(ppu_context& guest) {
     while (g_trampoline_fn) {
         const auto next=g_trampoline_fn;g_trampoline_fn=nullptr;next(&guest);
     }
+}
+uint32_t mission_object(ppu_context* ctx) {
+    auto guest=*ctx;func_0001F2E4(&guest);drain(guest);func_00033AB0(&guest);drain(guest);
+    return tb::rpcn::guest_range(guest.gpr[3],0x24)?uint32_t(guest.gpr[3]):0;
+}
+bool begin_attempt(ppu_context* ctx,const tb::rpcn::campaign::Selection& selected) {
+    using namespace tb::rpcn;
+    const auto app=vm_read32(0xaf1b38);
+    if (!guest_range(app,0x34)) return false;
+    const auto chapter=vm_read32(app+0x2c),mission=vm_read32(app+0x30);
+    const auto object=mission_object(ctx);
+    if (chapter>=10 || mission>=5 || !object) return false;
+    if (round_epoch!=selected.epoch) {round_epoch=selected.epoch;round_serial=0;attempt_object=0;}
+    if (attempt_object==object && attempt_chapter==chapter && attempt_mission==mission) return true;
+    if (round_serial==UINT32_MAX) return false;
+    attempt_object=object;attempt_chapter=chapter;attempt_mission=mission;
+    campaign_begin_round(++round_serial,chapter,mission);
+    return true;
 }
 }
 
@@ -26,13 +45,18 @@ extern "C" void tb_campaign_round_enter(ppu_context*) {
     using namespace tb::rpcn;
     const auto who=relationships();
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    attempt_object=0;
     if (!selected || !selected->room || !selected->peer_present) {round_epoch=0;round_serial=0;return;}
     if (round_epoch!=selected->epoch) {round_epoch=selected->epoch;round_serial=0;}
-    const auto app=vm_read32(0xaf1b38);
-    if (!guest_range(app,0x34)) return;
-    const auto chapter=vm_read32(app+0x2c),mission=vm_read32(app+0x30);
-    if (chapter>=10 || mission>=5 || round_serial==UINT32_MAX) return;
-    campaign_begin_round(++round_serial,chapter,mission);
+    // The native Campaign logic can retry internally without another RoundEnter.
+    // Start the generation at the first update, once its mission object exists.
+}
+
+extern "C" void tb_campaign_attempt_update(ppu_context* ctx) {
+    using namespace tb::rpcn;
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    if (selected && selected->room && selected->peer_present) begin_attempt(ctx,*selected);
 }
 
 extern "C" int tb_campaign_finish_ready(ppu_context* ctx) {
@@ -43,22 +67,24 @@ extern "C" int tb_campaign_finish_ready(ppu_context* ctx) {
     // completion. A genuine solo RoundEnter clears this remembered epoch.
     if (!selected) return round_epoch?0:1;
     if (!selected->room || !selected->peer_present || round_epoch!=selected->epoch || !round_serial) return 0;
-    auto guest=*ctx;func_0001F2E4(&guest);drain(guest);func_00033AB0(&guest);drain(guest);
-    const auto logic=guest.gpr[3];
-    if (!guest_range(logic,0x24)) return 0;
+    const auto app=vm_read32(0xaf1b38);
+    if (!guest_range(app,0x34) || vm_read32(app+0x2c)!=attempt_chapter ||
+        vm_read32(app+0x30)!=attempt_mission) return 0;
+    const auto logic=mission_object(ctx);
+    if (!logic || logic!=attempt_object) return 0;
     auto remaining=vm_read32(logic+4);
     if (!campaign_final_time(remaining)) return 0;
     vm_write32(logic+4,remaining);
     return 1;
 }
 
-extern "C" int tb_campaign_briefing_ready(ppu_context*,int confirmed) {
+extern "C" int tb_campaign_briefing_ready(ppu_context* ctx,int confirmed) {
     using namespace tb::rpcn;
     const auto who=relationships();
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
     // Preserve the title's original input handling for solo/local Campaign.
     if (!selected) return confirmed!=0;
-    if (!selected->room || !selected->peer_present || round_epoch!=selected->epoch || !round_serial) return 0;
+    if (!selected->room || !selected->peer_present || !begin_attempt(ctx,*selected)) return 0;
     return campaign_briefing_ready(confirmed!=0);
 }
 
