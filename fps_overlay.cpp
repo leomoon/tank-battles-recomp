@@ -174,7 +174,8 @@ void draw_picker(const Canvas& canvas,unsigned height,unsigned scale,const Picke
     canvas.fill(0,0,canvas.width,height,border);
     canvas.fill(1,1,canvas.width-2,height-2,card);
     canvas.fill(0,0,canvas.width,2*scale,accent);
-    const auto* heading=rooms?"PUBLIC ROOMS":"ACCEPT INVITATION";
+    const auto* heading=view.kind==InvitePicker::campaign_recovery?"CAMPAIGN PARTNER LEFT":
+        rooms?"PUBLIC ROOMS":"ACCEPT INVITATION";
     canvas.text(inset,9*scale,heading,heading_scale,white);
     canvas.fill(inset,26*scale,canvas.width-2*inset,scale,border);
 

@@ -19,8 +19,9 @@ bool campaign_briefing_ready(bool confirmed);
 bool campaign_offer_mission(campaign::MissionPhase phase,uint8_t chapter,uint8_t mission,
                             bool commit=false,bool terminal=false);
 std::optional<campaign::MissionChange> campaign_mission_choice(campaign::MissionPhase phase);
-bool campaign_apply_mission(campaign::MissionPhase phase,uint32_t sequence);
+bool campaign_apply_mission(campaign::MissionPhase phase,uint32_t sequence,bool confirm=false);
 std::optional<campaign::MissionChange> campaign_committed_mission(campaign::MissionPhase phase);
 bool campaign_pause(bool local_menu);
+bool campaign_control_failed();
 
 }

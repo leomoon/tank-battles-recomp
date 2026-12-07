@@ -159,6 +159,15 @@ int main(){
  assert(tb_draw_overlay(pixels.data(),1280,720,0,&region));
  assert(region.width==640 && region.height==360 && region.x==320 && region.y==180);
  tb_panel_close();
+ const std::array<std::string,2> recovery_choices{"CONTINUE SOLO AT LEVEL SELECT","RETURN TO MENU"};
+ tb_panel_show(InvitePicker::campaign_recovery,recovery_choices,0);
+ assert(tb_draw_overlay(pixels.data(),1280,720,0,&region));
+ assert(region.x==320 && region.y==180 && region.width==640 && region.height==360);
+ save_overlay("campaign-recovery.ppm",region,pixels);
+ assert(tb_panel_input(0)==PanelPadInput::captured);
+ assert(tb_panel_input(0x2000)==PanelPadInput::captured); // Choice owns Back; do not leak it to the game.
+ assert(tb_panel_take_input()==0x2000);
+ tb_panel_close_if(InvitePicker::campaign_recovery);
  FriendsPanelView manager;
  manager.account="Captain_01234567";manager.endpoint="play.lmx.to:31313";manager.connected=true;
  manager.rows={"PlayerB  ONLINE","FriendC  OFFLINE","FriendD  ONLINE","FriendE  OFFLINE","FriendF  ONLINE","FriendG  ONLINE"};

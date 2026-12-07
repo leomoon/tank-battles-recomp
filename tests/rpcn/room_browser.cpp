@@ -6,6 +6,7 @@
 #include "rpcn/matching_data.h"
 #include "rpcn/campaign_outcome.h"
 #include "rpcn/campaign_pause.h"
+#include "rpcn/campaign_recovery.h"
 #include <array>
 #include <cassert>
 #include <cstring>
@@ -259,6 +260,21 @@ int main(){
     notify_campaign(900,17,campaign::encode_briefing(guest_ready));
     assert(!campaign_briefing_ready(false) && submitted.size()==before_second_start+1);
     response.set_value({{0}});pump_matching();assert(campaign_briefing_ready(false));
+    // Either human can request debrief Continue, but only the host commits.
+    assert(!campaign_offer_mission(Phase::progression,1,1));
+    auto advance=*campaign_mission_choice(Phase::progression);
+    response.set_value({{0}});pump_matching();
+    advance.action=MissionAction::advance;
+    const auto before_advance=submitted.size();
+    notify_campaign(900,18,campaign::encode_mission_change(advance));
+    assert(!campaign_offer_mission(Phase::progression,1,1) && submitted.size()==before_advance);
+    auto wrong_advance=advance;wrong_advance.mission=2;
+    notify_campaign(900,17,campaign::encode_mission_change(wrong_advance));
+    assert(!campaign_offer_mission(Phase::progression,1,1) && submitted.size()==before_advance);
+    notify_campaign(900,17,campaign::encode_mission_change(advance));
+    assert(!campaign_offer_mission(Phase::progression,1,1) && submitted.size()==before_advance+1);
+    response.set_value({{0}});pump_matching();
+    assert(campaign_committed_mission(Phase::progression));
     uint32_t timer=0x422c0000;
     assert(!campaign_final_time(timer) && submitted.back()==Request::send_room_message);
     const auto outcome_request_count=submitted.size();
@@ -337,7 +353,12 @@ int main(){
     notify_campaign(905,16,campaign::encode_mission_change(next));
     assert(campaign_mission_choice(Phase::progression)==next);
     auto next_commit=next;next_commit.action=MissionAction::commit;
-    assert(campaign_apply_mission(Phase::progression,1));response.set_value({{0}});pump_matching();
+    assert(campaign_apply_mission(Phase::progression,1,true));
+    const auto requested_advance=submitted.size();
+    assert(campaign_apply_mission(Phase::progression,1,true) && submitted.size()==requested_advance);
+    response.set_value({{0}});pump_matching();
+    assert(campaign_apply_mission(Phase::progression,1,true) && submitted.size()==requested_advance);
+    assert(!campaign_committed_mission(Phase::progression)); // Request alone never releases the guest.
     notify_campaign(905,16,campaign::encode_mission_change(next_commit));
     assert(campaign_committed_mission(Phase::progression));
     assert(!campaign_briefing_ready(false));response.set_value({{0}});pump_matching();
@@ -369,7 +390,12 @@ int main(){
     campaign_begin_round(2,1,0);notify_outcome(905,16,final);assert(!campaign_final_time(timer));
     notify_campaign(905,16,campaign::encode_mission_change(next_commit));
     assert(!campaign_mission_choice(Phase::progression));
-    campaign::sessions.clear();
+    const auto active_campaign=campaign::sessions.snapshot("fixture","BrowserPlayer",1);
+    assert(active_campaign && !campaign_control_failed());
+    campaign::transport_failed(active_campaign->epoch-1);assert(!campaign_control_failed());
+    campaign::transport_failed(active_campaign->epoch);assert(campaign_control_failed());
+    campaign::transport_failed(active_campaign->epoch-1);assert(campaign_control_failed()); // Late old failure cannot erase it.
+    campaign::sessions.clear();assert(!campaign_control_failed());
     search();assert(!call("sceNpMatching2DestroyContext",{context}));pump_matching();
     assert(!panel && callbacks.empty());
     puts("PASS: public room selection, empty and single results, refresh, full rooms, cancellation and context cleanup");

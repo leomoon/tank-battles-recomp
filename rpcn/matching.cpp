@@ -4,6 +4,7 @@
 #include "matching_data.h"
 #include "campaign_outcome.h"
 #include "campaign_pause.h"
+#include "campaign_recovery.h"
 #include "fps_overlay.h"
 #include "stubs.h"
 #include "ppu_recomp.h"
@@ -123,6 +124,7 @@ std::optional<PendingOutcome> pending_outcome;
 campaign::Briefings campaign_briefings;
 uint64_t briefing_epoch=0;
 bool briefing_ready_sent=false,briefing_dismiss_sent=false,briefing_start_sent=false,briefing_failed=false;
+campaign::ControlWait briefing_wait,outcome_wait;
 struct PendingBriefing {
     campaign::BriefingAction action;
     std::future<Reply> reply;
@@ -133,8 +135,9 @@ std::vector<PendingBriefing> pending_briefings; // At most ready + dismiss, or o
 struct MissionChannel {
     campaign::MissionGate gate;
     uint64_t epoch=0;
-    uint32_t offered=0,ready=0,committed=0;
+    uint32_t offered=0,ready=0,committed=0,requested=0;
     bool failed=false;
+    campaign::ControlWait commit_wait;
     struct Pending {
         campaign::MissionChange value;
         std::future<Reply> reply;
@@ -143,7 +146,7 @@ struct MissionChannel {
     std::optional<Pending> pending;
     void reset(uint64_t generation,uint64_t nonce,uint32_t round,campaign::MissionPhase phase) {
         epoch=generation;gate.reset(nonce,round,phase);pending.reset();
-        offered=ready=committed=0;failed=false;
+        offered=ready=committed=requested=0;failed=false;commit_wait.reset();
     }
 };
 MissionChannel selection_channel,progression_channel;
@@ -196,7 +199,7 @@ void pump_mission_channel(MissionChannel& channel) {
 }
 
 void reset_briefing(uint64_t epoch=0,uint64_t nonce=0) {
-    campaign_briefings.reset(nonce);briefing_epoch=epoch;pending_briefings.clear();
+    campaign_briefings.reset(nonce);briefing_epoch=epoch;pending_briefings.clear();briefing_wait.reset();
     briefing_ready_sent=briefing_dismiss_sent=briefing_start_sent=briefing_failed=false;
 }
 
@@ -229,7 +232,7 @@ void leave(const Bytes& communication_id,uint64_t room) {
 }
 
 void clear_matching() {
-    campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;
+    campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;outcome_wait.reset();
     reset_briefing();
     reset_mission_channels();
     campaign::sessions.clear();
@@ -649,7 +652,7 @@ bool pump_matching() {
         return true;
     });
     if (!selected || selected->epoch!=outcome_epoch) {
-        campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;
+        campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;outcome_wait.reset();
     } else if (pending_outcome) {
         const bool ready=pending_outcome->reply.wait_for(0ms)==std::future_status::ready;
         if (ready || std::chrono::steady_clock::now()>=pending_outcome->deadline) {
@@ -804,8 +807,8 @@ bool pump_matching() {
                         const bool peer=member && member==room.campaign_peer && member!=room.campaign_local;
                         const bool owner=member==room.owner;
                         if (channel.epoch==selected->epoch && peer && !channel.failed &&
-                            ((selected->host && !owner && value.action==campaign::MissionAction::ready) ||
-                             (!selected->host && owner && value.action!=campaign::MissionAction::ready)))
+                            ((selected->host && !owner && (value.action==campaign::MissionAction::ready || value.action==campaign::MissionAction::advance)) ||
+                             (!selected->host && owner && (value.action==campaign::MissionAction::offer || value.action==campaign::MissionAction::commit))))
                             channel.gate.accept(value);
                         continue;
                     }
@@ -895,7 +898,7 @@ void campaign_begin_round(uint32_t round,uint8_t chapter,uint8_t mission) {
     std::lock_guard guard(lock);
     const auto who=relationships();
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
-    campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;
+    campaign_outcomes.clear();pending_outcome.reset();outcome_epoch=0;outcome_wait.reset();
     if (!selected || !selected->room || !selected->peer_present || !round || chapter>=10 || mission>=5) return;
     if (selected->epoch!=selection_channel.epoch)
         reset_mission_channels(selected->epoch,selected->selected.session);
@@ -905,6 +908,7 @@ void campaign_begin_round(uint32_t round,uint8_t chapter,uint8_t mission) {
     reset_pause(selected->epoch,selected->selected.session,round);
     if (briefing_epoch!=selected->epoch) reset_briefing(selected->epoch,selected->selected.session);
     campaign_briefings.begin({selected->selected.session,round,chapter,mission,campaign::BriefingAction::ready});
+    briefing_wait.reset();
     pending_briefings.clear();briefing_ready_sent=briefing_dismiss_sent=briefing_start_sent=briefing_failed=false;
 }
 
@@ -917,6 +921,8 @@ bool campaign_offer_mission(campaign::MissionPhase phase,uint8_t chapter,uint8_t
     if (selected->epoch!=selection_channel.epoch)
         reset_mission_channels(selected->epoch,selected->selected.session);
     auto& channel=mission_channel(phase);
+    commit=commit || channel.gate.peer_requested_continue();
+    if (commit && !channel.gate.committed() && channel.commit_wait.expired()) channel.failed=true;
     if (channel.failed || channel.epoch!=selected->epoch) return false;
     auto value=channel.gate.current();
     if (!value || value->chapter!=chapter || value->mission!=mission || value->terminal!=terminal) {
@@ -945,17 +951,22 @@ std::optional<campaign::MissionChange> campaign_mission_choice(campaign::Mission
         ?channel.gate.current():std::nullopt;
 }
 
-bool campaign_apply_mission(campaign::MissionPhase phase,uint32_t sequence) {
+bool campaign_apply_mission(campaign::MissionPhase phase,uint32_t sequence,bool confirm) {
     std::lock_guard guard(lock);
     const auto who=relationships();
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
     auto& channel=mission_channel(phase);
     if (!selected || selected->host || !selected->room || !selected->peer_present ||
         channel.failed || channel.epoch!=selected->epoch || !channel.gate.apply(sequence)) return false;
-    if (!channel.pending && channel.ready!=sequence) {
-        auto value=*channel.gate.current();value.action=campaign::MissionAction::ready;
+    const bool request=confirm && phase==campaign::MissionPhase::progression;
+    if (!channel.pending && (channel.ready!=sequence || (request && channel.requested!=sequence))) {
+        auto value=*channel.gate.current();
+        value.action=request?campaign::MissionAction::advance:campaign::MissionAction::ready;
         send_mission(channel,value,*selected,who);
-        if (channel.pending) channel.ready=sequence;
+        if (channel.pending) {
+            channel.ready=sequence;
+            if (request) channel.requested=sequence;
+        }
     }
     return channel.ready==sequence;
 }
@@ -967,6 +978,17 @@ std::optional<campaign::MissionChange> campaign_committed_mission(campaign::Miss
     const auto& channel=mission_channel(phase);
     return selected && selected->room && selected->peer_present && channel.epoch==selected->epoch &&
         !channel.failed && channel.gate.committed()?channel.gate.current():std::nullopt;
+}
+
+bool campaign_control_failed() {
+    std::lock_guard guard(lock);
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    return selected && (campaign::transport_failure_epoch.load(std::memory_order_acquire)==selected->epoch ||
+        (selection_channel.epoch==selected->epoch && selection_channel.failed) ||
+        (progression_channel.epoch==selected->epoch && progression_channel.failed) ||
+        (pause_epoch==selected->epoch && pause_failed) ||
+        (briefing_epoch==selected->epoch && briefing_failed));
 }
 
 bool campaign_pause(bool local_menu) {
@@ -1002,6 +1024,7 @@ bool campaign_briefing_ready(bool confirmed) {
     if (!selected || selected->epoch!=briefing_epoch || !selected->room || !selected->peer_present || briefing_failed) return false;
     if (campaign_briefings.started()) return true;
     if (confirmed) campaign_briefings.confirm();
+    if ((confirmed || briefing_dismiss_sent) && briefing_wait.expired()) {briefing_failed=true;return false;}
     auto value=campaign_briefings.current();
     if (!value) return false;
     const auto ctx=std::find_if(contexts.begin(),contexts.end(),[&](const auto& entry) {
@@ -1033,6 +1056,7 @@ bool campaign_final_time(uint32_t& remaining_bits) {
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
     if (!selected || selected->epoch!=outcome_epoch || !selected->room || !selected->peer_present) return false;
     if (const auto result=campaign_outcomes.result()) {remaining_bits=result->remaining;return true;}
+    if (outcome_wait.expired()) {campaign::sessions.clear(selected->epoch);return false;}
     if (!selected->host || pending_outcome || !campaign::valid_time(remaining_bits)) return false;
     const auto current=campaign_outcomes.current();
     if (!current) return false;

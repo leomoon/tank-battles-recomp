@@ -14,6 +14,8 @@ extern void func_00033AB0(ppu_context*);
 extern void func_0002DB30(ppu_context*);
 extern void func_0002E748(ppu_context*);
 extern "C" void ps3_indirect_call(ppu_context*);
+extern "C" void tb_campaign_recovery_update(ppu_context*);
+extern "C" bool tb_campaign_recovery_pending();
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 
 namespace {
@@ -112,7 +114,14 @@ extern "C" void tb_campaign_save_payload(ppu_context* ctx) {
     }
 }
 
-extern "C" void tb_campaign_progress_cleanup(ppu_context*) {
+extern "C" void tb_campaign_progress_cleanup(ppu_context* ctx) {
+    tb_campaign_recovery_update(ctx);
+    if (round_epoch && tb_campaign_recovery_pending()) {
+        const auto logic=mission_object(ctx);
+        if (logic && !vm_read8(logic+0x20)) {
+            auto guest=*ctx;guest.gpr[3]=logic;guest.gpr[4]=1;func_0002E748(&guest);drain(guest);
+        }
+    }
     using namespace tb::rpcn;
     const auto who=relationships();
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
@@ -154,7 +163,7 @@ extern "C" void tb_campaign_pause_update(ppu_context* ctx,uint32_t state) {
     const auto menu=vm_read32(scene+0xa4);
     // The native pause menu root is menubackdrop, not the Friends overlay.
     const bool local_menu=guest_range(menu,0x80) && vm_read32(menu+0x64)==0xaadef0 && vm_read8(menu+0x78);
-    const bool paused=campaign_pause(local_menu);
+    const bool paused=tb_campaign_recovery_pending() || campaign_pause(local_menu);
     const auto logic=mission_object(ctx);
     if (logic && logic==attempt_object && bool(vm_read8(logic+0x20))!=paused) {
         auto guest=*ctx;guest.gpr[3]=logic;guest.gpr[4]=paused;
@@ -186,7 +195,7 @@ extern "C" int tb_campaign_briefing_ready(ppu_context* ctx,int confirmed) {
     const auto who=relationships();
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
     // Preserve the title's original input handling for solo/local Campaign.
-    if (!selected) return confirmed!=0;
+    if (!selected) return round_epoch?0:confirmed!=0;
     if (!selected->room || !selected->peer_present || !begin_attempt(ctx,*selected)) return 0;
     return campaign_briefing_ready(confirmed!=0);
 }
@@ -195,30 +204,38 @@ extern "C" int tb_campaign_results_ready(ppu_context* ctx,int confirmed) {
     using namespace tb::rpcn;
     const auto who=relationships();
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
-    if (!selected) return confirmed!=0;
+    if (!selected) return round_epoch?0:confirmed!=0;
     if (!selected->room || !selected->peer_present || round_epoch!=selected->epoch || !round_serial) return 0;
     // Native Continue increments the current app indices. Its debrief can be
     // polled again before the asynchronous scene change finishes, so consume
     // the committed transition once per actual mission object.
     if (transition_consumed) return 0;
     const auto app=vm_read32(0xaf1b38);
-    if (!guest_range(app,0x34) || vm_read32(app+0x2c)!=attempt_chapter ||
-        vm_read32(app+0x30)!=attempt_mission) return 0;
+    if (!guest_range(app,0x34)) return 0;
     const auto next=next_mission(ctx);
     if (!next) return 0;
+    const bool original=vm_read32(app+0x2c)==attempt_chapter && vm_read32(app+0x30)==attempt_mission;
+    const bool announced=vm_read32(app+0x2c)==next->chapter && vm_read32(app+0x30)==next->mission;
+    if (!original && !announced) return 0;
     bool ready=false;
+    continue_requested|=confirmed!=0;
     if (selected->host) {
-        continue_requested|=confirmed!=0;
         ready=campaign_offer_mission(campaign::MissionPhase::progression,next->chapter,next->mission,
                                      continue_requested,next->terminal);
     } else {
         const auto choice=campaign_mission_choice(campaign::MissionPhase::progression);
         if (!choice || choice->chapter!=next->chapter || choice->mission!=next->mission || choice->terminal!=next->terminal)
             return 0;
-        campaign_apply_mission(campaign::MissionPhase::progression,choice->sequence);
+        campaign_apply_mission(campaign::MissionPhase::progression,choice->sequence,continue_requested);
         ready=campaign_committed_mission(campaign::MissionPhase::progression).has_value();
     }
     transition_consumed=ready;
+    if (ready) {
+        // The native host scene message can arrive before the room commit on
+        // a slower guest. Continue itself still increments, so give it the
+        // completed level, rather than incrementing an already announced one.
+        vm_write32(app+0x2c,attempt_chapter);vm_write32(app+0x30,attempt_mission);
+    }
     return ready;
 }
 
@@ -226,7 +243,7 @@ extern "C" int tb_campaign_progression_ready(ppu_context*) {
     using namespace tb::rpcn;
     const auto who=relationships();
     const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
-    if (!selected) return 1;
+    if (!selected) return round_epoch?0:1;
     if (!selected->room || !selected->peer_present || round_epoch!=selected->epoch) return 0;
     const auto app=vm_read32(0xaf1b38);
     if (!guest_range(app,0x34)) return 0;

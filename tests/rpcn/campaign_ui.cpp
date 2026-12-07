@@ -21,6 +21,9 @@ static uint8_t progression_chapter=1,progression_mission=3;
 static bool progression_terminal=false;
 static unsigned failed_objectives=0;
 static unsigned applied_missions=0;
+static bool recovery_panel=false;
+static unsigned recovery_panels=0,scene_returns=0;
+static uint32_t recovery_buttons=0;
 extern "C" {
 uint8_t vm_read8(uint64_t a) {return memory.at(a);}
 uint16_t vm_read16(uint64_t a) {return (vm_read8(a)<<8)|vm_read8(a+1);}
@@ -50,6 +53,7 @@ int tb_campaign_results_ready(ppu_context*,int);
 int tb_campaign_progression_ready(ppu_context*);
 void tb_campaign_save_payload(ppu_context*);
 void tb_campaign_progress_cleanup(ppu_context*);
+void tb_campaign_intentional_exit(ppu_context*);
 }
 namespace tb::rpcn {
 bool guest_range(uint64_t a,uint64_t n) {return a>=0x1000 && a<=memory.size() && n<=memory.size()-a;}
@@ -59,6 +63,7 @@ void campaign_begin_round(uint32_t round,uint8_t chapter,uint8_t mission) {begun
 bool campaign_final_time(uint32_t& bits) {if(!outcome_ready)return false;bits=0x422c0000;return true;}
 bool campaign_briefing_ready(bool confirmed) {briefing_confirmed|=confirmed;return briefing_ready;}
 bool campaign_pause(bool open) {return open;}
+bool campaign_control_failed() {return false;}
 bool campaign_offer_mission(campaign::MissionPhase,uint8_t chapter,uint8_t mission,bool,bool) {
     assert(chapter==1 && mission==2);return mission_choice_ready;
 }
@@ -67,7 +72,7 @@ std::optional<campaign::MissionChange> campaign_mission_choice(campaign::Mission
         return campaign::MissionChange{99,1,begun_round,progression_chapter,progression_mission,phase,campaign::MissionAction::offer,progression_terminal};
     return {};
 }
-bool campaign_apply_mission(campaign::MissionPhase,uint32_t) {++applied_missions;return true;}
+bool campaign_apply_mission(campaign::MissionPhase,uint32_t,bool) {++applied_missions;return true;}
 std::optional<campaign::MissionChange> campaign_committed_mission(campaign::MissionPhase phase) {
     if (phase==campaign::MissionPhase::progression)
         return progression_ready?campaign_mission_choice(phase):std::nullopt;
@@ -98,7 +103,16 @@ void func_000B4CB0(ppu_context* c) {assert(c->gpr[3]==0);++creates;c->gpr[3]=0x9
 void func_0001A1EC(ppu_context* c) {assert(c->gpr[3]==0x1000);c->gpr[3]=0x8000;}
 void func_0014B1D4(ppu_context* c) {c->gpr[3]=vm_read32(c->gpr[3]+0x2bc);}
 void tb_show_network_toast(const char*,const char*) {++toasts;}
-bool tb_panel_visible(InvitePicker) {return false;}
+bool tb_panel_visible(InvitePicker kind) {return kind==InvitePicker::campaign_recovery && recovery_panel;}
+void tb_panel_show(InvitePicker kind,std::span<const std::string> choices,size_t) {
+    assert(kind==InvitePicker::campaign_recovery && !choices.empty());recovery_panel=true;++recovery_panels;
+}
+void tb_panel_update(InvitePicker,std::span<const std::string>,size_t) {}
+void tb_panel_close() {recovery_panel=false;}
+void tb_panel_close_if(InvitePicker kind) {if(kind==InvitePicker::campaign_recovery)recovery_panel=false;}
+void tb_friends_panel_close() {}
+uint32_t tb_panel_take_input() {auto buttons=recovery_buttons;recovery_buttons=0;return buttons;}
+void func_000F015C(ppu_context* c) {assert(c->gpr[3]==0x2000 && c->gpr[4]==0xa3e180);++scene_returns;}
 
 static void widget(uint32_t a,const char* name) {
     const auto length=std::strlen(name);
@@ -208,9 +222,11 @@ int main() {
     vm_write32(0x16004,0x16100);vm_write32(0x16160,0x16200);vm_write32(0x16164,0x16214);
     assert(!tb_campaign_results_ready(&ctx,0));
     progression_choice=true;
-    assert(!tb_campaign_results_ready(&ctx,1) && applied_missions==1); // Guest cannot advance alone.
+    assert(!tb_campaign_results_ready(&ctx,1) && applied_missions==1); // Guest requests shared Continue; it still waits for the host commit.
     progression_ready=true;
+    vm_write32(0x1030,3); // Native scene announcement can precede its room-message commit.
     assert(tb_campaign_results_ready(&ctx,0) && tb_campaign_progression_ready(&ctx));
+    assert(vm_read32(0x1030)==2); // Native Continue must increment the completed level exactly once.
     assert(!tb_campaign_results_ready(&ctx,0)); // One commit cannot advance twice, even before indices change.
     assert(!tb_campaign_results_ready(&ctx,1)); // A held/repeated confirm cannot replay it.
     vm_write32(0x1030,3);
@@ -295,4 +311,41 @@ int main() {
     // A malformed child cycle must terminate and refuse to claim the shortcut.
     vm_write32(0x4100+16,0x4100+16);
     assert(!claim_ui_shortcut());
+    // Loss while waiting, playing or in results shares one owner and one exit.
+    assert(campaign::sessions.begin(chosen,"server","Guest",1,0,true));
+    host=campaign::sessions.snapshot("server","Guest",1);
+    assert(campaign::sessions.bind(host->epoch,25,chosen));
+    campaign::sessions.peer(host->epoch,true);
+    tb_campaign_progress_cleanup(&ctx);assert(!recovery_panel);
+    campaign::sessions.peer(host->epoch,false);
+    tb_campaign_progress_cleanup(&ctx);assert(recovery_panel && recovery_panels==1);
+    tb_campaign_progress_cleanup(&ctx);assert(recovery_panels==1);
+    recovery_buttons=0x2000;tb_campaign_progress_cleanup(&ctx);
+    assert(!recovery_panel && scene_returns==1);
+    tb_campaign_progress_cleanup(&ctx);assert(!recovery_panel && recovery_panels==1 && scene_returns==1);
+    assert(campaign::sessions.begin(chosen,"server","Guest",1,26,false));
+    host=campaign::sessions.snapshot("server","Guest",1);
+    assert(campaign::sessions.bind(host->epoch,26,chosen));
+    tb_campaign_progress_cleanup(&ctx);assert(!recovery_panel);
+    campaign::sessions.clear();tb_campaign_progress_cleanup(&ctx);
+    assert(recovery_panel && recovery_panels==2);
+    recovery_buttons=0x4000;tb_campaign_progress_cleanup(&ctx);
+    assert(!recovery_panel && scene_returns==2);
+    tb_campaign_progress_cleanup(&ctx);assert(recovery_panels==2 && scene_returns==2);
+
+    assert(campaign::sessions.begin(chosen,"server","Guest",1,0,true));
+    host=campaign::sessions.snapshot("server","Guest",1);
+    assert(campaign::sessions.bind(host->epoch,27,chosen));campaign::sessions.peer(host->epoch,true);
+    tb_campaign_progress_cleanup(&ctx);tb_campaign_intentional_exit(&ctx);
+    tb_campaign_progress_cleanup(&ctx);
+    assert(!recovery_panel && recovery_panels==2); // Voluntary native quit is not a remote departure.
+    assert(campaign::sessions.begin(chosen,"server","Guest",1,0,true));
+    host=campaign::sessions.snapshot("server","Guest",1);
+    assert(campaign::sessions.bind(host->epoch,28,chosen));campaign::sessions.peer(host->epoch,true);
+    tb_campaign_progress_cleanup(&ctx);tb_campaign_create_join_menu(&ctx);
+    ctx.gpr[3]=0x5000;ctx.gpr[5]=6;
+    assert(!tb_campaign_level_event(&ctx));
+    assert(!campaign::sessions.snapshot("server","Guest",1));
+    tb_campaign_progress_cleanup(&ctx);assert(!recovery_panel && recovery_panels==2);
+
 }

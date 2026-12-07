@@ -2,6 +2,7 @@
 #include "rpcn/campaign_outcome.h"
 #include "rpcn/campaign_flow.h"
 #include "rpcn/campaign_pause.h"
+#include "rpcn/campaign_recovery.h"
 #include "rpcn/matching_data.h"
 #include <cassert>
 #include <cstring>
@@ -52,6 +53,25 @@ static Reply room_reply_fixture(const campaign::Mission& selected,unsigned slots
 }
 
 int main() {
+    campaign::ControlWait wait;
+    const auto now=std::chrono::steady_clock::now();
+    assert(!wait.expired(now));assert(!wait.expired(now+std::chrono::seconds(29)));
+    assert(wait.expired(now+std::chrono::seconds(30))); // Polling did not postpone it.
+    wait.reset();assert(!wait.expired(now+std::chrono::seconds(31)));
+    campaign::Recovery recovery;
+    campaign::Selection session;session.epoch=1;session.room=8;session.host=true;
+    recovery.observe(session);assert(!recovery.pending()); // Empty host room is ordinary solo waiting.
+    session.peer_present=true;recovery.observe(session);assert(!recovery.pending());
+    recovery.observe(session);assert(!recovery.pending()); // Packet delay does not imply departure.
+    auto departed=session;departed.peer_present=false;
+    recovery.observe(departed);assert(recovery.pending() && recovery.session()->host);
+    recovery.dismiss();recovery.observe(departed);recovery.observe(session);
+    assert(!recovery.pending()); // Duplicate callback cannot reopen a retired prompt.
+    session.epoch=2;session.host=false;recovery.observe(session);
+    recovery.observe(std::nullopt);assert(recovery.pending() && !recovery.session()->host);
+    recovery.dismiss();session.epoch=3;recovery.observe(session);
+    recovery.observe(session,true);assert(recovery.pending()); // Bounded control failure is terminal too.
+    recovery.dismiss();recovery.observe(std::nullopt);assert(!recovery.pending());
     campaign::PauseVotes host_pause,guest_pause;
     host_pause.reset(99,2);guest_pause.reset(99,2);
     guest_pause.local_menu(true);auto pause=guest_pause.packet(false);
@@ -105,6 +125,15 @@ int main() {
     host_gate.reset(99,2,Phase::progression);guest_gate.reset(99,2,Phase::progression);
     assert(!guest_gate.accept(changed)); // Selection cannot release progression.
     choice=host_gate.propose(2,0);assert(guest_gate.accept(choice));
+    auto advance=choice;advance.action=ChangeAction::advance;
+    assert(campaign::decode_mission_change(campaign::encode_mission_change(advance))==advance);
+    auto stale_advance=advance;stale_advance.mission=1;assert(!host_gate.accept(stale_advance));
+    assert(host_gate.accept(advance) && host_gate.peer_requested_continue() && host_gate.can_commit());
+    host_gate.commit();assert(host_gate.committed());
+    host_gate.reset(99,3,Phase::progression);
+    assert(!host_gate.peer_requested_continue() && !host_gate.accept(advance));
+    advance.phase=Phase::selection;advance.round=0;
+    rejects([&]{campaign::encode_mission_change(advance);});
     guest_gate.reset(99,3,Phase::progression);
     assert(!guest_gate.accept(choice)); // Previous attempt cannot advance a retry.
     campaign::Outcome result{99,1,0x422c0000,1,2}; // 43 seconds.

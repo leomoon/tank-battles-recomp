@@ -1,4 +1,5 @@
 #include "signaling.h"
+#include "campaign_recovery.h"
 #include "external/ps3recomp/libs/network/np_peer_transport.h"
 #include "matching_data.h"
 #include "peer_udp.h"
@@ -32,6 +33,7 @@ struct Connection {
     PeerAddress address;
     uint32_t status=1,latency=0;
     bool probing=false;
+    uint64_t campaign_epoch=0;
     std::chrono::steady_clock::time_point begin=std::chrono::steady_clock::now(),retry{};
 
 };
@@ -46,6 +48,8 @@ uint32_t next_context=1,next_connection=1;
 void event(uint32_t id,Connection& connection,uint32_t code,uint32_t error=0) {
     const auto ctx=contexts.find(connection.context);
     if (ctx==contexts.end()) return;
+    if (!code && error==unreachable && connection.campaign_epoch)
+        campaign::transport_failed(connection.campaign_epoch);
     const std::array handlers{ctx->second.handler,ctx->second.extended};
     for (unsigned i=code>=10?1:0;i<handlers.size();++i) {
         const auto h=handlers[i];
@@ -114,9 +118,15 @@ uint32_t execute(Op op,ppu_context& c) {
         for (unsigned i=0;i<16;++i) {const char byte=vm_read8(b+i);if(!byte)break;name.push_back(byte);}
         if (name.empty()) return invalid_argument;
         if (name==status().npid) return own_np_id;
+        const auto who=relationships();
+        const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+        const auto campaign_epoch=selected && selected->room && selected->peer_present?selected->epoch:0;
         for (auto it=connections.begin();it!=connections.end();++it) {
             if (it->second.context!=a || it->second.peer!=name) continue;
-            if (it->second.status) {vm_write32(out,it->first);return 0;}
+            if (it->second.status) {
+                if (op==Op::activate) it->second.campaign_epoch=campaign_epoch;
+                vm_write32(out,it->first);return 0;
+            }
             connections.erase(it);break;
         }
         if (op==Op::lookup) return bad_connection;
@@ -126,6 +136,7 @@ uint32_t execute(Op op,ppu_context& c) {
             return item.second.peer==name && item.second.status==2;
         });
         Connection next{a,std::move(name),{}, {}};
+        next.campaign_epoch=campaign_epoch;
         if (shared!=connections.end()) {
             next.address=shared->second.address;
             next.status=2;

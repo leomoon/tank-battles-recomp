@@ -48,6 +48,11 @@ BRIEFING_INPUT_HOOK = ('        if (!tb_campaign_briefing_ready(ctx, 1)) goto lo
                        'tb_campaign_dismiss_briefing:\n') + BRIEFING_INPUT
 BRIEFING_DECL = 'extern "C" int tb_campaign_briefing_ready(ppu_context*, int);\n'
 
+EXIT = 'void func_0009C258(ppu_context* ctx) {\n    PPU_MM_SNAP\n'
+EXIT_HOOK = '    tb_campaign_intentional_exit(ctx);\n'
+EXIT_DECL = 'extern "C" void tb_campaign_intentional_exit(ppu_context*);\n'
+EXIT_ANCHOR = '        ctx->lr = 0x0009C340; func_001536A0(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+
 
 def patch_campaign_gameplay(directory):
     sources = {p: p.read_text() for p in Path(directory).glob('ppu_recomp_*.cpp')}
@@ -197,6 +202,20 @@ def patch_campaign_gameplay(directory):
         source=source.replace(BRIEFING_POLL,BRIEFING_POLL_HOOK,1).replace(BRIEFING_INPUT,BRIEFING_INPUT_HOOK,1)
     elif source.count(BRIEFING_DECL)!=1 or source.count(BRIEFING_INPUT_HOOK)!=1:
         raise ValueError('Incomplete Campaign shared briefing declaration')
+    edits[path]=source
+    exits=[p for p, source in edits.items() if EXIT in source]
+    if len(exits)!=1:
+        raise ValueError('Missing or ambiguous Campaign native exit')
+    path=exits[0];source=edits[path]
+    begin=source.index(EXIT);end=source.index('\n}\n',begin)
+    if source[begin:end].count(EXIT_ANCHOR)!=1:
+        raise ValueError('Unexpected Campaign native exit cleanup')
+    if EXIT+EXIT_HOOK not in source:
+        if EXIT_DECL in source or EXIT_HOOK in source:
+            raise ValueError('Incomplete Campaign native exit hook')
+        source=source.replace(INCLUDE,INCLUDE+EXIT_DECL,1).replace(EXIT,EXIT+EXIT_HOOK,1)
+    elif source.count(EXIT_DECL)!=1:
+        raise ValueError('Incomplete Campaign native exit declaration')
     edits[path]=source
     for path, source in edits.items():
         if source != sources[path]:

@@ -1,5 +1,6 @@
 #include "ppu_recomp.h"
 #include "rpcn/campaign_ui_bridge.h"
+#include "rpcn/campaign_recovery.h"
 #include "rpcn/matching.h"
 #include "rpcn/matching_data.h"
 #include "fps_overlay.h"
@@ -13,6 +14,7 @@
 
 extern "C" void ps3_indirect_call(ppu_context*);
 extern "C" void tb_campaign_release_waiting(ppu_context*);
+extern "C" void tb_campaign_intentional_exit(ppu_context*);
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 
 extern void func_000B4CB0(ppu_context*);
@@ -31,6 +33,7 @@ extern void func_000C6B1C(ppu_context*);
 extern void func_000DE4C0(ppu_context*);
 extern void func_000D5F34(ppu_context*);
 extern void func_000DD370(ppu_context*);
+extern void func_000F015C(ppu_context*);
 
 namespace {
 using namespace tb::rpcn;
@@ -42,6 +45,10 @@ bool campaign_started=false;
 bool host_start=false;
 bool starting=false;
 bool restore_selection=false;
+campaign::Recovery recovery;
+bool recovery_shown=false,solo_return_pending=false;
+size_t recovery_choice=0;
+std::chrono::steady_clock::time_point solo_return_deadline;
 std::chrono::steady_clock::time_point start_deadline;
 uint32_t last_matching_state=~0u;
 void drain(ppu_context& ctx) {
@@ -176,6 +183,16 @@ struct Register {
 }
 
 extern "C" int tb_campaign_level_event(ppu_context* ctx) {
+    if (ctx->gpr[5]==6 && ctx->gpr[3]==waiting_level && !starting && last_matching_state!=5) {
+        // Native selector deactivation from Back is an intentional local exit,
+        // unlike a peer departure. The hidden online protocol must leave too.
+        tb_campaign_intentional_exit(ctx);
+        const auto a=app(),scene=a?vm_read32(a+0x20):0;
+        if (guest_range(scene,0x14dc)) vm_write32(scene+0xfb8+0x520,1);
+        auto guest=*ctx;func_001694C8(&guest);drain(guest);
+        guest.gpr[4]=0;func_00169284(&guest);drain(guest);
+        func_00154508(&guest);drain(guest);func_001536A0(&guest);drain(guest);
+    }
     if (campaign_started && selection()) return 0;
     if (active_level()==ctx->gpr[3] && selection()) {
         const auto scene=vm_read32(app()+0x20);
@@ -448,4 +465,80 @@ extern "C" void tb_campaign_create_join_menu(ppu_context* ctx) {
 extern "C" int tb_campaign_has_room() {
     const auto current=selection();
     return current && current->room;
+}
+
+
+extern "C" bool tb_campaign_recovery_pending() {return recovery.pending();}
+
+extern "C" void tb_campaign_recovery_update(ppu_context* ctx) {
+    const auto current=selection();
+    recovery.observe(current,campaign_control_failed());
+    const auto a=app();
+    const auto scene=a?vm_read32(a+0x20):0;
+    if (!guest_range(scene,0x14dc)) return;
+    if (solo_return_pending) {
+        // Scene changes are deferred by the original state machine. Wait for
+        // StateLobby to be current before replacing its menu with solo select.
+        const auto state=vm_read32(scene+4);
+        bool lobby=guest_range(state,8);
+        const auto name=lobby?vm_read32(state+4):0;
+        constexpr char expected[]="StateLobby";
+        lobby=lobby && guest_range(name,sizeof expected);
+        for (unsigned i=0;lobby && i<sizeof expected;++i) lobby=vm_read8(name+i)==expected[i];
+        if (lobby && !vm_read32(scene+8)) {
+            auto guest=*ctx;guest.gpr[3]=a;func_0001A1EC(&guest);drain(guest);
+            const auto manager=uint32_t(guest.gpr[3]);
+            if (guest_range(manager,4) && guest_range(vm_read32(manager),0x1c)) {
+                const auto opd=vm_read32(vm_read32(manager)+0x18);
+                if (guest_range(opd,8)) {
+                    solo_return_pending=false;
+                    guest=*ctx;guest.gpr[3]=0;func_000C6B1C(&guest);drain(guest);
+                    guest.gpr[4]=guest.gpr[3];guest.gpr[3]=manager;
+                    guest.ctr=vm_read32(opd);guest.gpr[2]=vm_read32(opd+4);
+                    ps3_indirect_call(&guest);drain(guest);
+                }
+            }
+        }
+        if (std::chrono::steady_clock::now()>=solo_return_deadline) solo_return_pending=false;
+    }
+    if (!recovery.pending()) return;
+    const auto departed=*recovery.session();
+    const std::vector<std::string> choices=departed.host
+        ?std::vector<std::string>{"CONTINUE SOLO AT LEVEL SELECT","RETURN TO MENU"}
+        :std::vector<std::string>{"HOST LEFT - RETURN TO MENU"};
+    if (!recovery_shown) {
+        tb_friends_panel_close();tb_panel_close();recovery_choice=0;recovery_shown=true;
+    }
+    if (!tb_panel_visible(InvitePicker::campaign_recovery))
+        tb_panel_show(InvitePicker::campaign_recovery,choices,recovery_choice);
+    const auto buttons=tb_panel_take_input();
+    if (departed.host && (buttons&0x50)) recovery_choice=1-recovery_choice;
+    tb_panel_update(InvitePicker::campaign_recovery,choices,recovery_choice);
+    if (!(buttons&0x6000)) return;
+    const bool solo=departed.host && recovery_choice==0 && !(buttons&0x2000);
+    recovery.dismiss();recovery_shown=false;
+    tb_panel_close_if(InvitePicker::campaign_recovery);
+    campaign::sessions.clear(departed.epoch);
+    tb_campaign_release_waiting(ctx);
+    pending_menu=0;invite_epoch=cancel_epoch=0;campaign_started=false;
+    entered_guest_epoch=0;
+    auto guest=*ctx;func_001694C8(&guest);drain(guest);
+    guest.gpr[4]=0;func_00169284(&guest);drain(guest);
+    func_00154508(&guest);drain(guest);func_001536A0(&guest);drain(guest);
+    vm_write32(scene+0xfb8+0x520,1);
+    if (solo) vm_write32(a+0x28,1);
+    guest=*ctx;guest.gpr[3]=scene;guest.gpr[4]=0xa3e180; // Native StateLobby string.
+    func_000F015C(&guest);drain(guest);
+    solo_return_pending=solo;
+    solo_return_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+}
+
+
+extern "C" void tb_campaign_intentional_exit(ppu_context*) {
+    const auto current=selection();
+    if (current && current->peer_present && !recovery.pending() && !campaign_control_failed()) {
+        recovery.dismiss();
+        campaign::sessions.clear(current->epoch);
+        pending_menu=0;invite_epoch=cancel_epoch=0;
+    }
 }

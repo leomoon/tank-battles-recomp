@@ -5,7 +5,7 @@ namespace tb::rpcn::campaign {
 // Mission choices use the same stock room-message transport as the briefing.
 // Capability/member metadata remains immutable for the lifetime of the room.
 enum class MissionPhase : uint8_t { selection=1, progression=2 };
-enum class MissionAction : uint8_t { offer=1, ready=2, commit=3 };
+enum class MissionAction : uint8_t { offer=1, ready=2, commit=3, advance=4 };
 struct MissionChange {
     uint64_t session=0;
     uint32_t sequence=0,round=0;
@@ -19,8 +19,8 @@ inline Bytes encode_mission_change(const MissionChange& value) {
     if (!value.session || !value.sequence || value.chapter>=10 || value.mission>=5 ||
         (value.phase!=MissionPhase::selection && value.phase!=MissionPhase::progression) ||
         (value.phase==MissionPhase::selection ? value.round!=0 : value.round==0) ||
-        value.action<MissionAction::offer || value.action>MissionAction::commit ||
-        (value.terminal && value.phase!=MissionPhase::progression))
+        value.action<MissionAction::offer || value.action>MissionAction::advance ||
+        ((value.terminal || value.action==MissionAction::advance) && value.phase!=MissionPhase::progression))
         throw std::runtime_error("Invalid Campaign mission change");
     Bytes bytes{'T','B','C','G',1,uint8_t(value.phase),uint8_t(value.action),0};
     append(bytes,value.session,8);append(bytes,value.sequence,4);append(bytes,value.round,4);
@@ -40,7 +40,7 @@ class MissionGate {
     uint32_t round=0,sequence=0;
     MissionPhase phase=MissionPhase::selection;
     std::optional<MissionChange> offer;
-    bool applied=false,peer_ready=false,released=false;
+    bool applied=false,peer_ready=false,released=false,peer_continue=false;
     bool matches(MissionChange value) const {
         if (!offer) return false;
         value.action=MissionAction::offer;return value==*offer;
@@ -48,7 +48,7 @@ class MissionGate {
 public:
     void reset(uint64_t nonce=0,uint32_t attempt=0,MissionPhase kind=MissionPhase::selection) {
         session=nonce;round=attempt;phase=kind;sequence=0;offer.reset();
-        applied=peer_ready=released=false;
+        applied=peer_ready=released=peer_continue=false;
     }
     MissionChange propose(uint8_t chapter,uint8_t mission,bool terminal=false) {
         if (offer && offer->chapter==chapter && offer->mission==mission && offer->terminal==terminal) return *offer;
@@ -63,10 +63,11 @@ public:
         if (value.action==MissionAction::offer) {
             if (value.sequence<sequence || (value.sequence==sequence && !matches(value))) return false;
             if (value.sequence==sequence) return true;
-            offer=value;sequence=value.sequence;applied=peer_ready=released=false;return true;
+            offer=value;sequence=value.sequence;applied=peer_ready=released=peer_continue=false;return true;
         }
         if (!matches(value)) return false;
         if (value.action==MissionAction::ready) peer_ready=true;
+        else if (value.action==MissionAction::advance) peer_ready=peer_continue=true;
         else if (applied) released=true;
         else return false;
         return true;
@@ -77,6 +78,7 @@ public:
     }
     bool can_commit() const {return offer && applied && peer_ready;}
     bool committed() const {return released;}
+    bool peer_requested_continue() const {return peer_continue;}
     void commit() {if (can_commit()) released=true;}
     std::optional<MissionChange> current() const {return offer;}
 };
