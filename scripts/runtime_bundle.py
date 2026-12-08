@@ -144,7 +144,11 @@ def pack(args):
     for folder in ('include','runtime/spu','runtime/platform','runtime/memory','libs/video'):
         for header in (sdk/folder).rglob('*.h'):
             copy(header,'sdk/'+header.relative_to(sdk).as_posix())
-    for name in ('runtime_entry.cpp','host_utf8_args.h','LICENSE'):
+    for header in ('campaign_guest_calls.h','fps_overlay.h','host_services.h'):
+        copy(ROOT/header,'src/'+header)
+    for header in sorted((ROOT/'rpcn').glob('*.h')):
+        copy(header,'src/rpcn/'+header.name)
+    for name in ('runtime_entry.cpp','campaign_ui.cpp','campaign_gameplay.cpp','host_utf8_args.h','LICENSE'):
         copy(ROOT/name,('src/' if name!='LICENSE' else 'licences/port/')+name)
     copy(sdk/'LICENSE','licences/ps3recomp/LICENSE')
     for path in (ROOT/'licenses').glob('*.txt'):

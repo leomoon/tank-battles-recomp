@@ -1,4 +1,5 @@
 #include "ppu_recomp.h"
+#include "campaign_guest_calls.h"
 #include "rpcn/client.h"
 #include "rpcn/campaign_session.h"
 #include "rpcn/matching_data.h"
@@ -6,13 +7,6 @@
 #include <array>
 #include <mutex>
 
-extern void func_00034EDC(ppu_context*);
-extern void func_00154508(ppu_context*);
-extern void func_001551EC(ppu_context*);
-extern void func_0001F2E4(ppu_context*);
-extern void func_00033AB0(ppu_context*);
-extern void func_0002DB30(ppu_context*);
-extern void func_0002E748(ppu_context*);
 extern "C" void ps3_indirect_call(ppu_context*);
 extern "C" void tb_campaign_recovery_update(ppu_context*);
 extern "C" bool tb_campaign_recovery_pending();

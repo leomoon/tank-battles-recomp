@@ -164,7 +164,7 @@ set_tests_properties(rpcn_worker_lifecycle PROPERTIES TIMEOUT 10)
 
 add_executable(campaign_ui campaign_ui.cpp "${PORT_ROOT}/campaign_ui.cpp" "${PORT_ROOT}/campaign_gameplay.cpp")
 target_include_directories(campaign_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/abi" "${PORT_ROOT}" "${SDK}/include")
-target_compile_definitions(campaign_ui PRIVATE PPU_NO_INLINE_LOADS NOMINMAX)
+target_compile_definitions(campaign_ui PRIVATE PPU_NO_INLINE_LOADS NOMINMAX TB_CAMPAIGN_DIRECT_CALLS)
 if(MSVC)
     target_compile_options(campaign_ui PRIVATE /UNDEBUG)
 else()

@@ -30,7 +30,7 @@ SCRIPT_ENTRIES = ("port.py", "runtime_abi.py", "patch_network_events.py", "toolc
                   "package_resources.py", "macos_bundle.py", "setup_engine.py", "player_folder.py", "builder_app.py",
                   "verify_builder.py", "verify_runtime_consumer.py", "prepare_runtime_fixture.py", "verify_runtime_smoke.py")
 SCRIPT_DATA = ("rap_format.json",)
-TOP_FILES = ("diagnostics_policy.h", "portable_player_paths.h", "online_pacing.cpp", "online_pacing_recovery.h", "host_services.h", "config.toml", "LICENSE", "runtime_entry.cpp", "player_settings.cpp", "ci/toolchain/manifest.json")
+TOP_FILES = ("campaign_ui.cpp", "campaign_gameplay.cpp", "diagnostics_policy.h", "portable_player_paths.h", "online_pacing.cpp", "online_pacing_recovery.h", "host_services.h", "config.toml", "LICENSE", "runtime_entry.cpp", "player_settings.cpp", "ci/toolchain/manifest.json")
 CMAKE_FILES = ("cmake/TitleCompileFlags.cmake", "cmake/PlayerLauncher.cmake", "cmake/LinuxSDL.cmake", "cmake/player-consumer/CMakeLists.txt")
 SDK = "external/ps3recomp"
 SDK_DIRS = ("tools", "cmake", "include", "runtime", "libs")
@@ -68,6 +68,7 @@ def resource_files(root: Path = ROOT) -> list[str]:
     names += [f"scripts/{name}" for name in SCRIPT_DATA]
     names += [name for name in TOP_FILES if (root / name).is_file()]
     names += [path.relative_to(root).as_posix() for path in sorted(root.glob("*.h"))]
+    names += [path.relative_to(root).as_posix() for path in sorted((root / "rpcn").glob("*.h"))]
     names += list(CMAKE_FILES)
     names += [path.relative_to(root).as_posix() for path in sorted((root / "launcher").glob("*")) if path.is_file()]
     names += [f"{SDK}/{name}" for name in SDK_FILES if (root / SDK / name).is_file()]

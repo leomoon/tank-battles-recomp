@@ -1,4 +1,5 @@
 #include "ppu_recomp.h"
+#include "campaign_guest_calls.h"
 #include "rpcn/campaign_ui_bridge.h"
 #include "rpcn/campaign_recovery.h"
 #include "rpcn/matching.h"
@@ -17,23 +18,6 @@ extern "C" void tb_campaign_release_waiting(ppu_context*);
 extern "C" void tb_campaign_intentional_exit(ppu_context*);
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 
-extern void func_000B4CB0(ppu_context*);
-extern void func_0001A1EC(ppu_context*);
-extern void func_001694C8(ppu_context*);
-extern void func_00169284(ppu_context*);
-extern void func_0014B1D4(ppu_context*);
-extern void func_000DCE84(ppu_context*);
-extern void func_00154508(ppu_context*);
-extern void func_001536A0(ppu_context*);
-extern void func_00154150(ppu_context*);
-extern void func_001AF47C(ppu_context*);
-extern void func_00156924(ppu_context*);
-extern void func_000C4F50(ppu_context*);
-extern void func_000C6B1C(ppu_context*);
-extern void func_000DE4C0(ppu_context*);
-extern void func_000D5F34(ppu_context*);
-extern void func_000DD370(ppu_context*);
-extern void func_000F015C(ppu_context*);
 
 namespace {
 using namespace tb::rpcn;
