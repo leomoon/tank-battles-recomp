@@ -9,6 +9,7 @@
 
 extern "C" void ps3_indirect_call(ppu_context*);
 extern "C" void tb_campaign_recovery_update(ppu_context*);
+extern "C" void tb_campaign_scene_flush(ppu_context*);
 extern "C" bool tb_campaign_recovery_pending();
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 
@@ -19,6 +20,9 @@ uint32_t round_serial=0;
 uint32_t attempt_object=0,attempt_chapter=0,attempt_mission=0;
 bool continue_requested=false;
 bool transition_consumed=false;
+bool scene_transition_applied=false;
+struct PendingScene {uint64_t epoch;uint32_t round,scene,name;};
+std::optional<PendingScene> pending_scene;
 std::mutex progress_lock;
 std::optional<std::array<uint8_t,0x1f8>> guest_progress;
 uint64_t guest_progress_epoch=0;
@@ -60,7 +64,7 @@ bool begin_attempt(ppu_context* ctx,const tb::rpcn::campaign::Selection& selecte
         return attempt_chapter==chapter && attempt_mission==mission;
     if (round_serial==UINT32_MAX) return false;
     attempt_object=object;attempt_chapter=chapter;attempt_mission=mission;
-    continue_requested=false;transition_consumed=false;
+    continue_requested=false;transition_consumed=false;scene_transition_applied=false;pending_scene.reset();
     campaign_begin_round(++round_serial,chapter,mission);
     return true;
 }
@@ -110,6 +114,7 @@ extern "C" void tb_campaign_save_payload(ppu_context* ctx) {
 
 extern "C" void tb_campaign_progress_cleanup(ppu_context* ctx) {
     tb_campaign_recovery_update(ctx);
+    tb_campaign_scene_flush(ctx);
     if (round_epoch && tb_campaign_recovery_pending()) {
         const auto logic=mission_object(ctx);
         if (logic && !vm_read8(logic+0x20)) {
@@ -194,6 +199,35 @@ extern "C" int tb_campaign_briefing_ready(ppu_context* ctx,int confirmed) {
     return campaign_briefing_ready(confirmed!=0);
 }
 
+static void campaign_briefing_source(ppu_context* ctx,uint32_t offset) {
+    using namespace tb::rpcn;
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    if (!selected || !selected->room || !selected->peer_present ||
+        !guest_range(ctx->gpr[4],0x1c) || vm_read32(ctx->gpr[4]+0x14)) return;
+    const auto app=vm_read32(0xaf1b38);
+    if (!guest_range(app,0x34)) return;
+    const auto scene=vm_read32(app+0x20);
+    if (!guest_range(scene,0x1d50)) return;
+    const auto chapters=vm_read32(scene+0x1d48),end=vm_read32(scene+0x1d4c);
+    const auto index=vm_read32(app+0x2c);
+    if (!guest_range(chapters,4) || end<=chapters || (end-chapters)%4 || end-chapters>40 ||
+        index>=(end-chapters)/4 || !guest_range(chapters,end-chapters)) return;
+    const auto chapter=vm_read32(chapters+index*4);
+    if (!guest_range(chapter,0x68)) return;
+    const auto missions=vm_read32(chapter+0x60),missions_end=vm_read32(chapter+0x64);
+    if (!guest_range(missions,4) || missions_end<=missions || (missions_end-missions)%4 || missions_end-missions>20) return;
+    const auto mission=vm_read32(missions);
+    if (!guest_range(mission,0xe8)) return;
+    // Reuse this chapter's native briefing content and frame when a mission
+    // supplies no custom prologue. Do not mutate mission definitions or saves.
+    const auto source=mission+offset;
+    if (vm_read32(source+0x14) && vm_read32(source+0x14)<=4096) ctx->gpr[4]=source;
+}
+
+extern "C" void tb_campaign_briefing_source(ppu_context* ctx) {campaign_briefing_source(ctx,0xcc);}
+extern "C" void tb_campaign_briefing_content_source(ppu_context* ctx) {campaign_briefing_source(ctx,0xb0);}
+
 extern "C" int tb_campaign_results_ready(ppu_context* ctx,int confirmed) {
     using namespace tb::rpcn;
     const auto who=relationships();
@@ -205,12 +239,10 @@ extern "C" int tb_campaign_results_ready(ppu_context* ctx,int confirmed) {
     // the committed transition once per actual mission object.
     if (transition_consumed) return 0;
     const auto app=vm_read32(0xaf1b38);
-    if (!guest_range(app,0x34)) return 0;
+    if (!guest_range(app,0x34) || vm_read32(app+0x2c)!=attempt_chapter ||
+        vm_read32(app+0x30)!=attempt_mission) return 0;
     const auto next=next_mission(ctx);
     if (!next) return 0;
-    const bool original=vm_read32(app+0x2c)==attempt_chapter && vm_read32(app+0x30)==attempt_mission;
-    const bool announced=vm_read32(app+0x2c)==next->chapter && vm_read32(app+0x30)==next->mission;
-    if (!original && !announced) return 0;
     bool ready=false;
     continue_requested|=confirmed!=0;
     if (selected->host) {
@@ -224,12 +256,6 @@ extern "C" int tb_campaign_results_ready(ppu_context* ctx,int confirmed) {
         ready=campaign_committed_mission(campaign::MissionPhase::progression).has_value();
     }
     transition_consumed=ready;
-    if (ready) {
-        // The native host scene message can arrive before the room commit on
-        // a slower guest. Continue itself still increments, so give it the
-        // completed level, rather than incrementing an already announced one.
-        vm_write32(app+0x2c,attempt_chapter);vm_write32(app+0x30,attempt_mission);
-    }
     return ready;
 }
 
@@ -301,4 +327,53 @@ extern "C" void tb_campaign_match_enter(ppu_context* ctx) {
     auto guest=*ctx;guest.gpr[3]=scene+0x152c;
     func_00034EDC(&guest);
     drain(guest);
+}
+
+
+extern "C" int tb_campaign_scene_request(ppu_context* ctx) {
+    using namespace tb::rpcn;
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    if (!selected || !selected->room || !selected->peer_present || selected->epoch!=round_epoch || !round_serial)
+        return 0;
+    const auto name=uint32_t(ctx->gpr[4]);
+    const auto named=[&](const char* text) {
+        for (unsigned i=0;;++i) {
+            if (!guest_range(name+i,1) || vm_read8(name+i)!=uint8_t(text[i])) return false;
+            if (!text[i]) return true;
+        }
+    };
+    if (!named("StateRound") && !named("StateMatch")) return 0;
+    const auto app=vm_read32(0xaf1b38);
+    if (!guest_range(app,0x34) || vm_read32(app+0x28)!=1 || ctx->gpr[3]!=vm_read32(app+0x20)) return 0;
+    const auto logic=mission_object(ctx);
+    if (!logic || logic!=attempt_object || !vm_read8(logic+0x21)) return 0;
+    const auto next=next_mission(ctx);
+    if (!next || next->terminal) return 0; // Native failure/retry and final completion are separate paths.
+    const auto choice=campaign_committed_mission(campaign::MissionPhase::progression);
+    if (!choice || choice->chapter!=next->chapter || choice->mission!=next->mission || choice->terminal) {
+        pending_scene=PendingScene{selected->epoch,round_serial,uint32_t(ctx->gpr[3]),name};
+        return 1;
+    }
+    if (scene_transition_applied) return 1;
+    // Native peer scene messages can overtake the RPCN commit. Preserve their
+    // native loading/round handshake, but select the agreed Campaign mission
+    // before the next state constructs its mission. Forcing StateMatch here
+    // would introduce an extra guest-only online loading handshake.
+    vm_write32(app+0x2c,choice->chapter);vm_write32(app+0x30,choice->mission);
+    pending_scene.reset();scene_transition_applied=true;
+    return 0;
+}
+
+extern "C" void tb_campaign_scene_flush(ppu_context* ctx) {
+    if (!pending_scene) return;
+    using namespace tb::rpcn;
+    const auto who=relationships();
+    const auto selected=campaign::sessions.snapshot(who.endpoint,who.npid,who.generation);
+    if (!selected || selected->epoch!=pending_scene->epoch || pending_scene->round!=round_serial ||
+        !selected->peer_present) {pending_scene.reset();return;}
+    if (!campaign_committed_mission(campaign::MissionPhase::progression)) return;
+    const auto request=*pending_scene;pending_scene.reset();
+    auto guest=*ctx;guest.gpr[3]=request.scene;guest.gpr[4]=request.name;
+    func_000F015C(&guest);drain(guest);
 }

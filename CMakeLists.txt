@@ -234,6 +234,8 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_online_pacing.py")
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_network_events.py")
+file(GLOB TB_CAMPAIGN_PATCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_campaign_*.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${TB_CAMPAIGN_PATCHES})
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_network_events.py"
     "${RECOMP_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 set(EXECUTION_SDK "${CMAKE_BINARY_DIR}/instrumented_sdk")

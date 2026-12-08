@@ -20,7 +20,7 @@ static bool progression_choice=false,progression_ready=false;
 static uint8_t progression_chapter=1,progression_mission=3;
 static bool progression_terminal=false;
 static unsigned failed_objectives=0;
-static unsigned applied_missions=0;
+static unsigned applied_missions=0,map_loads=0;
 static bool recovery_panel=false;
 static unsigned recovery_panels=0,scene_returns=0;
 static uint32_t recovery_buttons=0;
@@ -49,11 +49,15 @@ void tb_campaign_round_enter(ppu_context*);
 void tb_campaign_attempt_update(ppu_context*);
 int tb_campaign_finish_ready(ppu_context*);
 int tb_campaign_briefing_ready(ppu_context*,int);
+void tb_campaign_briefing_source(ppu_context*);
+void tb_campaign_briefing_content_source(ppu_context*);
 int tb_campaign_results_ready(ppu_context*,int);
 int tb_campaign_progression_ready(ppu_context*);
 void tb_campaign_save_payload(ppu_context*);
 void tb_campaign_progress_cleanup(ppu_context*);
 void tb_campaign_intentional_exit(ppu_context*);
+int tb_campaign_scene_request(ppu_context*);
+void tb_campaign_scene_flush(ppu_context*);
 }
 namespace tb::rpcn {
 bool guest_range(uint64_t a,uint64_t n) {return a>=0x1000 && a<=memory.size() && n<=memory.size()-a;}
@@ -112,7 +116,12 @@ void tb_panel_close() {recovery_panel=false;}
 void tb_panel_close_if(InvitePicker kind) {if(kind==InvitePicker::campaign_recovery)recovery_panel=false;}
 void tb_friends_panel_close() {}
 uint32_t tb_panel_take_input() {auto buttons=recovery_buttons;recovery_buttons=0;return buttons;}
-void func_000F015C(ppu_context* c) {assert(c->gpr[3]==0x2000 && c->gpr[4]==0xa3e180);++scene_returns;}
+void func_000F015C(ppu_context* c) {
+    assert(c->gpr[3]==0x2000);
+    if (c->gpr[4]==0xa3e180) {++scene_returns;return;}
+    if (tb_campaign_scene_request(c)) return;
+    assert(c->gpr[4]==0x19000);++map_loads; // Preserve native StateRound, including its handshake.
+}
 
 static void widget(uint32_t a,const char* name) {
     const auto length=std::strlen(name);
@@ -224,9 +233,8 @@ int main() {
     progression_choice=true;
     assert(!tb_campaign_results_ready(&ctx,1) && applied_missions==1); // Guest requests shared Continue; it still waits for the host commit.
     progression_ready=true;
-    vm_write32(0x1030,3); // Native scene announcement can precede its room-message commit.
     assert(tb_campaign_results_ready(&ctx,0) && tb_campaign_progression_ready(&ctx));
-    assert(vm_read32(0x1030)==2); // Native Continue must increment the completed level exactly once.
+    assert(vm_read32(0x1030)==2); // Only the original native Continue advances the level.
     assert(!tb_campaign_results_ready(&ctx,0)); // One commit cannot advance twice, even before indices change.
     assert(!tb_campaign_results_ready(&ctx,1)); // A held/repeated confirm cannot replay it.
     vm_write32(0x1030,3);
@@ -347,5 +355,37 @@ int main() {
     assert(!tb_campaign_level_event(&ctx));
     assert(!campaign::sessions.snapshot("server","Guest",1));
     tb_campaign_progress_cleanup(&ctx);assert(!recovery_panel && recovery_panels==2);
+
+    // Reproduce the actual UDP-before-room-commit path: no local debrief hook
+    // has run, but the peer requests StateRound with the old mission selected.
+    assert(campaign::sessions.begin(chosen,"server","Guest",1,29,false));
+    host=campaign::sessions.snapshot("server","Guest",1);assert(campaign::sessions.bind(host->epoch,29,chosen));
+    tb_campaign_match_enter(&ctx);tb_campaign_round_enter(&ctx);
+    mission_object=0xf500;tb_campaign_attempt_update(&ctx);
+    // Missions without a custom prologue still need a visible native panel.
+    vm_write32(0x16200,0x16500);vm_write32(0x165cc+0x14,53);vm_write32(0x165b0+0x14,43);
+    auto briefing=ctx;briefing.gpr[4]=0x17000;
+    tb_campaign_briefing_source(&briefing);assert(briefing.gpr[4]==0x165cc);
+    briefing.gpr[4]=0x17000;
+    tb_campaign_briefing_content_source(&briefing);assert(briefing.gpr[4]==0x165b0);
+    vm_write32(0x17000+0x14,37);briefing.gpr[4]=0x17000;
+    tb_campaign_briefing_source(&briefing);assert(briefing.gpr[4]==0x17000); // Custom sprite preserved.
+    vm_write32(0x17000+0x14,0);
+    vm_write32(0x2000+0x1d4c,0x16008);vm_write32(0x16164,0x16214);
+    vm_write8(mission_object+0x21,1);
+    std::memcpy(memory.data()+0x19000,"StateRound",11);
+    auto scene_request=ctx;scene_request.gpr[3]=0x2000;scene_request.gpr[4]=0x19000;
+    progression_chapter=1;progression_mission=3;progression_terminal=false;progression_ready=false;
+    assert(tb_campaign_scene_request(&scene_request));
+    assert(vm_read32(0x1030)==2 && !map_loads);
+    tb_campaign_scene_flush(&ctx);assert(!map_loads); // No early load or restarted old briefing.
+    progression_ready=true;tb_campaign_scene_flush(&ctx);
+    assert(map_loads==1 && vm_read32(0x102c)==1 && vm_read32(0x1030)==3);
+    tb_campaign_scene_flush(&ctx);assert(map_loads==1);
+    scene_request.gpr[4]=0x19000;
+    assert(tb_campaign_scene_request(&scene_request)); // Duplicate request cannot load twice.
+    campaign::sessions.clear();tb_campaign_round_enter(&ctx);
+    tb_campaign_briefing_source(&briefing);assert(briefing.gpr[4]==0x17000); // Solo remains native.
+    assert(!tb_campaign_scene_request(&scene_request)); // Genuine solo scene changes remain native.
 
 }

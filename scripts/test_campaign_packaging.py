@@ -11,7 +11,7 @@ class CampaignPackaging(unittest.TestCase):
         audit(files)
         needed={'campaign_ui.cpp','campaign_gameplay.cpp','campaign_guest_calls.h',
                 'scripts/patch_campaign_gameplay.py','scripts/patch_campaign_progression.py',
-                'scripts/patch_campaign_save.py','scripts/patch_campaign_ui.py'}
+                'scripts/patch_campaign_save.py','scripts/patch_campaign_ui.py','scripts/patch_campaign_scene.py'}
         for name in ('campaign_ui.cpp','campaign_gameplay.cpp','campaign_guest_calls.h'):
             for header in re.findall(r'^#include "([^"]+)"', (ROOT/name).read_text(),re.M):
                 if header!='ppu_recomp.h':needed.add(header)

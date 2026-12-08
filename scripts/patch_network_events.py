@@ -6,6 +6,7 @@ from patch_campaign_ui import patch_campaign_ui
 from patch_campaign_gameplay import patch_campaign_gameplay
 from patch_campaign_progression import patch_campaign_progression
 from patch_campaign_save import patch_campaign_save
+from patch_campaign_scene import patch_campaign_scene
 
 
 SIGNATURE = "void func_001530E0(ppu_context* ctx) {\n    PPU_MM_SNAP\n"
@@ -42,6 +43,7 @@ def patch(directory):
     patch_campaign_gameplay(directory)
     patch_campaign_progression(directory)
     patch_campaign_save(directory)
+    patch_campaign_scene(directory)
     matches = []
     score_matches = []
     for path in Path(directory).glob("ppu_recomp_*.cpp"):

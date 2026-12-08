@@ -13,7 +13,8 @@ class CampaignGameplayPatchTests(unittest.TestCase):
                 game.MATCH + ''.join(game.MATCH_ANCHORS) + '    return;\n}\n' +
                 game.DESTROY + game.DESTROY_ANCHOR + '    return;\n}\n' +
                 game.CONTROLLER + game.CONTROLLER_ANCHOR + '    return;\n}\n' +
-                game.ROUND + game.ROUND_ANCHOR + '    return;\n}\n' +
+                game.ROUND + game.ROUND_ANCHOR + game.BRIEFING_CONTENT + game.BRIEFING_SOURCE + game.ROUND_BRIEFING +
+                'loc_0009E1E8:\n    return;\n}\n' +
                 game.UPDATE + game.UPDATE_ANCHOR + '    return;\n}\n' +
                 game.EXIT + game.EXIT_ANCHOR + '    return;\n}\n' +
                 'void func_000A84C0(ppu_context* ctx) {\n' + game.FINISH +
@@ -32,6 +33,9 @@ class CampaignGameplayPatchTests(unittest.TestCase):
             self.assertIn('else func_000C4F50(ctx);', source)
             self.assertIn(game.CREATE_HOOK, source)
             self.assertIn(game.HOST_HOOK, source)
+            self.assertIn(game.ROUND_BRIEFING_HOOK, source)
+            self.assertIn(game.BRIEFING_SOURCE_HOOK, source)
+            self.assertIn(game.BRIEFING_CONTENT_HOOK, source)
             for _ in range(2):
                 ui.patch_campaign_ui(directory)
                 game.patch_campaign_gameplay(directory)
@@ -55,6 +59,12 @@ class CampaignGameplayPatchTests(unittest.TestCase):
                            good + game.CONTROLLER_DECL,
                            good.replace(game.ROUND, ''),
                            good.replace(game.ROUND_ANCHOR, ''),
+                           good.replace(game.ROUND_BRIEFING, ''),
+                           good.replace(game.BRIEFING_SOURCE, ''),
+                           good.replace(game.BRIEFING_CONTENT, ''),
+                           good + game.BRIEFING_CONTENT_DECL,
+                           good + game.BRIEFING_SOURCE_DECL,
+                           good.replace('loc_0009E1E8:\n', ''),
                            good.replace(game.UPDATE_ANCHOR, ''),
                            good + game.UPDATE_DECL,
                            good.replace(game.EXIT_ANCHOR, ''),

@@ -33,6 +33,15 @@ ROUND = 'void func_0009D704(ppu_context* ctx) {\n    PPU_MM_SNAP\n'
 ROUND_HOOK = '    tb_campaign_round_enter(ctx);\n'
 ROUND_DECL = 'extern "C" void tb_campaign_round_enter(ppu_context*);\n'
 ROUND_ANCHOR = '        ctx->lr = 0x0009D794; func_0001918C(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+ROUND_BRIEFING = ('loc_0009D9BC:\n'
+                  '        ctx->gpr[0] = vm_read32(ctx->gpr[1] + 0x11C);\n')
+ROUND_BRIEFING_HOOK = ROUND_BRIEFING + '        if (tb_campaign_has_room()) goto loc_0009E1E8;\n'
+BRIEFING_SOURCE = '        ctx->lr = 0x0009D9B8; func_007C8DE8(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+BRIEFING_SOURCE_HOOK = '        tb_campaign_briefing_source(ctx);\n' + BRIEFING_SOURCE
+BRIEFING_SOURCE_DECL = 'extern "C" void tb_campaign_briefing_source(ppu_context*);\n'
+BRIEFING_CONTENT = '        ctx->lr = 0x0009D8E0; func_007C8DE8(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+BRIEFING_CONTENT_HOOK = '        tb_campaign_briefing_content_source(ctx);\n' + BRIEFING_CONTENT
+BRIEFING_CONTENT_DECL = 'extern "C" void tb_campaign_briefing_content_source(ppu_context*);\n'
 UPDATE = 'void func_000AAC5C(ppu_context* ctx) {\n    PPU_MM_SNAP\n'
 UPDATE_DECL = 'extern "C" void tb_campaign_attempt_update(ppu_context*);\n'
 UPDATE_HOOK = '    tb_campaign_attempt_update(ctx);\n'
@@ -160,6 +169,34 @@ def patch_campaign_gameplay(directory):
         source=source.replace(INCLUDE,INCLUDE+ROUND_DECL,1).replace(ROUND,ROUND+ROUND_HOOK,1)
     elif source.count(ROUND_DECL)!=1:
         raise ValueError('Incomplete Campaign round declaration')
+    # Some native missions have no extra briefing text and skip the entire
+    # instructions panel. Online co-op always enters that original panel so
+    # every new mission waits at the shared briefing/countdown barrier.
+    begin=source.index(ROUND);end=source.index('\n}\n',begin)
+    if source[begin:end].count(ROUND_BRIEFING)!=1 or source[begin:end].count('loc_0009E1E8:\n')!=1:
+        raise ValueError('Unexpected Campaign per-mission briefing instructions')
+    if ROUND_BRIEFING_HOOK not in source:
+        source=source.replace(ROUND_BRIEFING,ROUND_BRIEFING_HOOK,1)
+    if HOST_DECL not in source:
+        source=source.replace(INCLUDE,INCLUDE+HOST_DECL,1)
+    if source.count(BRIEFING_SOURCE)!=1:
+        raise ValueError('Unexpected Campaign briefing sprite source')
+    if BRIEFING_SOURCE_HOOK not in source:
+        if BRIEFING_SOURCE_DECL in source:
+            raise ValueError('Incomplete Campaign briefing source hook')
+        source=source.replace(INCLUDE,INCLUDE+BRIEFING_SOURCE_DECL,1)
+        source=source.replace(BRIEFING_SOURCE,BRIEFING_SOURCE_HOOK,1)
+    elif source.count(BRIEFING_SOURCE_DECL)!=1:
+        raise ValueError('Incomplete Campaign briefing source declaration')
+    if source.count(BRIEFING_CONTENT)!=1:
+        raise ValueError('Unexpected Campaign briefing content source')
+    if BRIEFING_CONTENT_HOOK not in source:
+        if BRIEFING_CONTENT_DECL in source:
+            raise ValueError('Incomplete Campaign briefing content hook')
+        source=source.replace(INCLUDE,INCLUDE+BRIEFING_CONTENT_DECL,1)
+        source=source.replace(BRIEFING_CONTENT,BRIEFING_CONTENT_HOOK,1)
+    elif source.count(BRIEFING_CONTENT_DECL)!=1:
+        raise ValueError('Incomplete Campaign briefing content declaration')
     edits[path]=source
     updates=[p for p, source in edits.items() if UPDATE in source]
     if len(updates)!=1:
