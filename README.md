@@ -4,7 +4,7 @@ Play **Tank Battles for PS3 (NPUB30154)** natively on Linux, Windows and Apple S
 
 ## Build and play
 
-Download your platform's builder from [GitHub Releases](https://github.com/leomoon/tank-battles-recomp/releases). Both builders include the compiler and build tools. You’ll need a Vulkan-capable GPU and driver to play.
+Download your platform's builder from [GitHub Releases](https://github.com/leomoon/tank-battles-recomp/releases). The builders include the compiler and build tools. You’ll need a Vulkan-capable GPU and driver to play.
 
 - On **Linux (x86-64)**, make `Builder.AppImage` executable in your file manager or with `chmod +x Builder.AppImage`, then open it. For systems without FUSE, see the [AppImage launch options](docs/TOOLCHAIN.md#the-standalone-builders).
 - On **Windows (x64)**, open `Builder.exe`.
@@ -29,6 +29,10 @@ Windows, Linux and macOS builders use SDL3 through SDL2-compat for native suppor
 On Windows, the game automatically prefers XInput when an XInput controller is connected and uses SDL otherwise. XInput slots keep their player numbers. For an SDL-only or mixed-controller setup, launch with `TB_PAD_BACKEND=sdl`; `TB_PAD_BACKEND=xinput` forces XInput. The default is `auto`. These overrides apply to the game, not the login launcher.
 
 ## Online multiplayer and network ports
+
+Online play supports Battle and **two-player Campaign co-op**, with one player per computer and matching updated builds. To host Campaign, choose **Campaign → One player**, highlight a mission in the normal level-select screen, then press **F2** or **Select + Triangle** to invite a friend. On a Mac, **Cmd+2** also opens that dialog. The invited player accepts through **Online Battle → Accept Invitation** and joins the host's Campaign selector. The host chooses the mission and starts both players. Solo Campaign and the original two-local-controller option remain available.
+
+Either player can dismiss the briefing or debrief for both screens. A successful mission advances both peers to the next level. Opening the original pause menu pauses both; play resumes when both pause menus are closed. The host saves completed Campaign progress. The invited player's existing solo/local progress is preserved. If a partner leaves, the host can return to solo level select or the main menu; the guest returns to the main menu. See [Campaign controls and validation](docs/ONLINE_CAMPAIGN_COOP.md) for details and current testing limits.
 
 Each player needs a separate RPCN account. Room discovery and invitations use RPCN, while gameplay connects directly between players over **UDP port 3658**. Being able to sign in or see a public room does not confirm that the direct gameplay connection is reachable.
 

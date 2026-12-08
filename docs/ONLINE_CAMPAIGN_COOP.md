@@ -23,7 +23,7 @@ The following addresses refer to NPUB30154 with decrypted EBOOT SHA-256 `31c0bba
 
 The online-session flag and game mode being separate makes a reuse experiment possible. It does not prove that the original online actor registry can represent the Campaign enemy roster, objectives, or progression.
 
-## Existing synchronization and investigation gaps
+## Original synchronization and investigation gaps (historical)
 
 | Area | Existing mechanism to retain | Campaign proof still required |
 | --- | --- | --- |
@@ -35,11 +35,11 @@ The online-session flag and game mode being separate makes a reuse experiment po
 | RNG | Existing `MSG_RANDOM_SEED` message and `RandomContextLehmer`; online initialization calls `0x0016C9B0` | The traced initialization resets the two RNG contexts through `0x000F322C` with seed `0x670EEA4C`. Preserve this path and verify Campaign scripts do not consume authoritative random state independently. |
 | Projectiles, terrain, pickups and damage | Original Battle simulation and its event stream | Compare actual effects on both peers. Shared classes and identical maps alone do not prove synchronization. |
 | Campaign objectives and outcome | Original Campaign round logic and local co-op results | Identify additional state not carried by Battle, including shared lives, success/failure and mission transitions. |
-| Saving | Original Campaign save path | Host progress ownership, guest save preservation and exactly-once completion remain to be implemented. |
+| Saving | Original Campaign save path | Host progress ownership and guest save preservation are implemented; see the progress-ownership validation below. |
 
 The decrypted first mission contains two player tank placements, one enemy tank and blocks. Across Campaign mission maps, the object classes include `Tank`, `Block`, `Dummy`, `Powerup`, `Turret`, `Mine` and `Zone`. Therefore a successful first-mission experiment must not be generalized to all Campaign missions without checking turret, mine and zone/objective behavior. Campaign tank templates share the normal tank/template format but use distinct enemy behavior parameters.
 
-## Development probe
+## Initial development probe (historical)
 
 The disposable probe retains Online Battle room creation, peer connection and the original online-session flag, then switches the common `StateMatch::Enter` boundary to Campaign mode and two human players. Chapter/mission indices default to zero. It is opt-in only in a developer build and modifies no RPCN server configuration or protocol. This deliberately tests the existing machinery before designing additional messages.
 
@@ -59,7 +59,7 @@ python -m unittest discover -s scripts -p test_campaign_coop_probe.py
 
 The probe runs as two ungrouped Linux windows with `RelayDiagA` and `RelayDiagB` on `play.lmx.to`, separate writable profiles, and the existing same-host UDP test adapter. Same-host testing is not cross-machine or cross-platform acceptance. Test control uses per-process guest input; native SDL controller handling is retained. Local captures and detailed traces live under `analysis/campaign-coop/step1/`.
 
-## Initial two-peer findings
+## Initial two-peer findings (historical)
 
 The first-mission probe loads the same Campaign briefing and three tank actors on both peers while keeping the existing online connection. Each account controls its own human tank; controlled movement and shots appear on both views. The invited player kills the enemy and both peers show mission success with the same player-two kill count. Both windows display approximately 59 to 60 completed FPS in this observation. A timeout also returns both to the same mission briefing and reduces the shared remaining tries from three to two. These observations support reuse of the existing actor controller and gameplay transport, not a replacement simulation protocol.
 
@@ -135,7 +135,7 @@ A three-window comparison with untouched offline solo Campaign confirms that a 1
 
 Chapter 1 Mission 2 provides the additional two-enemy comparison in both host assignments. Local and remote human ownership and host-only AI ownership are retained, guest movement and shots affect both views, and the B-host run reaches Mission Succeeded on both peers after the guest kills both enemies. The A-host comparison includes natural timeout and retry. The earlier Chapter 2 Mission 1 probe supplies natural pickup, weapon-change and destructible-terrain evidence; the first two missions contain no placed pickup. These representative checks do not establish every later turret, mine or zone mission. A rebuilt first-mission session additionally verifies that natural timeout returns both peers to a paused 120-second briefing, remains paused without input, and resumes both after guest-only confirmation.
 
-Completing that rebuilt retry produces identical debriefs with 44 seconds, one player-two kill, one destroyed structure and 5,050 total points. Both mission objects contain exactly 44.06655502319336 seconds. The preceding failed attempt remains in the native history at zero, so this also checks that its completion value cannot leak into the next attempt. Missions that skip briefing establish the same generation through the regular Campaign update; the focused fixture covers that path. Progression, shared pause, save ownership, lifecycle recovery and packaged acceptance remain the following implementation stages.
+Completing that rebuilt retry produces identical debriefs with 44 seconds, one player-two kill, one destroyed structure and 5,050 total points. Both mission objects contain exactly 44.06655502319336 seconds. The preceding failed attempt remains in the native history at zero, so this also checks that its completion value cannot leak into the next attempt. The regular Campaign update also establishes the same generation if no briefing poll has occurred. The later per-mission briefing fix, progression, shared pause, save ownership and lifecycle recovery are described below; packaged acceptance is checked separately.
 
 
 ## Mission progression, pause and progress ownership
@@ -168,3 +168,8 @@ Live ungrouped checks covered guest departure from shared level select, immediat
 ## Next-mission scene ordering and per-mission briefing validation
 
 The native scene-request race and missing briefing assets are separate issues. A live guest-only Mission 1 debrief confirmation now loads Chapter 1 Mission 2 on both peers. Both clients visibly display the populated native briefing with its Continue button, and their mission clocks remain exactly 120 while the screen is open. A single host confirmation dismisses both panels and starts both native countdowns. The later sample records 98.9785 / 98.8285 remaining seconds in sequential reads, with the same mission indices, actor roster and active gameplay. Mission 1's final time is exactly 100.57391357421875 on both peers. No new briefing confirm was injected before the held-panel captures. These are ungrouped Linux instances with isolated accounts/profiles and normal gameplay input; real cross-computer acceptance is still deferred until successful builder CI.
+
+
+## Packaged build validation
+
+Production manual CI [47980470267](https://github.com/leomoon/tank-battles-recomp/actions/runs/47980470267) builds commit `28ca989` with developer diagnostics disabled. All Linux, Windows and Apple Silicon macOS builders passed, as did the macOS consumer, Linux consumer and both Windows consumer runners (2022 and 2025). The jobs verify packaged runtime relocation, title-adapter linkage, builder resource closure, native RPCN fixtures and building/starting game-free synthetic players with bundled tools. They do not replace purchased-game cross-platform Campaign acceptance, which the user deferred to their subsequent builder test. A controlled Campaign impairment/performance comparison also remains open.
