@@ -2,6 +2,7 @@
 
 #include "client.h"
 #include "peer_udp.h"
+#include "campaign_session.h"
 #include <algorithm>
 #include <span>
 #include <stdexcept>
@@ -53,9 +54,11 @@ struct RoomResult {
     uint16_t owner=0;
     uint16_t member=0;
     uint16_t count=0;
+    std::optional<campaign::Descriptor> campaign;
 };
 
 Bytes room_request(Request command, uint32_t guest_request);
+Bytes campaign_room_update(const campaign::Descriptor&);
 Bytes frame_protobuf(Bytes communication_id, const Bytes& body);
 RoomResult room_reply(Request command, const Reply& reply, std::string_view npid);
 

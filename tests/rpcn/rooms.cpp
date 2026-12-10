@@ -228,6 +228,33 @@ void wire_checks() {
     vm_write32(request,1); vm_write32(request+16,2);
     const Bytes expected{8,1,24,2,0x82,1,0};
     assert(room_request(Request::create_room,request)==expected);
+    auto varint=[](Bytes& out,uint64_t value){do{out.push_back((value&127)|(value>=128?128:0));value>>=7;}while(value);};
+    auto number=[&](Bytes& out,unsigned field,uint64_t value){varint(out,field*8);varint(out,value);};
+    auto data=[&](Bytes& out,unsigned field,const Bytes& value){varint(out,field*8+2);varint(out,value.size());out.insert(out.end(),value.begin(),value.end());};
+    campaign::Descriptor descriptor{123,456,1,2,0,0,{}};descriptor.content[0]=7;
+    auto reply_with_attribute=[&](Bytes payload,bool duplicate=false){
+        Bytes internal,owner,user,member,attr,attrid,record;
+        number(internal,4,456);number(owner,1,1);data(internal,8,owner);
+        data(user,1,Bytes{'F','i','x','t','u','r','e','P','l','a','y','e','r'});
+        data(member,1,user);number(member,3,1);data(internal,7,member);
+        number(attrid,1,campaign::room_attribute);data(attr,1,attrid);data(attr,2,payload);
+        data(record,3,attr);data(internal,11,record);if(duplicate)data(internal,11,record);
+        auto framed=frame_protobuf({},internal);framed.insert(framed.begin(),0);return Reply{framed};
+    };
+    const auto campaign_reply=room_reply(Request::get_room_data,reply_with_attribute(campaign::encode(descriptor)),"FixturePlayer");
+    assert(campaign_reply.campaign==descriptor);
+    assert(!room_reply(Request::get_room_data,reply_with_attribute(Bytes{'f','i','x','t','u','r','e'}),"FixturePlayer").campaign);
+    for(unsigned scenario=0;scenario<4;++scenario) {
+        auto invalid=descriptor;
+        if(scenario==0)invalid.room++;
+        if(scenario==1){invalid.host=2;invalid.guest=1;}
+        auto payload=campaign::encode(invalid);if(scenario==2)payload[5]=2;
+        bool rejected=false;
+        try{room_reply(Request::get_room_data,reply_with_attribute(payload,scenario==3),"FixturePlayer");}
+        catch(const std::runtime_error&){rejected=true;}
+        assert(rejected);
+    }
+    assert(!campaign_room_update(descriptor).empty());
     for (const Reply bad : {Reply{},Reply{{0,255,255,255,255}},Reply{{0,1,0,0,0,255}}}) {
         bool rejected=false;
         try { room_reply(Request::create_room,bad,"FixturePlayer"); }

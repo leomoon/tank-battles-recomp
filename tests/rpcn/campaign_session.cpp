@@ -1,0 +1,62 @@
+#include "rpcn/campaign_session.h"
+#include <cassert>
+using namespace tb::rpcn::campaign;
+int main() {
+    Descriptor d{123,456,1,2,0,0,{}};d.content[0]=7;
+    assert(decode(encode(d))==d);
+    auto bad=encode(d);bad[5]=2;assert(!decode(bad));
+    bad=encode(d);bad.pop_back();assert(!decode(bad));
+    bad=encode(d);bad[6]=4;assert(!decode(bad));
+    const std::array<uint8_t,3> native{1,2,3};
+    const auto invitation=wrap(d,native);const auto read=unwrap(invitation);
+    assert(read && read->descriptor==d && read->native==std::vector<uint8_t>(native.begin(),native.end()));
+    bad=invitation;bad.push_back(0);assert(!unwrap(bad));
+    auto offer=d;offer.guest=0;assert(decode(encode(offer)));
+    Session host,guest;
+    assert(!host.open(offer,1,d.content));assert(!host.open(d,3,d.content));
+    auto wrong=d.content;wrong[0]=9;assert(!host.open(d,1,wrong));
+    assert(host.open(d,1,d.content));assert(guest.open(d,2,d.content));
+    assert(host.human_slot(1)==0 && host.human_slot(2)==1 && !host.human_slot(3));
+    assert(!host.open(d,1,d.content));assert(!guest.propose(Phase::tanks,Action::advance,5,0,0,0));
+    uint64_t tick=1;
+    auto transition=[&](Phase phase,Action action=Action::advance) {
+        auto c=host.propose(phase,action,tick,0,0,100);assert(c);
+        assert(decode_commit(encode_commit(*c))==c);
+        auto wire=encode_commit(*c);wire[51]=1;assert(!decode_commit(wire));
+        for(unsigned n=0;n<wire.size();++n)assert(!decode_commit(std::span(wire).first(n)));
+        auto altered=*c;altered.session++;assert(!guest.stage(altered,1,100));
+        altered=*c;altered.transition++;assert(!guest.stage(altered,1,100));
+        assert(!guest.stage(*c,2,100));assert(guest.stage(*c,1,100));
+        assert(guest.stage(*c,1,200)); // Idempotent receipt, no deadline extension.
+        assert(!host.apply(*c,1,tick));assert(!host.ready(3,123,c->transition));
+        assert(!host.ready(2,124,c->transition));
+        assert(host.ready(2,123,c->transition));assert(guest.ready(1,123,c->transition));
+        assert(!host.apply(*c,1,tick+1));assert(!guest.apply(*c,2,tick));
+        assert(host.apply(*c,1,tick));assert(guest.apply(*c,1,tick));
+        assert(!host.apply(*c,1,tick));assert(!guest.stage(*c,1,200));++tick;
+    };
+    transition(Phase::tanks);transition(Phase::loading);assert(host.attempt()==1);
+    transition(Phase::briefing);transition(Phase::intro);transition(Phase::playing);
+    transition(Phase::playing,Action::pause);assert(host.paused() && guest.paused());
+    assert(!host.propose(Phase::debrief,Action::advance,tick,0,0,0));
+    transition(Phase::playing,Action::resume);assert(!host.paused());
+    transition(Phase::loading,Action::retry);assert(host.attempt()==2);
+    auto pending=host.propose(Phase::briefing,Action::advance,tick,0,0,100);assert(pending);
+    assert(!host.expire(10099));assert(host.expire(10100));assert(host.phase()==Phase::exited);
+    assert(!host.ready(2,123,pending->transition));assert(!host.apply(*pending,1,tick));
+    assert(host.open(d,1,d.content));
+    auto other=d;other.session++;
+    guest.close();assert(guest.open(other,2,d.content));assert(!guest.stage(*pending,1,100));
+    host.close();guest.close();d.mission=4;
+    assert(host.open(d,1,d.content));assert(guest.open(d,2,d.content));
+    for(auto to:{Phase::tanks,Phase::loading,Phase::briefing,Phase::intro,Phase::playing,Phase::debrief,Phase::transition}) {
+        const auto c=host.propose(to,Action::advance,1,0,4,100);assert(c);
+        assert(guest.stage(*c,1,100));assert(host.ready(2,123,c->transition));assert(guest.ready(1,123,c->transition));
+        assert(host.apply(*c,1,1));assert(guest.apply(*c,1,1));
+    }
+    assert(!host.propose(Phase::loading,Action::advance,2,1,1,100)); // +2 is invalid.
+    const auto next=host.propose(Phase::loading,Action::advance,2,1,0,100);assert(next);
+    assert(guest.stage(*next,1,100));assert(host.ready(2,123,next->transition));assert(guest.ready(1,123,next->transition));
+    assert(host.apply(*next,1,2));assert(guest.apply(*next,1,2));
+    assert(host.descriptor().chapter==1 && host.descriptor().mission==0 && host.attempt()==2);
+}

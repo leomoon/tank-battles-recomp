@@ -1,5 +1,7 @@
 #pragma once
 #include "client.h"
+#include "campaign_session.h"
+#include <optional>
 #include <span>
 
 namespace tb::rpcn {
@@ -9,6 +11,7 @@ struct BasicMessage {
     uint16_t type=3, subtype=0;
     uint32_t features=0;
     std::vector<unsigned char> data;
+    std::optional<campaign::Descriptor> campaign;
 };
 std::vector<unsigned char> encode_basic_message(const BasicMessage&, const std::vector<std::string>& recipients);
 BasicMessage decode_basic_notification(std::span<const unsigned char>);

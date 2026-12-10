@@ -34,8 +34,9 @@ void text(std::string& out,View input,size_t limit) {
 }
 
 std::vector<unsigned char> encode_basic_message(const BasicMessage& msg,const std::vector<std::string>& recipients) {
+    const auto attachment=msg.campaign?campaign::wrap(*msg.campaign,msg.data):msg.data;
     if (msg.communication_id.size()!=12 || msg.type!=3 || msg.subtype>1 || msg.id ||
-        (msg.features&0x7ff8) || msg.data.empty() || msg.data.size()>1024 ||
+        (msg.features&0x7ff8) || attachment.empty() || attachment.size()>1024 ||
         msg.subject.size()>128 || msg.body.size()>512 || recipients.empty() || recipients.size()>16)
         throw std::runtime_error("Unsupported invitation fields");
     Bytes message;
@@ -44,7 +45,7 @@ std::vector<unsigned char> encode_basic_message(const BasicMessage& msg,const st
         Bytes wrapped; number(wrapped,1,value); data(message,field,wrapped);
     }
     number(message,5,msg.features); data(message,6,bytes(msg.subject));
-    data(message,7,bytes(msg.body)); data(message,8,msg.data);
+    data(message,7,bytes(msg.body)); data(message,8,attachment);
     Bytes request; data(request,1,message);
     for (const auto& npid:recipients) {
         if (npid.size()<3 || npid.size()>16 || npid.find_first_not_of(
@@ -102,6 +103,11 @@ BasicMessage decode_basic_notification(View input) {
     }
     if (msg.communication_id.size()!=12 || msg.type!=3 || msg.subtype>1 || msg.data.empty())
         throw std::runtime_error("Unsupported invitation message");
+    if(campaign::campaign_envelope(msg.data)) {
+        auto invitation=campaign::unwrap(msg.data);
+        if(!invitation)throw std::runtime_error("Unsupported Campaign invitation");
+        msg.campaign=invitation->descriptor;msg.data=std::move(invitation->native);
+    }
     return msg;
 }
 }

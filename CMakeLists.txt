@@ -368,6 +368,7 @@ set(TB_HOST_SOURCES
     rpcn/friends.cpp
     rpcn/basic.cpp
     rpcn/basic_wire.cpp
+    rpcn/campaign_session.cpp
     rpcn/score.cpp
     rpcn/score_wire.cpp
     rpcn/matching.cpp

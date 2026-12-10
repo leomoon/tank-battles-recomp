@@ -342,6 +342,16 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
     image.write(at+40,result.count,4);
     groups(image,at+52,fields.each(9));
     image.write(at+60,result.flags,4);
+    for(const auto attribute:fields.each(11)) {
+        const Fields record(attribute),value(record.bytes(3));
+        if(value.wrapped(1)!=campaign::room_attribute)continue;
+        if(!campaign::campaign_envelope(value.bytes(2)))continue;
+        if(result.campaign)throw std::runtime_error("Duplicate Campaign room descriptor");
+        const auto descriptor=campaign::decode(value.bytes(2));
+        if(!descriptor || descriptor->room!=result.room || descriptor->host!=result.owner)
+            throw std::runtime_error("Invalid Campaign room descriptor");
+        result.campaign=*descriptor;
+    }
     image_attrs(image,at+64,fields.each(11),Attribute::internal);
     return at;
 }
@@ -378,6 +388,14 @@ Bytes frame_protobuf(Bytes communication_id, const Bytes& body) {
         communication_id.push_back(static_cast<unsigned char>(body.size()>>(i*8)));
     communication_id.insert(communication_id.end(),body.begin(),body.end());
     return communication_id;
+}
+
+Bytes campaign_room_update(const campaign::Descriptor& descriptor) {
+    Bytes out,attribute;
+    number(out,1,descriptor.room);
+    wrapper(attribute,1,campaign::room_attribute);
+    data(attribute,2,campaign::encode(descriptor));data(out,4,attribute);
+    return out;
 }
 
 Bytes room_request(Request command,uint32_t req) {

@@ -518,6 +518,11 @@ void pump_basic(bool system_dialog,bool room_exited) {
                 }
             } else if (!choices.empty()) {
                 selected=inbox[choice];
+                if(selected->campaign && !campaign::accept_invitation(*selected->campaign,selected->sender)) {
+                    selected.reset();result(14,-1);close_panel();
+                    tb_show_network_toast("CAMPAIGN INVITATION UNAVAILABLE","VERIFY BOTH GAME VERSIONS AND CONTENT");
+                    return;
+                }
                 if (!(receive_options&1)) inbox.erase(inbox.begin()+choice);
                 if (events.size()<64) events.push_back({14,*selected});
                 result(14);close_panel();
