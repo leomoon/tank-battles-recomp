@@ -1,0 +1,180 @@
+#include "ppu_recomp.h"
+#include "campaign_native_input.h"
+#include "native_constants.h"
+#include <array>
+#include <cassert>
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <vector>
+namespace wire=tb::rpcn::campaign::input;
+static std::vector<uint8_t> memory(16*1024*1024);
+static std::vector<uint32_t> admitted;
+static uint32_t heap=0x200000;
+static std::vector<unsigned> generator_types;
+static unsigned disposed_generators=0;
+static int allocations_until_failure=-1;
+static unsigned discarded_commands=0;
+static std::vector<std::pair<unsigned,unsigned>> retired_inputs;
+static std::vector<unsigned> allocation_sizes;
+extern "C" {
+uint8_t* vm_base=memory.data();uint32_t ppu_vm_size=memory.size(),ppu_hle_inject_base=0;
+int vm_inline_ok=0,vm_inline_st_ok=0;
+PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*)=nullptr;
+uint8_t vm_read8(uint64_t a){return memory.at(a);}
+uint16_t vm_read16(uint64_t a){return uint16_t(vm_read8(a))<<8|vm_read8(a+1);}
+uint32_t vm_read32(uint64_t a){return uint32_t(vm_read16(a))<<16|vm_read16(a+2);}
+uint64_t vm_read64(uint64_t a){return uint64_t(vm_read32(a))<<32|vm_read32(a+4);}
+void vm_write8(uint64_t a,uint8_t v){memory.at(a)=v;}
+void vm_write16(uint64_t a,uint16_t v){vm_write8(a,v>>8);vm_write8(a+1,v);}
+void vm_write32(uint64_t a,uint32_t v){vm_write16(a,v>>16);vm_write16(a+2,v);}
+void vm_write64(uint64_t a,uint64_t v){vm_write32(a,v>>32);vm_write32(a+4,v);}
+void ps3_indirect_call_to(ppu_context* c,uint32_t target) {
+    switch(target) {
+    case 0x00172f60:func_00172F60(c);break;
+    case 0x00173914:func_00173914(c);break;
+    case 0x00012e44:
+        allocation_sizes.push_back(c->gpr[3]);
+        if(allocations_until_failure==0){c->gpr[3]=0;break;}
+        if(allocations_until_failure>0)--allocations_until_failure;
+        { const auto size=unsigned(c->gpr[3]);c->gpr[3]=heap;heap+=(size+31)&~15u; }break;
+    case 0x00164274:c->gpr[3]=0x10000;break;
+    case 0x00162028:admitted.push_back(c->gpr[4]);break;
+    case 0x0015b924:retired_inputs.emplace_back(c->gpr[4],c->gpr[5]);break;
+    case 0x00845368:func_00845368(c);break;
+    case 0x0084535c:func_0084535C(c);break;
+    case 0x00159934:func_00159934(c);break;
+    case 0x0004ac8c: {
+        generator_types.push_back(c->gpr[5]);
+        const auto object=heap;heap+=0x200;
+        vm_write32(object,0x70000);c->gpr[3]=object;break;
+    }
+    case 0x00feed01:vm_write32(c->gpr[3]+0x30,c->gpr[4]);break;
+    case 0x00feed02:vm_write32(c->gpr[3]+0x2c,c->gpr[4]);break;
+    case 0x00feed03:++disposed_generators;break;
+    case 0x00feed04:++discarded_commands;break;
+    default:std::fprintf(stderr,"Unexpected native fixture call %08x\n",target);std::abort();
+    }
+}
+void ps3_indirect_call(ppu_context* c){ps3_indirect_call_to(c,c->ctr);}
+}
+void func_00154508(ppu_context* c){c->gpr[3]=0x10000;}
+void func_001AF47C(ppu_context* c){c->gpr[3]=0;}
+void func_007A1C54(ppu_context* c){for(unsigned i=0;i<c->gpr[5];++i)vm_write8(c->gpr[3]+i,c->gpr[4]);}
+void func_00795984(ppu_context* c){std::memmove(memory.data()+c->gpr[3],memory.data()+c->gpr[4],c->gpr[5]);}
+void func_00012E44(ppu_context* c){ps3_indirect_call_to(c,0x00012e44);}
+int main() {
+    for(const auto& value:constants)vm_write32(value[0],value[1]);
+    vm_write32(wire::compact_vtable,0x60000);vm_write32(0x60000,0x0084535c);vm_write32(0x60004,0xae26e0);
+    vm_write32(wire::compact_vtable+12,0x60010);vm_write32(0x60010,0x00845368);vm_write32(0x60014,0xae26e0);
+    vm_write32(wire::compact_vtable+20,0x60020);vm_write32(0x60020,0x00159934);vm_write32(0x60024,0xae26e0);
+    vm_write32(0xa78ac8+8,0x60030);vm_write32(0x60030,0x00feed04);vm_write32(0x60034,0xae26e0);
+    ppu_context ctx{};ctx.gpr[1]=0x100000;ctx.gpr[2]=0xae26e0;
+    constexpr uint32_t packet=0x30000,input=0x20000,decoded=0x21000;
+    vm_write32(packet-4,0xcafe1234);vm_write32(packet+wire::allocation,0x1234cafe);
+    ctx.gpr[3]=packet;ctx.gpr[4]=10;func_00173138(&ctx);
+    assert(vm_read8(packet+14)==wire::battle_tag && tb_campaign_native_payload(packet)==36);
+    tb::rpcn::campaign::Descriptor d{123,456,1,2,0,0,{}};d.content[0]=7;
+    assert(!tb::campaign_native::open(d,1,d.content,0,0));
+    assert(tb::campaign_native::open(d,1,d.content,0,1));
+    std::array<uint32_t,16> generations;generations.fill(1);tb::campaign_native::generations(generations);
+    ctx.gpr[3]=packet;ctx.gpr[4]=10;func_00173138(&ctx);
+    assert(vm_read8(packet+14)==wire::campaign_tag);
+    for(unsigned slot=0;slot<16;++slot) {
+        assert(vm_read8(packet+wire::data_offset+slot*8+7)==0xff);
+        for(unsigned n=0;n<7;++n)vm_write32(input+n*4,std::bit_cast<uint32_t>(n<4?(slot&1?1.f:-1.f):float(n-4)));
+        vm_write8(input+28,slot);
+        ctx.gpr[3]=packet;ctx.gpr[4]=slot;
+        for(unsigned n=0;n<4;++n)ctx.gpr[5+n]=vm_read64(input+8*n);
+        func_00172DC0(&ctx);
+        ctx.gpr[3]=decoded;ctx.gpr[4]=packet;ctx.gpr[5]=slot;func_00172F60(&ctx);
+        assert(vm_read8(decoded+28)==slot);
+        // Native axes are quantized to bytes and decoded in 1/128 increments.
+        for(unsigned n=0;n<4;++n)assert(std::fabs(std::bit_cast<float>(vm_read32(decoded+n*4))-(slot&1?1.f:-1.f))<=1.f/128);
+        for(unsigned n=4;n<7;++n)assert(std::fabs(std::bit_cast<float>(vm_read32(decoded+n*4))-(n==4?0.f:1.f))<0.004f);
+    }
+    tb_campaign_native_finalize(packet);
+    ctx.gpr[3]=packet;func_0015AABC(&ctx);const auto clone=uint32_t(ctx.gpr[3]);
+    assert(vm_read8(clone+14)==wire::campaign_tag);
+    assert(allocation_sizes.back()==wire::allocation);
+    assert(vm_read32(packet-4)==0xcafe1234 && vm_read32(packet+wire::allocation)==0x1234cafe);
+    assert(!std::memcmp(memory.data()+packet+44,memory.data()+clone+44,wire::payload));
+    ctx.gpr[4]=clone;assert(tb_campaign_native_expand(&ctx));assert(admitted.size()==16);
+    assert(retired_inputs.size()==32);
+    for(unsigned slot=0;slot<16;++slot) {
+        assert(retired_inputs[slot*2]==std::make_pair(3u,slot));
+        assert(retired_inputs[slot*2+1]==std::make_pair(4u,slot));
+    }
+    for(unsigned slot=0;slot<16;++slot) {
+        const auto command=admitted[slot];
+        assert(vm_read8(command+12)==4 && vm_read8(command+14)==slot && vm_read8(command+0x48)==slot);
+    }
+    assert(tb_campaign_native_expand(&ctx) && admitted.size()==16);
+    // Native binding installs generators for the owning human and host AI.
+    for(unsigned i=0;i<3;++i) {
+        const unsigned offset=i==0?0x14:i==1?0x10:4;
+        vm_write32(0x70000+offset,0x71000+i*8);
+        vm_write32(0x71000+i*8,0x00feed01+i);vm_write32(0x71004+i*8,0xae26e0);
+    }
+    const auto bind=[&](unsigned slot) {
+        const uint32_t wrapper=0x80000+slot*0x100;
+        vm_write32(wrapper,0xa76ac8);vm_write32(wrapper+0x30,slot);vm_write8(wrapper+0x70,slot);
+        ctx.gpr[29]=wrapper;tb_campaign_native_bind_controller(&ctx);
+        return vm_read32(wrapper+0x74);
+    };
+    auto local=bind(0);assert(local && vm_read32(local+0x30)==0 && vm_read32(local+0x2c)==0);
+    assert(!bind(1) && !bind(2) && !bind(3));
+    for(unsigned slot=4;slot<16;++slot) {
+        const auto ai=bind(slot);assert(ai && vm_read32(ai+0x30)==slot && vm_read8(ai+0x20)==slot);
+    }
+    assert(generator_types.size()==13 && generator_types[0]==0);
+    for(unsigned i=1;i<13;++i)assert(generator_types[i]==1);
+    assert(bind(0)==local && generator_types.size()==13);
+    tb_campaign_native_retire_controller(0x80000);
+    assert(bind(0)!=local && disposed_generators==1);
+    constexpr uint32_t raw=0x90000;
+    vm_write32(raw,0xa78ac8);vm_write8(raw+12,3);vm_write8(raw+13,1);vm_write8(raw+14,1);
+    ctx.lr=0x0016273c;ctx.gpr[4]=raw;
+    assert(!tb_campaign_native_admit(&ctx));
+    vm_write8(raw+13,2);assert(tb_campaign_native_admit(&ctx));
+    vm_write8(raw+13,1);vm_write8(raw+14,4);assert(tb_campaign_native_admit(&ctx));
+    vm_write8(raw+14,1);vm_write8(raw+12,4);assert(tb_campaign_native_admit(&ctx));
+    // A repeated roster notification cannot reset replay protection.
+    tb::campaign_native::generations(generations);
+    ctx.gpr[4]=clone;
+    assert(tb_campaign_native_expand(&ctx) && admitted.size()==16);
+    vm_write32(clone+44,11);
+    allocations_until_failure=3;
+    const auto before_rollback=discarded_commands;
+    assert(tb_campaign_native_expand(&ctx) && admitted.size()==16 && discarded_commands==before_rollback+3);
+    allocations_until_failure=-1;
+    assert(tb_campaign_native_expand(&ctx) && admitted.size()==32);
+    // Absent input does not turn into a synthesized neutral execution command.
+    vm_write32(clone+44,12);
+    for(unsigned slot=0;slot<16;++slot)vm_write8(clone+wire::data_offset+slot*8+7,0xff);
+    assert(tb_campaign_native_expand(&ctx) && admitted.size()==32);
+    ctx.gpr[3]=clone;ctx.gpr[4]=packet+44;ctx.gpr[5]=wire::payload-1;
+    assert(tb_campaign_native_load(&ctx) && ctx.gpr[3]==0);
+    tb::campaign_native::close();
+    assert(tb_campaign_native_payload(packet)==wire::payload); // Layout survives teardown.
+    assert(tb::campaign_native::open(d,2,d.content,0,1));
+    vm_write8(raw+12,3);ctx.gpr[4]=raw;assert(tb_campaign_native_admit(&ctx));
+    ctx.gpr[4]=packet;assert(!tb_campaign_native_admit(&ctx));
+    vm_write8(packet+13,1);assert(tb_campaign_native_admit(&ctx));vm_write8(packet+13,0);
+    generator_types.clear();
+    // The invitee uses pad 0 for human slot 1 and generates no enemy input.
+    assert(!bind(0));local=bind(1);
+    assert(local && vm_read32(local+0x30)==1 && vm_read32(local+0x2c)==0);
+    for(unsigned slot=4;slot<16;++slot)assert(!bind(slot));
+    assert(generator_types.size()==1 && generator_types[0]==0);
+    tb::campaign_native::close();
+    ctx.gpr[3]=packet;ctx.gpr[4]=20;func_00173138(&ctx);
+    assert(tb_campaign_native_slots(packet)==4 && tb_campaign_native_payload(packet)==36);
+    ctx.gpr[3]=packet;func_0015AABC(&ctx);
+    const auto battle_clone=uint32_t(ctx.gpr[3]);
+    assert(tb_campaign_native_payload(battle_clone)==36 && vm_read8(battle_clone+14)==wire::battle_tag);
+    assert(!std::memcmp(memory.data()+packet+44,memory.data()+battle_clone+44,36));
+    std::puts("PASS: native quantizer/decoder/factory/clone, 16 execution constructors, allocation rollback, absent/duplicate frames, ownership, generation cleanup and bounds");
+}

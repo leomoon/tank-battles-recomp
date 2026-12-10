@@ -1,0 +1,236 @@
+#include "campaign_native_input.h"
+#include "campaign_trace.h"
+#include "ppu_recomp.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+extern "C" void ps3_indirect_call_to(ppu_context*,uint32_t);
+extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
+namespace {
+namespace wire=tb::rpcn::campaign::input;
+using tb::rpcn::campaign::Commit;
+struct Runtime {
+    tb::rpcn::campaign::Session session;
+    wire::FrameGate gate;
+    std::array<uint32_t,16> generations{};
+    uint8_t host_peer=0xff;
+    uint8_t guest_peer=0xff;
+    uint64_t tick=0;
+    uint32_t delta=0;
+    std::optional<Commit> control;
+    std::array<uint32_t,16> controllers{};
+    uint16_t retire_inputs=0;
+} runtime;
+bool active(){return runtime.session.phase()!=tb::rpcn::campaign::Phase::exited;}
+bool range(uint64_t at,uint64_t size) {
+    return vm_base && at>=0x10000 && at<0xe0000000ull && size<=0xe0000000ull-at &&
+           (!ppu_vm_size || (at<=ppu_vm_size && size<=ppu_vm_size-at));
+}
+void call(ppu_context& ctx,uint32_t function) {
+    ps3_indirect_call_to(&ctx,function);
+    while(g_trampoline_fn){const auto next=g_trampoline_fn;g_trampoline_fn=nullptr;next(&ctx);}
+}
+void discard(ppu_context* ctx,uint32_t object) {
+    if(!range(object,4))return;
+    const auto table=vm_read32(object);
+    if(!range(table,12))return;
+    const auto opd=vm_read32(table+8);
+    if(!range(opd,8))return;
+    auto guest=*ctx;guest.gpr[3]=object;guest.gpr[2]=vm_read32(opd+4);call(guest,vm_read32(opd));
+}
+std::optional<wire::Metadata> metadata(uint32_t message) {
+    if(!range(message,wire::allocation))return {};
+    std::array<uint8_t,wire::metadata_size> bytes{};
+    for(unsigned n=0;n<bytes.size();++n)bytes[n]=vm_read8(message+wire::metadata_offset+n);
+    return wire::decode(bytes);
+}
+void reset_gate() {
+    runtime.gate.begin(runtime.session.descriptor().session,runtime.session.attempt(),runtime.generations);
+}
+void retire_inputs(ppu_context& guest) {
+    for(unsigned slot=0;slot<wire::slots;++slot)if(runtime.retire_inputs&(1u<<slot)) {
+        for(unsigned type:{3u,4u}) {
+            call(guest,0x00164274);guest.gpr[4]=type;guest.gpr[5]=slot;call(guest,0x0015b924);
+        }
+    }
+    runtime.retire_inputs=0;
+}
+}
+namespace tb::campaign_native {
+bool open(const rpcn::campaign::Descriptor& d,uint16_t local,const std::array<uint8_t,32>& content,uint8_t host_peer,uint8_t guest_peer) {
+    if(host_peer==0xff || guest_peer==0xff || host_peer==guest_peer || !runtime.session.open(d,local,content))return false;
+    runtime.host_peer=host_peer;runtime.guest_peer=guest_peer;runtime.generations.fill(0);runtime.tick=0;runtime.delta=0;runtime.control.reset();reset_gate();
+    TB_CAMPAIGN_TRACE_BIND(d.session,0);return true;
+}
+void close(){TB_CAMPAIGN_TRACE_FLUSH(2);TB_CAMPAIGN_TRACE_BIND(0,0);runtime=Runtime{};}
+rpcn::campaign::Session& session(){return runtime.session;}
+void generations(const std::array<uint32_t,16>& values) {
+    if(values==runtime.generations)return;
+    for(unsigned slot=0;slot<wire::slots;++slot)
+        if(values[slot]!=runtime.generations[slot])runtime.retire_inputs|=uint16_t(1u<<slot);
+    runtime.generations=values;reset_gate();
+}
+void simulation(uint64_t tick,float delta) {
+    if(!std::isfinite(delta) || delta<0 || delta>0.25f)return;
+    runtime.tick=tick;runtime.delta=std::bit_cast<uint32_t>(delta);
+}
+bool commit(const Commit& value) {
+    if(!active() || !runtime.session.host() || !runtime.session.can_commit() ||
+       value.session!=runtime.session.descriptor().session || value.attempt!=runtime.session.attempt()+unsigned(value.to==rpcn::campaign::Phase::loading))return false;
+    auto candidate=runtime.session;
+    if(!candidate.apply(value,runtime.session.descriptor().host,value.tick))return false;
+    runtime.control=value;return true;
+}
+}
+extern "C" unsigned tb_campaign_native_slots(uint32_t message) {
+    return range(message,16) && vm_read8(message+14)==wire::campaign_tag?wire::slots:wire::battle_slots;
+}
+extern "C" void tb_campaign_native_retire_controller(uint32_t controller) {
+    for(auto& bound:runtime.controllers)if(bound==controller)bound=0;
+}
+extern "C" void tb_campaign_native_bind_controller(void* context) {
+    auto* ctx=static_cast<ppu_context*>(context);
+    const auto controller=uint32_t(ctx->gpr[29]);
+    if(!active() || !range(controller,0x7c) || vm_read32(controller)!=0xa76ac8)return;
+    const auto slot=vm_read32(controller+0x30);
+    if(slot>=wire::slots || runtime.controllers[slot]==controller)return;
+    // This installs the native input generator, never the applied input buffer.
+    // Human slots and device ports are distinct: both machines use local pad 0.
+    const unsigned local_slot=runtime.session.host()?0:1;
+    const bool human=slot<2,generate=human?slot==local_slot:(slot>=4 && runtime.session.host());
+    auto guest=*ctx;
+    uint32_t inner=0;
+    if(generate) {
+        guest.gpr[3]=uint64_t(vm_read32(controller+0x34))<<32|vm_read32(controller+0x38);
+        guest.gpr[4]=uint64_t(vm_read32(controller+0x3c))<<32;
+        guest.gpr[5]=human?0:1;guest.gpr[6]=0;
+        call(guest,0x0004ac8c);inner=uint32_t(guest.gpr[3]);
+        if(!range(inner,0x40))return;
+        const auto invoke=[&](unsigned offset,unsigned value) {
+            const auto table=vm_read32(inner);
+            if(!range(table,offset+4))return false;
+            const auto opd=vm_read32(table+offset);
+            if(!range(opd,8))return false;
+            guest.gpr[3]=inner;guest.gpr[4]=value;guest.gpr[2]=vm_read32(opd+4);
+            call(guest,vm_read32(opd));return true;
+        };
+        if(!invoke(0x14,slot) || (human && !invoke(0x10,0))) {
+            // Native generator disposal uses vtable +4, unlike messages (+8).
+            const auto opd=vm_read32(vm_read32(inner)+4);
+            guest.gpr[3]=inner;guest.gpr[2]=vm_read32(opd+4);call(guest,vm_read32(opd));return;
+        }
+        vm_write8(inner+0x20,vm_read8(controller+0x70));
+    }
+    const auto old=vm_read32(controller+0x74);
+    if(old && range(old,4)) {
+        const auto table=vm_read32(old);
+        if(!range(table,8))return;
+        const auto opd=vm_read32(table+4);
+        if(!range(opd,8))return;
+        guest.gpr[3]=old;guest.gpr[2]=vm_read32(opd+4);call(guest,vm_read32(opd));
+    }
+    vm_write32(controller+0x74,inner);
+    runtime.controllers[slot]=controller;
+}
+extern "C" unsigned tb_campaign_native_payload(uint32_t message) {
+    return range(message,16) && vm_read8(message+14)==wire::campaign_tag?wire::payload:wire::battle_payload;
+}
+extern "C" void tb_campaign_native_init(uint32_t message) {
+    if(!active() || !range(message,wire::allocation))return;
+    vm_write8(message+14,wire::campaign_tag);
+    for(unsigned n=wire::data_offset+wire::battle_slots*wire::record_size;n<wire::metadata_offset;++n)vm_write8(message+n,0xff);
+    for(unsigned n=wire::metadata_offset;n<wire::allocation;++n)vm_write8(message+n,0);
+}
+extern "C" void tb_campaign_native_finalize(uint32_t message) {
+    if(!active() || !runtime.session.host() || !range(message,wire::allocation) || vm_read8(message+14)!=wire::campaign_tag)return;
+    wire::Metadata m;m.session=runtime.session.descriptor().session;m.attempt=runtime.session.attempt();
+    m.tick=runtime.tick;m.delta=runtime.delta;m.generations=runtime.generations;m.transition=runtime.control;
+    // A lifecycle commit's effective tick is explicit, not the packet header frame.
+    if(m.transition)m.tick=m.transition->tick;
+    const auto bytes=wire::encode(m);
+    for(unsigned n=0;n<bytes.size();++n)vm_write8(message+wire::metadata_offset+n,bytes[n]);
+}
+extern "C" int tb_campaign_native_load(void* context) {
+    auto* ctx=static_cast<ppu_context*>(context);const auto object=uint32_t(ctx->gpr[3]);
+    if(!range(object,16) || vm_read32(object)!=wire::compact_vtable)return 0;
+    const auto tag=vm_read8(object+14);
+    if(tag==wire::battle_tag && !active()) {
+        if(ctx->gpr[5]>=wire::battle_payload && range(ctx->gpr[4],wire::battle_payload))return 0;
+        vm_write8(object+14,0);ctx->gpr[3]=0;return 1;
+    }
+    const auto size=wire::payload;
+    if(tag!=wire::campaign_tag || !active() || ctx->gpr[5]<size || !range(ctx->gpr[4],size) || !range(object,wire::allocation)) {
+        vm_write8(object+14,0);ctx->gpr[3]=0;return 1;
+    }
+    std::array<uint8_t,wire::metadata_size> bytes{};
+    for(unsigned n=0;n<bytes.size();++n)bytes[n]=vm_read8(ctx->gpr[4]+wire::metadata_offset-wire::header_size+n);
+    const auto m=wire::decode(bytes);
+    if(!m || m->session!=runtime.session.descriptor().session || m->attempt!=runtime.session.attempt()) {
+        vm_write8(object+14,0);ctx->gpr[3]=0;return 1;
+    }
+    for(unsigned n=0;n<size;++n)vm_write8(object+wire::header_size+n,vm_read8(ctx->gpr[4]+n));
+    ctx->gpr[3]=size;return 1;
+}
+extern "C" int tb_campaign_native_admit(void* context) {
+    auto* ctx=static_cast<ppu_context*>(context);const auto object=uint32_t(ctx->gpr[4]);
+    if(!range(object,wire::header_size))return 0;
+    const auto type=vm_read8(object+12),tag=vm_read8(object+14);
+    const bool remote=uint32_t(ctx->lr)==0x0016273c;
+    bool reject=false;
+    if(type==9 && vm_read32(object)==wire::compact_vtable) {
+        reject=(tag!=wire::battle_tag && tag!=wire::campaign_tag) ||
+               (tag==wire::campaign_tag && !active()) ||
+               (active() && (tag!=wire::campaign_tag || (remote && (runtime.session.host() || vm_read8(object+13)!=runtime.host_peer))));
+    } else if(active() && remote && (type==3 || type==4)) {
+        const auto own=runtime.session.human_slot(runtime.session.descriptor().guest);
+        // The guest may submit its own human raw input, never AI input or an
+        // execution command. The host authors the sole admitted compact stream.
+        reject=type==4 || !runtime.session.host() || !own || tag!=*own || vm_read8(object+13)!=runtime.guest_peer;
+    }
+    if(!reject)return 0;
+    discard(ctx,object);return 1;
+}
+extern "C" int tb_campaign_native_expand(void* context) {
+    auto* ctx=static_cast<ppu_context*>(context);const auto message=uint32_t(ctx->gpr[4]);
+    if(!range(message,16) || vm_read8(message+14)!=wire::campaign_tag)return 0;
+    const auto m=metadata(message);
+    if(!active() || !m)return 1;
+    for(unsigned slot=0;slot<wire::slots;++slot)
+        if(!(vm_read8(message+wire::data_offset+slot*8+7)&0x80) && !m->generations[slot])return 1;
+    auto next_gate=runtime.gate;
+    if(!next_gate.accept(vm_read32(message+44),*m,runtime.session.descriptor().host,runtime.session.descriptor().host))return 1;
+    auto next_session=runtime.session;
+    if(m->transition) {
+        if(!next_session.apply(*m->transition,runtime.session.descriptor().host,m->tick))return 1;
+    }
+    auto guest=*ctx;
+    if(guest.gpr[1]<256 || !range(guest.gpr[1]-256,256))return 1;
+    guest.gpr[1]-=256;const auto input=uint32_t(guest.gpr[1]+0x70);
+    retire_inputs(guest);
+    std::array<uint32_t,wire::slots> commands{};
+    unsigned count=0;
+    const bool changing_attempt=m->transition &&
+        (m->transition->to==tb::rpcn::campaign::Phase::loading || m->transition->to==tb::rpcn::campaign::Phase::exited);
+    for(unsigned slot=0;!changing_attempt && slot<wire::slots;++slot) {
+        guest.gpr[3]=input;guest.gpr[4]=message;guest.gpr[5]=slot;call(guest,0x00172f60);
+        if(vm_read8(input+28)&0x80)continue;
+        guest.gpr[3]=0x4c;call(guest,0x00012e44);const auto command=uint32_t(guest.gpr[3]);
+        if(!range(command,0x4c)) {
+            for(unsigned n=0;n<count;++n)discard(ctx,commands[n]);
+            return 1;
+        }
+        guest.gpr[3]=command;guest.gpr[4]=slot;guest.gpr[5]=input;call(guest,0x00173914);
+        commands[count++]=command;
+    }
+    runtime.gate=next_gate;runtime.session=next_session;
+    if(m->transition) {
+        runtime.control.reset();
+        if(m->transition->to==tb::rpcn::campaign::Phase::loading) {
+            runtime.retire_inputs=0xffff;
+            TB_CAMPAIGN_TRACE_BIND(m->session,runtime.session.attempt());reset_gate();
+        }
+    }
+    for(unsigned n=0;n<count;++n) {call(guest,0x00164274);guest.gpr[4]=commands[n];call(guest,0x00162028);}
+    return 1;
+}
