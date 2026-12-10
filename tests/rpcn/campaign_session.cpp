@@ -188,6 +188,8 @@ int main() {
     assert(fields(outcome_packet.blobs.at(2).front()).values.at(1)==1);
     const campaign::Mission selected{1,2,0x1020304050607080};
     auto metadata=campaign::encode(selected);assert(campaign::decode(metadata)==selected);
+    auto old_metadata=metadata;old_metadata[15]=1;
+    rejects([&]{campaign::decode(old_metadata);}); // Pre-extension Campaign cannot join.
     for(unsigned i: {4u,5u,6u,7u,8u,9u,10u,11u,12u}){auto bad=metadata;bad[i]=255;rejects([&]{campaign::decode(bad);});}
     for(size_t n=0;n<metadata.size();++n)rejects([&]{campaign::decode(std::span(metadata).first(n));});
     rejects([&]{campaign::encode({0,0,0});});

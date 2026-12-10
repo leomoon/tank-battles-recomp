@@ -19,7 +19,8 @@ using View = std::span<const unsigned char>;
 constexpr uint16_t room_attribute = 0x58;
 constexpr uint16_t external_attribute = 0x56;
 constexpr uint16_t member_attribute = 0x59;
-constexpr uint32_t required_capabilities = 1;
+// Bit 0: Campaign flow. Bit 1: sixteen-slot native compact input frames.
+constexpr uint32_t required_capabilities = 3;
 constexpr size_t metadata_size = 24;
 constexpr size_t invitation_header_size = 46;
 
