@@ -32,6 +32,10 @@ void vm_write8(uint64_t a,uint8_t v) {memory.at(a)=v;}
 void vm_write16(uint64_t a,uint16_t v) {vm_write8(a,v>>8);vm_write8(a+1,v);}
 void vm_write32(uint64_t a,uint32_t v) {vm_write16(a,v>>16);vm_write16(a+2,v);}
 PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*)=nullptr;
+void tb_campaign_input_begin(uint64_t,uint32_t,unsigned,unsigned) {}
+int tb_campaign_input_briefing(int ready) {return ready;}
+int tb_campaign_input_pause(int paused) {return paused;}
+unsigned tb_campaign_input_frame() {return 0;}
 void ps3_indirect_call(ppu_context* c) {
     if (c->ctr==0x6789) {assert(c->gpr[3]==0xd000);++pad_deletes;return;}
     if (c->ctr==0x5678) {assert(c->gpr[3]==0x9000);++deletes;return;}

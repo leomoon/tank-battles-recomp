@@ -32,7 +32,8 @@ include("${TB_PORT_ROOT}/cmake/TitleCompileFlags.cmake")
 tb_title_sources(RECOMP_SOURCES ${RECOMP_SOURCES})
 add_executable(TankBattlesRecomp
     "${TB_PORT_ROOT}/runtime_entry.cpp" "${TB_PORT_ROOT}/campaign_ui.cpp"
-    "${TB_PORT_ROOT}/campaign_gameplay.cpp" "${TB_PORT_ROOT}/online_pacing.cpp" ${RECOMP_SOURCES} ${SPU_GENERATED_SOURCES})
+    "${TB_PORT_ROOT}/campaign_gameplay.cpp" "${TB_PORT_ROOT}/campaign_input.cpp"
+    "${TB_PORT_ROOT}/online_pacing.cpp" ${RECOMP_SOURCES} ${SPU_GENERATED_SOURCES})
 target_include_directories(TankBattlesRecomp BEFORE PRIVATE
     "${RECOMP_DIR}" "${TB_PORT_ROOT}" "${PS3RECOMP_DIR}/runtime/ppu")
 target_link_libraries(TankBattlesRecomp PRIVATE TankBattlesRuntime)

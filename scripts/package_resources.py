@@ -30,7 +30,7 @@ SCRIPT_ENTRIES = ("port.py", "runtime_abi.py", "patch_network_events.py", "toolc
                   "package_resources.py", "macos_bundle.py", "setup_engine.py", "player_folder.py", "builder_app.py",
                   "verify_builder.py", "verify_runtime_consumer.py", "prepare_runtime_fixture.py", "verify_runtime_smoke.py")
 SCRIPT_DATA = ("rap_format.json",)
-TOP_FILES = ("campaign_ui.cpp", "campaign_gameplay.cpp", "diagnostics_policy.h", "portable_player_paths.h", "online_pacing.cpp", "online_pacing_recovery.h", "host_services.h", "config.toml", "LICENSE", "runtime_entry.cpp", "player_settings.cpp", "ci/toolchain/manifest.json")
+TOP_FILES = ("campaign_ui.cpp", "campaign_gameplay.cpp", "campaign_input.cpp", "diagnostics_policy.h", "portable_player_paths.h", "online_pacing.cpp", "online_pacing_recovery.h", "host_services.h", "config.toml", "LICENSE", "runtime_entry.cpp", "player_settings.cpp", "ci/toolchain/manifest.json")
 CMAKE_FILES = ("cmake/TitleCompileFlags.cmake", "cmake/PlayerLauncher.cmake", "cmake/LinuxSDL.cmake", "cmake/player-consumer/CMakeLists.txt")
 SDK = "external/ps3recomp"
 SDK_DIRS = ("tools", "cmake", "include", "runtime", "libs")

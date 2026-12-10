@@ -4,6 +4,8 @@ from pathlib import Path
 from patch_online_pacing import patch_pacing
 from patch_campaign_ui import patch_campaign_ui
 from patch_campaign_gameplay import patch_campaign_gameplay
+from patch_campaign_ai import patch_campaign_ai
+from patch_campaign_team import patch_campaign_team
 from patch_campaign_progression import patch_campaign_progression
 from patch_campaign_save import patch_campaign_save
 from patch_campaign_scene import patch_campaign_scene
@@ -41,6 +43,8 @@ def patch(directory):
     patch_pacing(directory)
     patch_campaign_ui(directory)
     patch_campaign_gameplay(directory)
+    patch_campaign_ai(directory)
+    patch_campaign_team(directory)
     patch_campaign_progression(directory)
     patch_campaign_save(directory)
     patch_campaign_scene(directory)

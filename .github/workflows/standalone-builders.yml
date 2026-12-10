@@ -193,7 +193,7 @@ jobs:
             CHECKS="$OUT/release/checks"
             mkdir "$CHECKS"
             cp build-zig/windows/runtime_overlay_check.exe "$CHECKS/"
-            for fixture in basic_adapter basic_wire friends_controller friends_session matching_rooms relationships room_browser; do
+            for fixture in basic_adapter basic_wire friends_controller friends_session matching_rooms relationships room_browser campaign_session campaign_ui campaign_input; do
               cp "build-zig/windows/tests/rpcn/$fixture.exe" "$CHECKS/"
             done
             cp scripts/test_rpcn_client.py scripts/test_rpcn_friends.py scripts/test_builder_session.py "$CHECKS/"
@@ -369,7 +369,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Friends overlay fixture failed" }
             Get-ChildItem friends-*.ppm | Get-FileHash -Algorithm SHA256
           } finally { Pop-Location }
-          foreach ($case in @('basic_adapter', 'basic_wire', 'friends_controller', 'room_browser')) {
+          foreach ($case in @('basic_adapter', 'basic_wire', 'friends_controller', 'room_browser', 'campaign_session', 'campaign_ui', 'campaign_input')) {
             & "$checks\$case.exe"
             if ($LASTEXITCODE -ne 0) { throw "$case failed" }
           }

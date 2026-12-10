@@ -2,9 +2,13 @@
 #include "campaign_guest_calls.h"
 #include "rpcn/client.h"
 #include "rpcn/campaign_session.h"
+#include "rpcn/campaign_input.h"
 #include "rpcn/matching_data.h"
 #include "rpcn/matching.h"
+#include "diagnostics_policy.h"
 #include <array>
+#include <cstdio>
+#include <cstring>
 #include <mutex>
 
 extern "C" void ps3_indirect_call(ppu_context*);
@@ -18,6 +22,21 @@ uint64_t round_epoch=0;
 uint64_t entered_match_epoch=0;
 uint32_t round_serial=0;
 uint32_t attempt_object=0,attempt_chapter=0,attempt_mission=0;
+#if TB_DEVELOPER_DIAGNOSTICS
+void trace_attempt(ppu_context* ctx,uint32_t object,uint32_t chapter,uint32_t mission) {
+    if (!std::getenv("TB_OFFLINE_TRACE")) return;
+    const auto app=vm_read32(0xaf1b38),scene=vm_read32(app+0x20),state=vm_read32(scene+4);
+    const auto rngs=vm_read32(0xae26e0-0x329c);
+    std::fprintf(stderr,"[campaign-attempt] round=%u object=%08x mission=%u:%u state=%08x phase=%u dt=%.17g rng=",
+        round_serial,object,chapter,mission,vm_read32(state),vm_read32(state+0x6d8),ctx->fpr[1]);
+    for (unsigned i=0;i<2;++i) {
+        const auto rng=tb::rpcn::guest_range(rngs,8)?vm_read32(rngs+4*i):0;
+        std::fprintf(stderr,"%08x:%08x:%08x ",rng,
+            tb::rpcn::guest_range(rng,12)?vm_read32(rng+4):0,tb::rpcn::guest_range(rng,12)?vm_read32(rng+8):0);
+    }
+    std::fprintf(stderr,"\n");
+}
+#endif
 bool continue_requested=false;
 bool transition_consumed=false;
 bool scene_transition_applied=false;
@@ -66,6 +85,10 @@ bool begin_attempt(ppu_context* ctx,const tb::rpcn::campaign::Selection& selecte
     attempt_object=object;attempt_chapter=chapter;attempt_mission=mission;
     continue_requested=false;transition_consumed=false;scene_transition_applied=false;pending_scene.reset();
     campaign_begin_round(++round_serial,chapter,mission);
+    tb_campaign_input_begin(selected.selected.session,round_serial,chapter,mission);
+#if TB_DEVELOPER_DIAGNOSTICS
+    trace_attempt(ctx,object,chapter,mission);
+#endif
     return true;
 }
 struct NextMission {uint8_t chapter,mission;bool terminal;};
@@ -162,7 +185,7 @@ extern "C" void tb_campaign_pause_update(ppu_context* ctx,uint32_t state) {
     const auto menu=vm_read32(scene+0xa4);
     // The native pause menu root is menubackdrop, not the Friends overlay.
     const bool local_menu=guest_range(menu,0x80) && vm_read32(menu+0x64)==0xaadef0 && vm_read8(menu+0x78);
-    const bool paused=tb_campaign_recovery_pending() || campaign_pause(local_menu);
+    const bool paused=tb_campaign_recovery_pending() || tb_campaign_input_pause(campaign_pause(local_menu));
     const auto logic=mission_object(ctx);
     if (logic && logic==attempt_object && bool(vm_read8(logic+0x20))!=paused) {
         auto guest=*ctx;guest.gpr[3]=logic;guest.gpr[4]=paused;
@@ -196,7 +219,7 @@ extern "C" int tb_campaign_briefing_ready(ppu_context* ctx,int confirmed) {
     // Preserve the title's original input handling for solo/local Campaign.
     if (!selected) return round_epoch?0:confirmed!=0;
     if (!selected->room || !selected->peer_present || !begin_attempt(ctx,*selected)) return 0;
-    return campaign_briefing_ready(confirmed!=0);
+    return tb_campaign_input_briefing(campaign_briefing_ready(confirmed!=0));
 }
 
 static void campaign_briefing_source(ppu_context* ctx,uint32_t offset) {
@@ -278,6 +301,26 @@ extern "C" int tb_campaign_progression_ready(ppu_context*) {
 extern "C" void tb_campaign_controller_update(ppu_context* ctx) {
     using namespace tb::rpcn;
     const auto controller=ctx->gpr[3];
+#if TB_DEVELOPER_DIAGNOSTICS
+    static unsigned counts[16]={},traced_round=0,total=0;
+    if(traced_round!=round_serial) {
+        traced_round=round_serial;
+        for(auto& count:counts)count=0;
+    }
+    if (round_epoch && std::getenv("TB_OFFLINE_TRACE") && guest_range(controller,0x7c) &&
+        vm_read32(controller)==0xa76ac8 && total<16000 &&
+        guest_range(attempt_object,0x24) && !vm_read8(attempt_object+0x20) &&
+        !vm_read32(attempt_object+0x14)) {
+        const auto slot=vm_read32(controller+0x30),actor=vm_read32(controller+0x38);
+        if(slot<16 && counts[slot]<1200 && guest_range(actor,0x1b0)) {
+            ++counts[slot];++total;
+            std::fprintf(stderr,"[campaign-controller-frame] round=%u frame=%u slot=%u dt=%.17g x=%08x y=%08x hp=%08x input=%08x,%08x,%08x,%08x,%08x\n",
+                round_serial,tb_campaign_input_frame(),slot,ctx->fpr[1],vm_read32(actor+0x130),
+                vm_read32(actor+0x134),vm_read32(actor+0x1ac),vm_read32(controller+4),vm_read32(controller+8),
+                vm_read32(controller+12),vm_read32(controller+16),vm_read32(controller+20));
+        }
+    }
+#endif
     if (!guest_range(controller,0x7c) || vm_read32(controller)!=0xa76ac8 ||
         vm_read32(controller+0x30)>=2) return;
     const auto inner=vm_read32(controller+0x74);
@@ -376,4 +419,20 @@ extern "C" void tb_campaign_scene_flush(ppu_context* ctx) {
     const auto request=*pending_scene;pending_scene.reset();
     auto guest=*ctx;guest.gpr[3]=request.scene;guest.gpr[4]=request.name;
     func_000F015C(&guest);drain(guest);
+}
+
+extern "C" void tb_campaign_damage_trace(ppu_context* ctx) {
+#if TB_DEVELOPER_DIAGNOSTICS
+    static unsigned count=0;
+    if (!std::getenv("TB_OFFLINE_TRACE") || !round_epoch || count>=512) return;
+    const auto actor=uint32_t(ctx->gpr[3]);
+    if (!tb::rpcn::guest_range(actor,0xc50)) return;
+    ++count;
+    float hp=0,x=0,y=0;auto bits=vm_read32(actor+0x1ac);std::memcpy(&hp,&bits,4);
+    bits=vm_read32(actor+0x130);std::memcpy(&x,&bits,4);bits=vm_read32(actor+0x134);std::memcpy(&y,&bits,4);
+    const auto app=vm_read32(0xaf1b38),scene=vm_read32(app+0x20),state=vm_read32(scene+4);
+    std::fprintf(stderr,"[campaign-damage] round=%u mission=%u:%u slot=%u hp=%.9g damage=%.9g pos=%.9g,%.9g phase=%u intro=%.9g lr=%08x source=%llx,%llx,%llx flag=%llu\n",
+        round_serial,attempt_chapter,attempt_mission,vm_read32(actor+0x920),hp,ctx->fpr[1],x,y,vm_read32(state+0x6d8),
+        0.,uint32_t(ctx->lr),(unsigned long long)ctx->gpr[4],(unsigned long long)ctx->gpr[5],(unsigned long long)ctx->gpr[6],(unsigned long long)ctx->gpr[7]);
+#endif
 }

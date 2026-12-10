@@ -386,7 +386,7 @@ set(TB_HOST_SOURCES
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RuntimeTargets.cmake")
 find_package(CURL 7.77 REQUIRED)
 target_link_libraries(tank_battles_host PUBLIC CURL::libcurl)
-add_executable(${PROJECT_NAME} campaign_ui.cpp campaign_gameplay.cpp online_pacing.cpp runtime_entry.cpp ${RECOMP_SOURCES} ${SPU_SOURCES})
+add_executable(${PROJECT_NAME} campaign_ui.cpp campaign_gameplay.cpp campaign_input.cpp online_pacing.cpp runtime_entry.cpp ${RECOMP_SOURCES} ${SPU_SOURCES})
 target_link_libraries(${PROJECT_NAME} PRIVATE tank_battles_host tank_battles_boot)
 
 set_source_files_properties(texture_decode.cpp texture_decode_fast.cpp PROPERTIES INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/video")

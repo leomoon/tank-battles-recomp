@@ -148,7 +148,7 @@ def pack(args):
         copy(ROOT/header,'src/'+header)
     for header in sorted((ROOT/'rpcn').glob('*.h')):
         copy(header,'src/rpcn/'+header.name)
-    for name in ('runtime_entry.cpp','campaign_ui.cpp','campaign_gameplay.cpp','host_utf8_args.h','LICENSE'):
+    for name in ('runtime_entry.cpp','campaign_ui.cpp','campaign_gameplay.cpp','campaign_input.cpp','host_utf8_args.h','LICENSE'):
         copy(ROOT/name,('src/' if name!='LICENSE' else 'licences/port/')+name)
     copy(sdk/'LICENSE','licences/ps3recomp/LICENSE')
     for path in (ROOT/'licenses').glob('*.txt'):
