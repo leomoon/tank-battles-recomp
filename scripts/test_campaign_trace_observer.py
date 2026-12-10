@@ -1,0 +1,86 @@
+"""Exercise the real observer with an inert, bounded guest-memory fixture."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class CampaignObserverTests(unittest.TestCase):
+    def test_recording_is_read_only_bounded_and_survives_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'ppu_recomp.h').write_text('''#pragma once
+#include <cstdint>
+struct ppu_context {uint64_t gpr[32]{};double fpr[32]{};uint64_t lr=0;};
+extern uint8_t* vm_base;
+extern uint32_t ppu_vm_size;
+uint8_t vm_read8(uint64_t);
+uint32_t vm_read32(uint64_t);
+''')
+            (root/'main.cpp').write_text('''#include "ppu_recomp.h"
+#include "campaign_trace.h"
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+uint8_t* vm_base;
+uint32_t ppu_vm_size=0xc00000;
+uint8_t vm_read8(uint64_t p){if(p>=ppu_vm_size)std::abort();return vm_base[p];}
+uint32_t vm_read32(uint64_t p){if(p+4>ppu_vm_size)std::abort();return (uint32_t(vm_base[p])<<24)|(uint32_t(vm_base[p+1])<<16)|(uint32_t(vm_base[p+2])<<8)|vm_base[p+3];}
+void put(uint32_t p,uint32_t value){for(unsigned i=0;i<4;++i)vm_base[p+i]=uint8_t(value>>(24-i*8));}
+int main(){
+ std::vector<uint8_t> memory(ppu_vm_size);vm_base=memory.data();
+ put(0xaf1b38,0x10000);put(0x10028,1);
+ put(0x20030,1);put(0x30020,77);memory[0x30048]=7;
+ const auto original=memory;
+ ppu_context ctx;ctx.fpr[1]=0.125;
+ tb_campaign_trace(&ctx,12,0);
+ for(unsigned i=0;i<20000;++i){tb_campaign_trace(&ctx,1,0);ctx.fpr[1]=9;tb_campaign_trace(&ctx,2,0);ctx.fpr[1]=0.125;}
+ tb_campaign_trace(&ctx,12,0);
+ tb_campaign_trace(&ctx,1,0);ctx.fpr[1]=9;tb_campaign_trace(&ctx,2,0);
+ tb_campaign_trace_bind(0x123456789ull,42);
+ tb_campaign_trace(&ctx,12,0);
+ ctx.gpr[30]=0x30000;tb_campaign_trace(&ctx,6,0x20000);
+ tb_campaign_trace(&ctx,14,0x40000);tb_campaign_trace(&ctx,15,0x40000);
+ tb_campaign_trace(&ctx,16,0x40000);tb_campaign_trace(&ctx,18,0x40000);
+ tb_campaign_trace(&ctx,14,0x40000);
+ ctx.fpr[1]=0.125;tb_campaign_trace(&ctx,1,0);ctx.fpr[1]=9;tb_campaign_trace(&ctx,2,0);
+ tb_campaign_trace_flush(1);tb_campaign_trace(&ctx,99,0);
+ return original==memory?0:1;
+}
+''')
+            exe=root/'observer'
+            subprocess.run(['c++','-std=c++20','-pthread','-DTB_DEVELOPER_DIAGNOSTICS=1',
+                            '-I'+str(root),'-I'+str(ROOT),str(root/'main.cpp'),
+                            str(ROOT/'campaign_trace.cpp'),'-o',str(exe)],check=True,capture_output=True)
+            path=root/'trace.jsonl';env=dict(os.environ,TB_CAMPAIGN_TRACE=str(path))
+            subprocess.run([str(exe)],env=env,check=True,timeout=10)
+            rows=[json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(rows[0]['capacity'],32768)
+            self.assertGreater(rows[0]['overwritten'],0)
+            self.assertEqual(len(rows)-1,32768)
+            self.assertEqual(rows[-1]['attempt'],42)
+            self.assertEqual(rows[-1]['tick'],1)
+            completed=next(row for row in reversed(rows[1:]) if row['kind']==2)
+            self.assertEqual(completed['words'][0],0x3e000000)
+            self.assertEqual([r['serial'] for r in rows[1:]],list(range(rows[1]['serial'],rows[-1]['serial']+1)))
+            self.assertFalse(rows[0]['complete'])
+            self.assertEqual(rows[0]['session'],0x123456789)
+            self.assertEqual(rows[-1]['session'],0x123456789)
+            self.assertEqual(completed['frame'],77)
+            self.assertEqual(completed['network_frame'],0xffffffff)
+            self.assertFalse(any(row['kind']==99 for row in rows[1:]))
+            admitted=next(row for row in reversed(rows[1:]) if row['kind']==6)
+            self.assertEqual(admitted['words'][23],7)
+            births=[row for row in rows[1:] if row['kind']==17]
+            self.assertEqual(len(births),2)
+            self.assertEqual([row['generation'] for row in births],[1,2])
+            self.assertNotEqual(births[0]['slot'],births[1]['slot'])
+            self.assertFalse(any(row['kind']==15 for row in rows[1:]))
+            self.assertEqual(sum(row['kind']==16 for row in rows[1:]),1)
+
+
+if __name__=='__main__':unittest.main()
