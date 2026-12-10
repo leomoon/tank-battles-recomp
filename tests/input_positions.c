@@ -15,13 +15,19 @@ void spu_lockline_lock(void) {}
 void spu_lockline_unlock(void) {}
 u32 cellGcm_flip_request_count(void) {return 0;}
 void tb_input_sample(uint32_t k,uint32_t p,uint32_t b) {(void)k;(void)p;(void)b;}
+static Uint8 keyboard[SDL_NUM_SCANCODES];
+static int focused = 1;
+const Uint8* SDL_GetKeyboardState(int* count) {
+    if (count) *count = SDL_NUM_SCANCODES;
+    return keyboard;
+}
+SDL_Window* SDL_GetKeyboardFocus(void) {return focused ? (SDL_Window*)keyboard : NULL;}
 static unsigned report(int offset) {
     usleep(20000);SDL_PumpEvents();
     assert(cellPadGetData(0,(CellPadData*)(uintptr_t)0x2000)==CELL_OK);
     unsigned a=0x2004+2*offset;return (vm_base[a]<<8)|vm_base[a+1];
 }
 int main(void) {
-    setenv("PAD_NO_KEYBOARD","1",1);
     vm_base=mmap(NULL,0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     assert(vm_base!=MAP_FAILED);
     assert(SDL_Init(SDL_INIT_GAMECONTROLLER)==0);
@@ -41,6 +47,23 @@ int main(void) {
     assert(report(CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X)==255);
     SDL_JoystickSetVirtualButton(joy,SDL_CONTROLLER_BUTTON_A,1);
     assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x40);
+    /* Keyboard presses survive a connected, held physical controller. */
+    keyboard[SDL_SCANCODE_X]=1;
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x60);
+    assert(report(CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X)==255);
+    keyboard[SDL_SCANCODE_X]=0;
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x40);
+    keyboard[SDL_SCANCODE_LEFT]=1;
+    assert(report(CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X)==0);
+    keyboard[SDL_SCANCODE_LEFT]=0;
+    assert(report(CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X)==255);
+    /* A latched short key pulse is consumed once, without erasing the pad. */
+    tb_keyboard_down(SDL_SCANCODE_S);
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x50);
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x40);
+    focused=0;keyboard[SDL_SCANCODE_X]=1;
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x40);
+    keyboard[SDL_SCANCODE_X]=0;focused=1;
     SDL_JoystickClose(joy);assert(SDL_JoystickDetachVirtual(idx)==0);
     assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0);
     assert(report(CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X)==128);
