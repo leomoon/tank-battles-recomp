@@ -50,6 +50,16 @@ def executable(build, configuration='Release'):
     raise ValueError('No player executable in '+str(build))
 
 
+def generated_inputs(build, cache):
+    """Identify the configured lift, including isolated investigation builds."""
+    build = Path(build).resolve()
+    configured = cache.get('RECOMP_DIR')
+    ppu = Path(configured) if configured else ROOT/'recompiled'
+    if not ppu.is_absolute():
+        ppu = build/ppu
+    return {'ppu': ppu.resolve(), 'spu': build/'generated_spu'}
+
+
 def freeze(build, output, runtime=None, configuration='Release'):
     build, output = Path(build).resolve(), Path(output).resolve()
     if not output.is_relative_to(ROOT/'analysis') or output.exists():
@@ -63,6 +73,7 @@ def freeze(build, output, runtime=None, configuration='Release'):
                   source_commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
                   working_tree=subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True),
                   build_directory=str(build), configuration=configuration,
+                  developer_diagnostics=cache.get('TB_DEVELOPER_DIAGNOSTICS'),
                   executable='player/'+exe.name, executable_sha256=copy_checked(exe, output/'player'/exe.name),
                   runtime_source_commit=bundle['source_commit'] if bundle else None,
                   expected_runtime_source=cache.get('TB_RUNTIME_EXPECTED_SOURCE'),
@@ -77,7 +88,9 @@ def freeze(build, output, runtime=None, configuration='Release'):
         shutil.copytree(runtime, output/'runtime')
         verify_bundle(output/'runtime')
     generated = {}
-    for name, source in [('ppu', ROOT/'recompiled'), ('spu', build/'generated_spu')]:
+    inputs = generated_inputs(build, cache)
+    record['generated_directories'] = {name:str(path) for name,path in inputs.items()}
+    for name, source in inputs.items():
         if source.exists():
             generated[name] = hashes(source)
     record['generated_files'] = generated

@@ -5,11 +5,20 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from freeze_performance_baseline import copy_checked, executable, hashes, sha, verify
+from freeze_performance_baseline import copy_checked, executable, generated_inputs, hashes, sha, verify
 from host_inventory import command
 
 
 class BaselineTests(unittest.TestCase):
+    def test_isolated_lift_is_identified_instead_of_checkout_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            build = root/'build'
+            isolated = root/'investigation/recompiled'
+            self.assertEqual(generated_inputs(build, {'RECOMP_DIR':str(isolated)})['ppu'], isolated)
+            self.assertEqual(generated_inputs(build, {'RECOMP_DIR':'../investigation/recompiled'})['ppu'], isolated)
+            self.assertEqual(generated_inputs(build, {})['spu'], build/'generated_spu')
+
     def test_multiconfig_executable_and_byte_preservation(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
