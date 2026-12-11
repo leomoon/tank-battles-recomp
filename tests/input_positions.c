@@ -2,6 +2,13 @@
 #include <assert.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <SDL.h>
+static int focused=1;
+static Uint8 keyboard_keys[SDL_NUM_SCANCODES];
+static SDL_Window* fixture_focus(void) {return focused?(SDL_Window*)(uintptr_t)1:NULL;}
+static const Uint8* fixture_keys(int* count) {if(count)*count=SDL_NUM_SCANCODES;return keyboard_keys;}
+#define SDL_GetKeyboardFocus fixture_focus
+#define SDL_GetKeyboardState fixture_keys
 #include "cellPad_under_test.c"
 uint8_t* vm_base;
 uint32_t ppu_vm_size;
@@ -21,7 +28,6 @@ static unsigned report(int offset) {
     unsigned a=0x2004+2*offset;return (vm_base[a]<<8)|vm_base[a+1];
 }
 int main(void) {
-    setenv("PAD_NO_KEYBOARD","1",1);
     vm_base=mmap(NULL,0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     assert(vm_base!=MAP_FAILED);
     assert(SDL_Init(SDL_INIT_GAMECONTROLLER)==0);
@@ -40,6 +46,21 @@ int main(void) {
     SDL_JoystickSetVirtualAxis(joy,SDL_CONTROLLER_AXIS_LEFTX,32767);
     assert(report(CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X)==255);
     SDL_JoystickSetVirtualButton(joy,SDL_CONTROLLER_BUTTON_A,1);
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x40);
+    /* A focused keyboard remains usable with a real controller connected. */
+    keyboard_keys[SDL_SCANCODE_X]=1;
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x60);
+    keyboard_keys[SDL_SCANCODE_LEFT]=1;
+    assert(report(CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X)==0);
+    keyboard_keys[SDL_SCANCODE_LEFT]=0;
+    assert(report(CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X)==255);
+    focused=0;tb_keyboard_down(SDL_SCANCODE_Z);
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x40);
+    assert(!tb_keyboard_peek());
+    keyboard_keys[SDL_SCANCODE_X]=0;focused=1;
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x40);
+    tb_keyboard_down(SDL_SCANCODE_X);
+    assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x60);
     assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0x40);
     SDL_JoystickClose(joy);assert(SDL_JoystickDetachVirtual(idx)==0);
     assert(report(CELL_PAD_BTN_OFFSET_DIGITAL2)==0);

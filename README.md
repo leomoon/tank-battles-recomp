@@ -28,6 +28,8 @@ Windows, Linux and macOS builders use SDL3 through SDL2-compat for native suppor
 
 On Windows, the game automatically prefers XInput when an XInput controller is connected and uses SDL otherwise. XInput slots keep their player numbers. For an SDL-only or mixed-controller setup, launch with `TB_PAD_BACKEND=sdl`; `TB_PAD_BACKEND=xinput` forces XInput. The default is `auto`. These overrides apply to the game, not the login launcher.
 
+Keyboard controls remain available for player one while a controller is connected. Keyboard movement temporarily overrides the corresponding left-stick axis; releasing the keys restores the controller's stick input.
+
 ## Online multiplayer and network ports
 
 Each player needs a separate RPCN account. Room discovery and invitations use RPCN, while gameplay connects directly between players over **UDP port 3658**. Being able to sign in or see a public room does not confirm that the direct gameplay connection is reachable.
