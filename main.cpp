@@ -818,6 +818,7 @@ int tb_player_main(int argc, char** argv)
         tank_battles_report("content initialization failed");
         return 1;
     }
+    if(rpcn_profile)(void)tank_battles_campaign_identity();
     printf("[boot] VFS root: %s\n", ppu_vfs_root);
     tb_settings_init();
     {

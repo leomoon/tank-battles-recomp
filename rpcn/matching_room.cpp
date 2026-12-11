@@ -161,18 +161,19 @@ void user_list(Bytes& out,unsigned field,uint32_t pointer_count) {
     }
 }
 
-Bytes create_request(uint32_t req) {
+Bytes create_request(uint32_t req,bool campaign_room) {
     Bytes out;
     number(out,1,vm_read32(req));
     number(out,2,vm_read64(req+8));
-    number(out,3,vm_read32(req+16));
-    number(out,4,vm_read32(req+20));
+    number(out,3,campaign_room?2:vm_read32(req+16));
+    number(out,4,vm_read32(req+20)|(campaign_room?0x10000000u:0u));
     attr_array(out,5,req+24);
     attr_array(out,6,req+32,true);
     attr_array(out,7,req+40);
     attr_array(out,8,req+48);
     if (auto ptr=vm_read32(req+56)) guest_data(out,9,ptr,8,8);
     const auto groups=vm_read32(req+60), count=vm_read32(req+64);
+    if(campaign_room && count)throw std::runtime_error("Campaign grouped room setup is unsupported");
     check_array(groups,count,16);
     for (uint32_t i=0;i<count;++i) {
         const auto group=groups+i*16;
@@ -331,12 +332,18 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
         image.pointer(previous,entry);
         previous=entry;
         const auto id=static_cast<uint16_t>(row.value(3));
+        if(!id || std::find(result.members.begin(),result.members.end(),id)!=result.members.end())
+            throw std::runtime_error("Invalid duplicate or zero Matching2 room member");
+        result.members.push_back(id);
         const auto name=Fields(row.bytes(1)).bytes(1);
         if (std::ranges::equal(name,npid)) {
             image.pointer(at+44,entry);
             result.member=id;
         }
-        if (id==result.owner) image.pointer(at+48,entry);
+        if (id==result.owner) {
+            image.pointer(at+48,entry);
+            result.owner_npid.assign(name.begin(),name.end());
+        }
         ++result.count;
     }
     image.write(at+40,result.count,4);
@@ -345,7 +352,8 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
     for(const auto attribute:fields.each(11)) {
         const Fields record(attribute),value(record.bytes(3));
         if(value.wrapped(1)!=campaign::room_attribute)continue;
-        if(!campaign::campaign_envelope(value.bytes(2)))continue;
+        if(value.bytes(2).empty())continue; // RPCN may return unused attribute slots.
+        if(!campaign::campaign_envelope(value.bytes(2))) {result.campaign_attribute_available=false;continue;}
         if(result.campaign)throw std::runtime_error("Duplicate Campaign room descriptor");
         const auto descriptor=campaign::decode(value.bytes(2));
         if(!descriptor || descriptor->room!=result.room || descriptor->host!=result.owner)
@@ -398,7 +406,7 @@ Bytes campaign_room_update(const campaign::Descriptor& descriptor) {
     return out;
 }
 
-Bytes room_request(Request command,uint32_t req) {
+Bytes room_request(Request command,uint32_t req,bool campaign_room) {
     size_t size=8;
     switch (command) {
     case Request::create_room: size=108; break;
@@ -416,7 +424,7 @@ Bytes room_request(Request command,uint32_t req) {
         for (unsigned i=0;i<8;++i) out.push_back(static_cast<unsigned char>(room>>(i*8)));
         return out;
     }
-    if (command==Request::create_room) return create_request(req);
+    if (command==Request::create_room) return create_request(req,campaign_room);
     if (command==Request::search_room) return search_request(req);
     Bytes out;
     number(out,1,vm_read64(req));

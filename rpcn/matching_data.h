@@ -55,9 +55,12 @@ struct RoomResult {
     uint16_t member=0;
     uint16_t count=0;
     std::optional<campaign::Descriptor> campaign;
+    std::vector<uint16_t> members;
+    std::string owner_npid;
+    bool campaign_attribute_available=true;
 };
 
-Bytes room_request(Request command, uint32_t guest_request);
+Bytes room_request(Request command, uint32_t guest_request,bool campaign_room=false);
 Bytes campaign_room_update(const campaign::Descriptor&);
 Bytes frame_protobuf(Bytes communication_id, const Bytes& body);
 RoomResult room_reply(Request command, const Reply& reply, std::string_view npid);

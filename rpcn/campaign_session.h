@@ -8,7 +8,9 @@
 
 namespace tb::rpcn::campaign {
 inline constexpr uint16_t version=1;
-inline constexpr uint16_t room_attribute=0x57;
+// 0x57 belongs to the title's native room configuration. Keep Campaign
+// metadata in the separate slot used by the original Campaign prototype.
+inline constexpr uint16_t room_attribute=0x58;
 inline constexpr unsigned controller_capacity=16;
 enum class Phase:uint8_t {selection,tanks,loading,briefing,intro,playing,debrief,transition,exited};
 enum class Action:uint8_t {advance,pause,resume,retry,cancel};

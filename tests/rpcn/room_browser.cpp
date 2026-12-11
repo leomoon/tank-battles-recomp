@@ -48,6 +48,7 @@ void tb_show_network_toast(const char* heading,const char*){toast=heading;}
 namespace tb::rpcn {
 bool enabled(){return true;}
 Status status(){return {online?State::online:State::offline,"BrowserPlayer",1,"fixture"};}
+Relationships relationships(){Relationships value;value.endpoint="fixture";value.npid=online?"BrowserPlayer":"";value.generation=online?1:0;return value;}
 void register_signaling(){}
 void reset_signaling(){}
 void pump_signaling(){}

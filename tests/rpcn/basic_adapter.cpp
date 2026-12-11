@@ -200,6 +200,8 @@ int main() {
  assert(!call("sceNpBasicRegisterContextSensitiveHandler",{context,handler,123}));
  vm_write16(message+8,3);vm_write32(message+12,1);vm_write32(message+32,payload);vm_write32(message+36,24);
  vm_write64(payload,56);
+ static int invite_result=1234;
+ campaign_invite_result(+[](int32_t value){invite_result=value;});
  assert(!call("sceNpBasicSendMessageGui",{message,0xffffffff}));assert(panel);
  assert(displayed_choices==(std::vector<std::string>{"PlayerB","MANAGE FRIENDS"}));
  const auto before_manage=callbacks.size();
@@ -215,11 +217,14 @@ int main() {
  buttons=0x10;pump_basic(); // Return to PlayerB; invitation bytes remain unchanged.
  buttons=0x4000;pump_basic();assert(!panel);
  assert(callbacks.back()[0]==13 && callbacks.back()[1]==0 && callbacks.back()[3]==123);
+ assert(invite_result==0);
  BasicMessage preserved;preserved.communication_id="NPWR00718_00";preserved.features=1;preserved.data.resize(24);
  preserved.data[7]=56;
  assert(submitted_payload==encode_basic_message(preserved,{"PlayerB"}));
  assert(!call("sceNpBasicSendMessageGui",{message,0xffffffff}));
  buttons=0x2000;pump_basic();assert(!panel && callbacks.back()[1]==UINT64_MAX);
+ assert(invite_result==-1);
+ campaign_invite_result(nullptr);
  assert(!call("sceNpBasicSendMessageGui",{message,0xffffffff}));
  peer_online=false;pump_basic();assert(panel && displayed_choices==std::vector<std::string>{"MANAGE FRIENDS"});
  buttons=0x2000;pump_basic();assert(!panel && callbacks.back()[1]==UINT64_MAX);
@@ -299,6 +304,12 @@ int main() {
  toggle_requested=true;pump_basic();assert(!friend_panel && panel);
  tb_panel_close();
  constexpr uint32_t pad=0x11900;
+ campaign_shortcut(+[](){return true;});
+ buttons=0;toggle_requested=true;pump_basic();assert(!friend_panel && !panel);
+ campaign_shortcut(+[](){return false;});
+ toggle_requested=true;pump_basic();assert(friend_panel);
+ toggle_requested=true;pump_basic();assert(!friend_panel);
+ campaign_shortcut(nullptr);
  physical_buttons=0;assert(!call("cellPadGetData",{0,pad}));
  physical_buttons=0x1001;assert(!call("cellPadGetData",{0,pad}));
  assert(!vm_read16(pad+8) && !vm_read16(pad+10));

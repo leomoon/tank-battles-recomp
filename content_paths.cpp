@@ -1,11 +1,15 @@
 #include "content_paths.h"
 #include "stubs.h"
 #include "ppu_recomp.h"
+#include "rpcn/content_identity.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <future>
 #include <string>
+#include <string_view>
 namespace fs = std::filesystem;
 extern "C" {
 void cellGame_init_from_paramsfo(const char*);
@@ -20,6 +24,41 @@ const char* edat_resolve(const char*, char*, size_t);
 extern const char* ppu_vfs_root;
 }
 static std::string vfs_storage;
+static fs::path campaign_elf,campaign_assets;
+static std::future<std::optional<std::array<uint8_t,32>>> campaign_hash_task;
+static std::optional<std::array<uint8_t,32>> campaign_hash;
+static bool campaign_hash_finished=false;
+std::optional<std::array<uint8_t,32>> tank_battles_campaign_identity() {
+    if(campaign_hash_finished)return campaign_hash;
+    if(!campaign_hash_task.valid()) {
+        if(campaign_elf.empty())return {};
+        campaign_hash_task=std::async(std::launch::async,[elf=campaign_elf,assets=campaign_assets]() -> std::optional<std::array<uint8_t,32>> {
+            try {
+                tb::rpcn::campaign::ContentHash hash;
+                const std::array names{"EBOOT.elf","assets_common.edat","assets_ps3.edat","constants_override.edat","version.edat","assets_images.edat","assets_sound.edat"};
+                std::array<uint8_t,65536> buffer{};
+                for(const auto name:names) {
+                    const auto path=std::string_view(name)=="EBOOT.elf"?elf:assets/name;
+                    const auto size=fs::file_size(path);const auto stamp=fs::last_write_time(path);
+                    hash.update({reinterpret_cast<const uint8_t*>(name),std::strlen(name)+1});
+                    std::array<uint8_t,8> length{};for(unsigned n=0;n<8;++n)length[n]=uint8_t(size>>(56-8*n));hash.update(length);
+                    std::ifstream stream(path,std::ios::binary);if(!stream)return {};
+                    uint64_t count=0;
+                    while(stream.read(reinterpret_cast<char*>(buffer.data()),buffer.size()) || stream.gcount()) {
+                        count+=stream.gcount();hash.update(std::span(buffer).first(size_t(stream.gcount())));
+                    }
+                    if(stream.bad() || count!=size || fs::file_size(path)!=size || fs::last_write_time(path)!=stamp)return {};
+                }
+                return hash.finish();
+            } catch(const fs::filesystem_error&) {return {};}
+        });
+        return {};
+    }
+    if(campaign_hash_task.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+        campaign_hash=campaign_hash_task.get();campaign_hash_finished=true;
+    }
+    return campaign_hash;
+}
 static void default_env(const char* key, const std::string& value) {
     if (const char* existing = getenv(key); existing && *existing) return;
 #ifdef _WIN32
@@ -52,6 +91,7 @@ bool tank_battles_init_content(const char* elf) {
         fprintf(stderr, "[content] PARAM.SFO title does not match configured title\n"); return false;
     }
     const auto title = sfo.parent_path();
+    campaign_elf=fs::absolute(fs::path(elf)).lexically_normal();campaign_assets=title/"USRDIR";
     const auto hdd = cellGame_get_hdd_title_id() ? title.parent_path().parent_path() : title/"gamedata/dev_hdd0";
     vfs_storage = configured("PS3_VFS_ROOT", title);
     ppu_vfs_root = vfs_storage.c_str();

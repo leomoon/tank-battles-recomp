@@ -18,4 +18,12 @@ BasicMessage decode_basic_notification(std::span<const unsigned char>);
 void register_basic();
 void pump_basic(bool system_dialog=false,bool room_exited=false);
 void reset_basic();
+// Runs on the title pump. Claim the shortcut only in an eligible Campaign
+// selector; returning false preserves the existing Friends behavior.
+using CampaignShortcut=bool(*)();
+void campaign_shortcut(CampaignShortcut);
+using CampaignAttachment=bool(*)(BasicMessage&);
+void campaign_attachment(CampaignAttachment);
+using CampaignInviteResult=void(*)(int32_t);
+void campaign_invite_result(CampaignInviteResult);
 }
