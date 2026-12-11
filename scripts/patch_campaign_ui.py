@@ -3,13 +3,19 @@ from pathlib import Path
 
 INCLUDE='#include "ppu_recomp.h"\n'
 ADAPTER='#include "campaign_ui_native.h"\n'
-NAMES=('000C7984','000C6B1C','000B495C','000981F4')
+NAMES=('000C7984','000C6B1C','000B495C','000981F4','00812358','000D6C4C')
 SIGNATURES={name:f'void func_{name}(ppu_context* ctx) {{\n    PPU_MM_SNAP\n' for name in NAMES}
 JOIN='        ctx->lr = 0x000B4C50; func_000C4F50(ctx); DRAIN_TRAMPOLINE(ctx);\n'
 START='        ctx->lr = 0x000C80C8; func_000D5F34(ctx); DRAIN_TRAMPOLINE(ctx);\n'
 
 
 def changes(name):
+    if name=='000D6C4C':
+        return [(SIGNATURES[name],SIGNATURES[name]+'    if (tb_campaign_level_input(ctx)) return;\n')]
+    if name=='00812358':
+        provider=('        ctx->lr = 0x008123C0; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+                  '        ctx->gpr[2] = 0x00AE26E0ULL; /*TOCFIX ld r2,N(r1)*/\n')
+        return [(provider,provider+'        ctx->gpr[3] = tb_campaign_selection_player(uint32_t(ctx->gpr[3]));\n')]
     if name=='000C6B1C':
         label='        ctx->lr = 0x000C6C4C; func_0001918C(ctx); DRAIN_TRAMPOLINE(ctx);\n'
         return [(SIGNATURES[name],SIGNATURES[name]+'    tb_campaign_selector_construct();\n'),

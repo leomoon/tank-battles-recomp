@@ -14,18 +14,21 @@
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <vector>
 extern "C" void ps3_indirect_call_to(ppu_context*,uint32_t);
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 namespace {
 using namespace tb::rpcn;
 using Clock=std::chrono::steady_clock;
-enum class Stage {idle,requested,content,creating,hosting,joining,guest_selection};
+enum class Stage {idle,requested,content,creating,hosting,joining,guest_selection,tanks};
 Stage stage=Stage::idle;
 std::optional<campaign::Descriptor> selected;
 Clock::time_point deadline;
 uint64_t constructions=0,requested_construction=0;
 uint32_t owner_widget=0;
 std::atomic<bool> invitation_cancelled{false};
+uint64_t roster_room=0;
+std::optional<std::pair<uint16_t,uint16_t>> published_selection;
 void trace(const char* event) {
 #if TB_DEVELOPER_DIAGNOSTICS
     if(std::getenv("TB_CAMPAIGN_TRACE"))std::fprintf(stderr,"[campaign-ui] %s stage=%u\n",event,unsigned(stage));
@@ -63,6 +66,126 @@ uint32_t find(uint32_t widget,const char* name,unsigned& budget,unsigned depth=0
     return 0;
 }
 uint32_t find(uint32_t widget,const char* name) {unsigned budget=256;return find(widget,name,budget);}
+void push(ppu_context&,uint32_t);
+// Native radio lists require showing the new page before hiding the old one.
+// Keep the previous-selection flag intact so the native update emits its
+// selected/unselected actions and changes the highlighted mission row.
+bool select_index(ppu_context& guest,uint32_t widget,unsigned index) {
+    if(!guest_range(widget,0x80))return false;
+    const auto head=vm_read32(widget+0x28);
+    if(!guest_range(head,12))return false;
+    std::vector<uint32_t> items;
+    auto node=vm_read32(head);
+    for(unsigned n=0;node!=head && n<64;++n) {
+        if(!guest_range(node,12))return false;
+        const auto item=vm_read32(node+8);
+        if(!guest_range(item,0x80))return false;
+        items.push_back(item);node=vm_read32(node);
+    }
+    if(node!=head || index>=items.size())return false;
+    guest.gpr[3]=widget;call(guest,0x0014b1d4);
+    if(guest.gpr[3]==index)return true;
+    const auto show=[&](uint32_t item,bool visible) {
+        const auto table=vm_read32(item);
+        if(!guest_range(table,0x24))return false;
+        const auto opd=vm_read32(table+0x20);
+        if(!guest_range(opd,8))return false;
+        guest.gpr[3]=item;guest.gpr[4]=visible;guest.gpr[5]=0;
+        guest.gpr[2]=vm_read32(opd+4);call(guest,vm_read32(opd));return true;
+    };
+    if(!show(items[index],true))return false;
+    for(unsigned n=0;n<items.size();++n)if(n!=index && !show(items[n],false))return false;
+    guest.gpr[3]=widget;call(guest,0x0014b1d4);return guest.gpr[3]==index;
+}
+void named_widgets(uint32_t widget,const char* name,std::vector<uint32_t>& result,unsigned& budget,unsigned depth=0) {
+    if(!budget || depth>12 || !guest_range(widget,0x80))return;
+    --budget;if(named(widget,name))result.push_back(widget);
+    const auto head=vm_read32(widget+0x28);if(!guest_range(head,12))return;
+    auto node=vm_read32(head);
+    for(unsigned n=0;n<64 && node!=head;++n) {
+        if(!guest_range(node,12))return;
+        named_widgets(vm_read32(node+8),name,result,budget,depth+1);node=vm_read32(node);
+    }
+}
+bool apply_selection(ppu_context& guest,uint32_t level,unsigned chapter,unsigned mission) {
+    const auto chapters=find(level,"Chapters");
+    if(!select_index(guest,chapters,chapter))return false;
+    guest.gpr[3]=chapters;call(guest,0x0014a7e8);
+    const auto page=uint32_t(guest.gpr[3]);
+    std::vector<uint32_t> lists;unsigned budget=512;
+    // The active chapter draws an additional radio list whose children use
+    // visibility as selection state. Include that list's inactive descendants.
+    named_widgets(page,"levellist",lists,budget);
+    if(lists.empty())return false;
+    for(const auto list:lists)if(!select_index(guest,list,mission))return false;
+#if TB_DEVELOPER_DIAGNOSTICS
+    static uint32_t logged_page=0;static unsigned logged_mission=~0u;
+    if(std::getenv("TB_CAMPAIGN_TRACE") && (page!=logged_page || mission!=logged_mission)) {
+        std::fprintf(stderr,"[campaign-ui] mirrored-selection chapter=%u mission=%u lists=%zu budget=%u\n",chapter,mission,lists.size(),budget);
+        logged_page=page;logged_mission=mission;
+    }
+#endif
+    vm_write32(app()+0x2c,chapter);vm_write32(app()+0x30,mission);return true;
+}
+bool native_roster_ready(ppu_context& guest) {
+    call(guest,0x00154508);const auto engine=uint32_t(guest.gpr[3]);
+    return guest_range(engine,0xa0) && vm_read32(engine+0x28)==2;
+}
+// These are Battle's original reliable configuration and start messages. The
+// native queue retains ownership; consuming sets its existing processed flag.
+bool publish_selection(ppu_context& guest,unsigned chapter,unsigned mission,bool start) {
+    call(guest,0x0001f3a0);const auto config=uint32_t(guest.gpr[3])+0x514;
+    if(!guest_range(config,0x1c))return false;
+    guest.gpr[3]=0x4c;call(guest,0x00012e44);const auto message=uint32_t(guest.gpr[3]);
+    if(!guest_range(message,0x4c))return false;
+    guest.gpr[3]=message;guest.gpr[4]=chapter;guest.gpr[5]=mission;guest.gpr[6]=config;
+    call(guest,start?0x00175eac:0x00173c14);
+    call(guest,0x00164274);guest.gpr[4]=message;call(guest,0x001625a8);
+    trace(start?"native-selection-start-sent":"native-selection-preview-sent");return true;
+}
+bool service_selection(ppu_context& guest,uint32_t level) {
+    if((stage!=Stage::hosting && stage!=Stage::guest_selection) || !selected)return false;
+    const auto room=active_room_membership();
+    if(!room || !room->campaign || room->campaign->session!=selected->session ||
+       room->members.size()!=2 || roster_room!=room->room)return false;
+    if(room->local==room->owner) {
+        const auto chapters=find(level,"Chapters"),missions=find(level,"levellist");
+        if(!chapters || !missions)return false;
+        guest.gpr[3]=chapters;call(guest,0x0014b1d4);const auto chapter=unsigned(guest.gpr[3]);
+        guest.gpr[3]=missions;call(guest,0x0014b1d4);const auto mission=unsigned(guest.gpr[3]);
+        if(chapter>=10 || mission>=5)return false;
+        const auto choice=std::pair{uint16_t(chapter),uint16_t(mission)};
+        if(published_selection!=choice && publish_selection(guest,chapter,mission,false)) {
+            published_selection=choice;selected->chapter=chapter;selected->mission=mission;
+        }
+        return false;
+    }
+    for(unsigned type:{12u,1u})for(unsigned n=0;n<16;++n) {
+        call(guest,0x00164274);guest.gpr[4]=type;call(guest,0x0015bc28);
+        const auto message=uint32_t(guest.gpr[3]);
+        if(!message)break;
+        if(!guest_range(message,0x4c))break;
+        const auto chapter=vm_read8(message+0x2c),mission=vm_read8(message+0x2d);
+        const bool valid=vm_read8(message+13)==room->owner && chapter<10 && mission<5;
+        // Leave a valid start pending until the native roster has arrived.
+        if(valid && type==1 && !native_roster_ready(guest))break;
+        vm_write8(message+0x24,1);
+        if(!valid || !apply_selection(guest,level,chapter,mission))continue;
+        selected->chapter=chapter;selected->mission=mission;
+        call(guest,0x0001f3a0);const auto config=uint32_t(guest.gpr[3])+0x514;
+        if(guest_range(config,0x1c))for(unsigned n=0;n<0x1c;++n)vm_write8(config+n,vm_read8(message+0x30+n));
+        if(type==1) {
+            const auto scene=vm_read32(app()+0x20);
+            vm_write32(scene+0xfb8+0x520,2);
+            stage=Stage::tanks;call(guest,0x000d5f34);
+            push(guest,uint32_t(guest.gpr[3]));trace("native-tank-selector-remote");return true;
+        }
+        trace("native-selection-preview-received");
+    }
+    // Restore any local navigation to the host's current authoritative choice.
+    apply_selection(guest,level,selected->chapter,selected->mission);
+    return false;
+}
 uint32_t selector() {
     const auto a=app();if(!a || vm_read32(a+0x28)!=1)return 0;
     const auto scene=vm_read32(a+0x20);
@@ -74,7 +197,7 @@ bool shortcut() {
     const auto level=selector();if(!level)return false;
     const auto scene=vm_read32(app()+0x20);
     if(stage==Stage::idle && vm_read32(scene+0xfb8+0x520)!=1)return false;
-    if(stage==Stage::joining || stage==Stage::guest_selection)return false;
+    if(stage==Stage::joining || stage==Stage::guest_selection || stage==Stage::tanks)return false;
     if(stage==Stage::idle || stage==Stage::hosting) {
         invitation_cancelled.store(false,std::memory_order_release);
         stage=Stage::requested;deadline=Clock::now()+std::chrono::seconds(15);
@@ -112,7 +235,25 @@ void cancel(ppu_context& guest) {
     call(guest,0x001694c8);guest.gpr[4]=0;call(guest,0x00169284);
     cancel_campaign_offer();call(guest,0x00154508);call(guest,0x001536a0);
     invitation_cancelled.store(false,std::memory_order_release);
-    stage=Stage::idle;selected.reset();owner_widget=0;
+    stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;published_selection.reset();
+}
+void bind_native_roster(ppu_context& guest) {
+    if(stage!=Stage::hosting && stage!=Stage::guest_selection)return;
+    const auto room=active_room_membership();
+    if(!selected || !room || room->room==roster_room || !room->campaign ||
+       room->campaign->session!=selected->session || room->members.size()!=2)return;
+    call(guest,0x00154508);const auto engine=uint32_t(guest.gpr[3]);
+    if(!guest_range(engine,0xa0))return;
+    call(guest,0x001af47c);
+    if(guest.gpr[3]!=room->local)return;
+    guest.gpr[3]=engine;guest.gpr[4]=2;call(guest,0x00154150);
+    guest.gpr[3]=engine;guest.gpr[4]=room->local;guest.gpr[5]=0;call(guest,0x00156924);
+#if TB_DEVELOPER_DIAGNOSTICS
+    if(std::getenv("TB_CAMPAIGN_TRACE"))std::fprintf(stderr,"[campaign-ui] roster member=%u local-pad=0 accepted=%u native-count=%u\n",
+        unsigned(room->local),unsigned(guest.gpr[3]),unsigned(vm_read32(engine+0x28)));
+#endif
+    roster_room=room->room;
+    trace("native-local-roster-request");
 }
 }
 extern "C" int tb_campaign_selector_event(void* context) {
@@ -120,6 +261,9 @@ extern "C" int tb_campaign_selector_event(void* context) {
     if(ctx->gpr[5]==6 && ctx->gpr[3]==owner_widget &&
        (stage==Stage::hosting || stage==Stage::joining || stage==Stage::guest_selection || stage==Stage::requested || stage==Stage::content)) {
         auto guest=*ctx;cancel(guest);return 0;
+    }
+    if(stage==Stage::guest_selection && ctx->gpr[3]==owner_widget && ctx->gpr[5]==2) {
+        ctx->gpr[3]=0;return 1;
     }
     if(stage==Stage::idle || ctx->gpr[5]!=1 || ctx->gpr[3]!=selector())return 0;
     owner_widget=ctx->gpr[3];
@@ -130,6 +274,9 @@ extern "C" int tb_campaign_selector_event(void* context) {
     if(Clock::now()>=deadline && stage!=Stage::hosting && stage!=Stage::guest_selection) {
         cancel(guest);tb_show_network_toast("CAMPAIGN INVITATION TIMED OUT","TRY INVITING AGAIN");return 0;
     }
+    bind_native_roster(guest);
+    if(service_selection(guest,uint32_t(ctx->gpr[3]))) {ctx->gpr[3]=0;return 1;}
+    if(stage==Stage::guest_selection) {ctx->gpr[3]=0;return 1;}
     if(stage==Stage::requested) {
         if(const auto existing=current_campaign_offer()) {
             selected=existing;stage=Stage::hosting;call(guest,0x000dce84);ctx->gpr[3]=0;return 1;
@@ -193,12 +340,12 @@ extern "C" int tb_campaign_join_selector(void* context) {
     stage=Stage::guest_selection;trace("joined-campaign-selector");return 1;
 }
 extern "C" void tb_campaign_match_enter(void* context) {
-    if(!selected || (stage!=Stage::hosting && stage!=Stage::guest_selection))return;
+    if(!selected || stage!=Stage::tanks)return;
     const auto room=active_room_membership();
     if(!room || !room->campaign || room->campaign->session!=selected->session || room->members.size()!=2)return;
     const auto other=std::find_if(room->members.begin(),room->members.end(),[&](auto id){return id!=room->owner;});
     if(other==room->members.end() || room->owner>=255 || *other>=255)return;
-    auto descriptor=*room->campaign;descriptor.guest=*other;
+    auto descriptor=*selected;descriptor.guest=*other;
     auto guest=*static_cast<ppu_context*>(context);call(guest,0x00154508);call(guest,0x001af47c);
     if(guest.gpr[3]!=room->local)return;
     if(!tb::campaign_native::open(descriptor,room->local,descriptor.content,uint8_t(room->owner),uint8_t(*other)))return;
@@ -210,5 +357,41 @@ extern "C" void tb_campaign_match_enter(void* context) {
 extern "C" int tb_campaign_start_selection(void* context) {
     auto* ctx=static_cast<ppu_context*>(context);
     if(stage==Stage::idle){call(*ctx,0x000d5f34);return 1;}
-    tb_show_network_toast("WAITING FOR CAMPAIGN PARTNER","BOTH PLAYERS MUST FINISH SELECTION");return 0;
+    const auto room=active_room_membership();
+    if(room && room->local!=room->owner)return 0;
+    if(selected && room && room->campaign && room->campaign->session==selected->session &&
+       room->members.size()==2 && roster_room==room->room) {
+        auto guest=*ctx;
+        if(native_roster_ready(guest)) {
+            const auto chapter=vm_read32(app()+0x2c),mission=vm_read32(app()+0x30);
+            if(chapter>=10 || mission>=5 || !publish_selection(guest,chapter,mission,true))return 0;
+            selected->chapter=chapter;selected->mission=mission;
+            const auto scene=vm_read32(app()+0x20);
+            if(!guest_range(scene,0x2000))return 0;
+            vm_write32(scene+0xfb8+0x520,2);
+            stage=Stage::tanks;
+            call(*ctx,0x000d5f34);trace("native-tank-selector-host");return 1;
+        }
+    }
+    tb_show_network_toast("WAITING FOR CAMPAIGN PARTNER","WAITING FOR BOTH ONLINE CONTROLLERS");return 0;
+}
+extern "C" unsigned tb_campaign_selection_player(unsigned physical) {
+    if(stage!=Stage::tanks || !selected)return physical;
+    const auto room=active_room_membership();
+    if(!room || !room->campaign || room->campaign->session!=selected->session || room->members.size()!=2)
+        return ~0u;
+    // The Campaign provider reports a local device port, while the shared
+    // camouflage widget compares a human slot. Each online peer owns pad 0.
+    if(physical!=0)return ~0u;
+    return room->local==room->owner?0u:1u;
+}
+
+extern "C" int tb_campaign_level_input(void* context) {
+    auto* ctx=static_cast<ppu_context*>(context);
+    if(stage!=Stage::guest_selection || !selected || (ctx->gpr[4]>=3 && ctx->gpr[4]<=6))return 0;
+    // Keep native activation/deactivation and updates; only the host navigates
+    // the mission widgets. This does not change any device or focus setting.
+    const auto room=active_room_membership();
+    if(!room || !room->campaign || room->campaign->session!=selected->session || room->local==room->owner)return 0;
+    ctx->gpr[3]=1;return 1;
 }
