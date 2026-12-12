@@ -76,6 +76,11 @@ def compare(left,right):
     def detail(events):
         result={}
         for e in events:
+            # A loading commit binds the next attempt before the old results
+            # animation ends. Round construction then resets the local tick.
+            # Apply the declared phase policy to events as well as snapshots,
+            # so old animation events cannot alias new gameplay tick keys.
+            if phases and (len(e['words'])<2 or e['words'][1] not in phases):continue
             # Generated local input and RNG context lookups are observations,
             # not admitted gameplay commands or RNG draws.
             if e['kind'] not in KINDS:continue

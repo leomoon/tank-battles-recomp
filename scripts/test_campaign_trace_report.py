@@ -25,6 +25,15 @@ class CampaignTraceReportTests(unittest.TestCase):
         a=self.trace('a',[self.event(1),self.event(2)])
         b=self.trace('b',[self.event(1)])
         self.assertEqual(compare(a,b)['status'],'incomplete')
+    def test_old_results_events_cannot_alias_new_scene_ticks(self):
+        old=self.event(1,serial=0,kind=7,slot=1,generation=1,words=[123,3,45])
+        current=self.event(1,serial=1,kind=7,slot=4,generation=1,words=[0,1,7])
+        end=self.event(1,serial=2)
+        a=self.trace('a',[old,current,end],simulation_phases=[1])
+        b=self.trace('b',[dict(old,words=[456,3,99]),current,end],simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'match')
+        b=self.trace('b',[old,dict(current,words=[0,1,8]),end],simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
     def test_missing_prefix_does_not_hide_later_state_mismatch(self):
         a=self.trace('a',[self.event(1),self.event(2),self.event(3)])
         b=self.trace('b',[self.event(2),self.event(3,words=[0,1,99])])
