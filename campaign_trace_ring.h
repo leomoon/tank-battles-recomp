@@ -19,6 +19,15 @@ template<std::size_t Capacity> class Lifetimes {
     uint32_t next=0;
 public:
     struct Handle {uint32_t id=0,generation=0;bool born=false;};
+    Handle lookup(uint32_t address) const {
+        if(!address)return {};
+        for(std::size_t n=0;n<Capacity;++n) {
+            const auto& e=entries[((address>>4)+n)%Capacity];
+            if(e.address==address)return e.live?Handle{e.id,e.generation,false}:Handle{};
+            if(!e.address)return {};
+        }
+        return {};
+    }
     Handle observe(uint32_t address) {
         if(!address)return {};
         std::size_t available=Capacity;

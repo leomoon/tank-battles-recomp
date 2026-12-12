@@ -17,11 +17,14 @@ int main() {
     tb::campaign_trace::Lifetimes<2> objects;
     const auto first=objects.observe(0x10000);
     assert(first.id && first.born);
+    assert(objects.lookup(0x10000).id==first.id);
+    assert(!objects.lookup(0x10040).id);
     assert(!objects.observe(0x10000).born);
     const auto other=objects.observe(0x10020);
     assert(other.id!=first.id);
     assert(!objects.observe(0x10040).id); // Explicit full-table failure.
     objects.retire(0x10000);
+    assert(!objects.lookup(0x10000).id);
     const auto reused=objects.observe(0x10000);
     assert(reused.born && reused.id>other.id && reused.generation==2);
     objects.retire(0x10000);

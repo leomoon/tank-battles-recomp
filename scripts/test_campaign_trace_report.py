@@ -21,6 +21,21 @@ class CampaignTraceReportTests(unittest.TestCase):
         a=self.trace('a',[self.event(1),self.event(2)])
         b=self.trace('b',[self.event(1,caller=456),self.event(2,words=[0,1,3])])
         r=compare(a,b);self.assertEqual(r['status'],'mismatch');self.assertEqual(r['key'][-1],2)
+    def test_extra_integer_consumer_is_retained_with_shared_rng_failure(self):
+        values=[0]*48;values[1]=1
+        integer=self.event(1,serial=0,kind=23,slot=1,caller=0x5b5a0,words=values)
+        floating=self.event(1,serial=5,kind=22,slot=1,caller=0x4db68,words=values)
+        draws=[self.event(1,serial=i+1,kind=13,slot=1,words=values) for i in range(4)]
+        end=self.event(1,serial=6,words=values)
+        changed=list(values);changed[13]=99
+        a=self.trace('a',[integer,*draws,floating,end],shared_rng_domains=[1])
+        b=self.trace('b',[dict(floating,serial=0),dict(end,serial=1,words=changed)],shared_rng_domains=[1])
+        result=compare(a,b)
+        self.assertEqual(result['status'],'mismatch')
+        evidence=result['rng_evidence']
+        self.assertEqual(evidence['draws'],[4,0])
+        self.assertEqual(evidence['first_recorded_consumer_difference']['left']['caller'],0x5b5a0)
+        self.assertEqual(evidence['first_recorded_consumer_difference']['right']['kind'],22)
     def test_missing_tick_is_not_a_pass(self):
         a=self.trace('a',[self.event(1),self.event(2)])
         b=self.trace('b',[self.event(1)])

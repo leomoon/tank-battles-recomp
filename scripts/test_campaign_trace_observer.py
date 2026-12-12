@@ -40,7 +40,7 @@ int main(){
  put(0x5002c,88);memory[0x5000e]=0x21;put(0x500ac,0x12345678);
  put(0x50088,0x11112222);put(0x5008c,0x33334444);
  put(0x60920,4);put(0x601ac,0x3f800000);
- put(0x60000,0xa77340);put(0x60338,3);put(0x60330,0x90000);put(0x90018,0x3f000000);
+ put(0x60000,0xa763d0);put(0x60338,3);put(0x60330,0x90000);put(0x90018,0x3f000000);
  put(0x80004,0x80100);put(0x80114,0x7a9e4);
  const auto original=memory;
  ppu_context ctx;ctx.fpr[1]=0.125;
@@ -60,7 +60,9 @@ int main(){
  tb_campaign_trace(&ctx,14,0x40000);tb_campaign_trace(&ctx,15,0x40000);
  tb_campaign_trace(&ctx,16,0x40000);tb_campaign_trace(&ctx,18,0x40000);
  tb_campaign_trace(&ctx,14,0x40000);
- tb_campaign_trace(&ctx,14,0x60000);tb_campaign_trace(&ctx,23,0);tb_campaign_trace(&ctx,15,0x60000);
+ tb_campaign_trace(&ctx,26,0x65000);
+ tb_campaign_trace(&ctx,14,0x60000);tb_campaign_trace(&ctx,15,0x60000);
+ tb_campaign_trace(&ctx,26,0x60000);tb_campaign_trace(&ctx,23,0);
  ctx.fpr[1]=0.125;tb_campaign_trace(&ctx,1,0);ctx.fpr[1]=9;tb_campaign_trace(&ctx,2,0);
  tb_campaign_trace_flush(1);tb_campaign_trace(&ctx,99,0);
  return original==memory?0:1;
@@ -112,8 +114,10 @@ int main(){
             self.assertEqual(integer['words'][14],0x7a9e4)
             animation=next(row for row in rows[1:] if row['kind']==25)
             self.assertEqual((animation['words'][14],animation['words'][21]),(3,0x3f000000))
+            self.assertEqual(animation['slot'],3)
+            self.assertFalse(any(row['kind']==26 for row in rows[1:]))
             scoped=next(row for row in reversed(rows[1:]) if row['kind']==23)
-            self.assertEqual(scoped['words'][19],0xa77340)
+            self.assertEqual(scoped['words'][19],0xa763d0)
             self.assertEqual(scoped['words'][18],animation['slot'])
             births=[row for row in rows[1:] if row['kind']==17 and row['words'][14]==0]
             self.assertEqual(len(births),2)

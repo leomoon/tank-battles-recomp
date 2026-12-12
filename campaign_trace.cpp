@@ -34,6 +34,8 @@ struct Observer {
     tb::campaign_trace::Lifetimes<4096> objects;
     struct ObjectState {uint32_t id=0;std::array<uint32_t,5> values{};};
     std::array<ObjectState,4096> object_states{};
+    struct AnimationState {uint32_t id=0;std::array<uint32_t,12> values{};};
+    std::array<AnimationState,4096> animation_states{};
     std::array<std::array<uint32_t,9>,16> result_states{};
     std::array<bool,16> result_seen{};
     bool active=false;
@@ -97,7 +99,7 @@ extern "C" void tb_campaign_trace_bind(uint64_t session,uint32_t attempt) {
     if(o.session==session && o.attempt==attempt)return;
     o.requested.store(true);o.session=session;o.attempt=attempt;o.tick=0;
     o.frozen=false;
-    o.frame=o.network_frame=0xffffffffu;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.result_seen={};
+    o.frame=o.network_frame=0xffffffffu;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.animation_states={};o.result_seen={};
 }
 extern "C" void tb_campaign_trace_flush(unsigned reason) {
     auto& o=observer();if(!o.active)return;
@@ -114,8 +116,25 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
     std::lock_guard guard(o.mutex);
     if(o.frozen && kind!=12)return;
     if(kind==12)o.frozen=false;
-    if(kind==12){o.requested.store(true);if(!o.session)++o.attempt;o.tick=0;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.result_seen={};o.frame=o.network_frame=0xffffffffu;}
+    if(kind==12){o.requested.store(true);if(!o.session)++o.attempt;o.tick=0;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.animation_states={};o.result_seen={};o.frame=o.network_frame=0xffffffffu;}
     if(kind==1 || kind==2 || kind==12)current_object={};
+    if(kind==26) {
+        // The base update can be reached through a native trampoline after
+        // the per-actor observation scope has ended. Bind context without
+        // allocating an identity or adding unchanged scenery to the ring.
+        current_object=valid(object,4)?CurrentObject{object,o.objects.lookup(object).id,word(object)}:CurrentObject{};
+        const float delta=float(ctx->fpr[1]);uint32_t bits;std::memcpy(&bits,&delta,4);
+        if(current_object.table==0xa77340 || bits!=o.delta) {
+            Event base;base.kind=27;base.session=o.session;base.attempt=o.attempt;base.tick=o.tick;
+            base.chapter=word(app+0x2c);base.mission=word(app+0x30);base.slot=current_object.id;
+            base.frame=o.frame;base.network_frame=o.network_frame;base.caller=uint32_t(ctx->lr);
+            base.words[0]=bits;base.words[1]=word(word(word(app+0x20)+4)+0x6d8);
+            base.words[2]=o.delta;std::memcpy(&base.words[14],&ctx->fpr[1],8);
+            base.words[16]=current_object.table;
+            o.ring.push(base);
+        }
+        return;
+    }
     if(kind==1)++o.tick;
     Event e;e.kind=kind;e.tick=o.tick;e.session=o.session;e.attempt=o.attempt;e.chapter=word(app+0x2c);e.mission=word(app+0x30);e.caller=uint32_t(ctx->lr);e.frame=o.frame;e.network_frame=o.network_frame;
     float dt=float(ctx->fpr[1]);std::memcpy(&e.words[0],&dt,4);
@@ -214,20 +233,28 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         e.words[14]=word(object);copy(e,15,object+0x130,3);e.words[18]=word(object+0x1ac);
         if(kind==14) {
             current_object={object,handle.id,e.words[14]};
-            if(e.words[14]==0xa77340 && valid(object,0x4b8)) {
-                // Diagnostic animation inputs, not a claim that render state
+            if(e.words[14]==0xa763d0 && valid(object,0x4b8)) {
+                // Native Block update inputs, not a claim that render state
                 // is shared gameplay state. Never serialize local pointers.
                 auto animation=e;animation.kind=25;
                 animation.words[14]=word(object+0x338);
                 animation.words[15]=word(object+0x39c);
-                animation.words[16]=word(object+0x3a0);
+                animation.words[16]=vm_read8(object+0x3a0);
                 animation.words[17]=word(object+0x4b0);
                 animation.words[18]=word(object+0x4b4);
                 animation.words[19]=word(object+0x264);
                 const auto active=word(object+0x330);
                 animation.words[20]=word(active+0x14);
                 animation.words[21]=word(active+0x18);
-                o.ring.push(animation);
+                const auto playback=word(active+0x0c),table=word(playback);
+                animation.words[22]=table;
+                animation.words[23]=word(word(table+0x1c));
+                animation.words[24]=word(playback+4);
+                animation.words[25]=word(playback+0x14);
+                auto& previous=o.animation_states[handle.id%o.animation_states.size()];
+                std::array<uint32_t,12> values{};std::copy_n(animation.words.begin()+14,12,values.begin());
+                if(previous.id!=handle.id || previous.values!=values)o.ring.push(animation);
+                previous={handle.id,values};
             }
         }
         if(handle.born) {auto birth=e;birth.kind=17;o.ring.push(birth);}

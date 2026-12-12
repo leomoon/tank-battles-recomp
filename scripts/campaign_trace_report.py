@@ -18,6 +18,26 @@ def difference(left,right):
     return None
 
 
+def rng_evidence(left, right, key, domains):
+    """Retain the first differing recorded consumer without inferring missing calls."""
+    def at_tick(events):
+        return [e for e in events if tuple(e[k] for k in ('attempt','chapter','mission','tick'))==key[1:]
+                and len(e['words'])>1 and e['words'][1]==1 and e.get('slot') in domains]
+    a,b=map(at_tick,(left,right))
+    wrappers=[[e for e in rows if e['kind'] in (22,23)] for rows in (a,b)]
+    result=dict(draws=[sum(e['kind']==13 for e in rows) for rows in (a,b)])
+    def signature(e):
+        return (e['kind'],e['caller'],e['slot'],e['words'][14:18] if e['kind']==22 else [])
+    def describe(e):
+        return {k:e[k] for k in ('kind','caller','slot','words')} if e else None
+    for i in range(max(map(len,wrappers))):
+        pair=[rows[i] if i<len(rows) else None for rows in wrappers]
+        if any(e is None for e in pair) or signature(pair[0])!=signature(pair[1]):
+            result['first_recorded_consumer_difference']=dict(index=i,left=describe(pair[0]),right=describe(pair[1]))
+            break
+    return result
+
+
 def load(path):
     rows=[json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
     if not rows or rows[0].get('schema')!=1:
@@ -124,6 +144,7 @@ def compare(left,right):
                 if field=='words':
                     result.update(difference(av,bv))
                     result['subsystem']=next((name for start,end,name in SUBSYSTEMS if start<=result['word']<end),'state')
+                    if result['subsystem']=='rng':result['rng_evidence']=rng_evidence(a,b,key,domains)
                 else:result.update(subsystem='consumed_input',left=ai[key][field],right=bi[key][field])
                 if coverage:result['prior_coverage_gaps']=len(coverage)
                 return result
