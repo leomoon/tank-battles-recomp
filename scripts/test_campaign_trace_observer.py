@@ -37,6 +37,7 @@ int main(){
  put(0x20030,1);put(0x30020,77);memory[0x30048]=7;
  put(0x5002c,88);memory[0x5000e]=0x21;put(0x500ac,0x12345678);
  put(0x50088,0x11112222);put(0x5008c,0x33334444);
+ put(0x60920,4);put(0x601ac,0x3f800000);
  const auto original=memory;
  ppu_context ctx;ctx.fpr[1]=0.125;
  tb_campaign_trace(&ctx,12,0);
@@ -46,8 +47,10 @@ int main(){
  tb_campaign_trace_bind(0x123456789ull,42);
  tb_campaign_trace(&ctx,12,0);
  tb_campaign_trace(&ctx,4,0x50000);
+ tb_campaign_trace(&ctx,7,0x60000);
  ctx.lr=0x4ce04;ctx.gpr[6]=1;ctx.fpr[1]=0.25;ctx.fpr[2]=0.75;
  tb_campaign_trace(&ctx,22,0);
+ ctx.lr=0x34950;ctx.gpr[4]=1;tb_campaign_trace(&ctx,23,0);
  ctx.gpr[30]=0x30000;tb_campaign_trace(&ctx,6,0x20000);
  tb_campaign_trace(&ctx,14,0x40000);tb_campaign_trace(&ctx,15,0x40000);
  tb_campaign_trace(&ctx,16,0x40000);tb_campaign_trace(&ctx,18,0x40000);
@@ -78,6 +81,8 @@ int main(){
             self.assertEqual(completed['frame'],77)
             self.assertEqual(completed['network_frame'],88)
             batch=next(row for row in rows[1:] if row['kind']==4)
+            tank=next(row for row in rows[1:] if row['kind']==7)
+            self.assertEqual((tank['slot'],tank['words'][17]),(4,0x3f800000))
             self.assertEqual(batch['frame'],88)
             self.assertEqual(batch['tick'],1)
             self.assertEqual(batch['words'][45],0x12345678)
@@ -89,6 +94,8 @@ int main(){
             request=next(row for row in rows[1:] if row['kind']==22)
             self.assertEqual(request['caller'],0x4ce04)
             self.assertEqual(request['slot'],1)
+            integer=next(row for row in rows[1:] if row['kind']==23)
+            self.assertEqual((integer['caller'],integer['slot']),(0x34950,1))
             births=[row for row in rows[1:] if row['kind']==17]
             self.assertEqual(len(births),2)
             self.assertEqual([row['generation'] for row in births],[1,2])

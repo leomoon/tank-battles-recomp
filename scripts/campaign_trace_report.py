@@ -31,6 +31,18 @@ def load(path):
 
 def compare(left,right):
     ah,a=load(left);bh,b=load(right)
+    if ah.get('interval') != bh.get('interval'):
+        return {'status':'incomplete','reason':'Different declared gameplay intervals'}
+    for header,events in ((ah,a),(bh,b)):
+        interval=header.get('interval')
+        if interval is not None:
+            if not 0<=interval['first_tick']<=interval['last_tick']<=interval['first_tick']+250_000:
+                raise ValueError('Invalid declared gameplay interval bounds')
+            expected=set(range(interval['first_tick'],interval['last_tick']+1))
+            actual=[e for e in events if e['kind']==2 and e['words'][1]==1]
+            if (not expected or {e['tick'] for e in actual}!=expected or
+                any([e[k] for k in ('attempt','chapter','mission')]!=interval['epoch'] for e in actual)):
+                raise ValueError('Capture does not cover its declared gameplay interval')
     if ah.get('tick_basis') not in ('simulation','actor_update_pass') or bh.get('tick_basis') not in ('simulation','actor_update_pass'):
         return {'status':'incomplete','reason':'Observations are not aligned to an established simulation boundary'}
     if not ah.get('session') or ah['session']!=bh.get('session'):

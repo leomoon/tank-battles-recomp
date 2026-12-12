@@ -154,6 +154,8 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         e.slot=word(object+0x920);
         if(e.slot>=16)return;
         if(o.actors[e.slot]!=object){o.actors[e.slot]=object;++o.generations[e.slot];}
+        // Native Tank damage at 0007C43C subtracts the incoming amount from
+        // +0x1ac and takes the destruction path at zero: this is health.
         e.generation=o.generations[e.slot];copy(e,14,object+0x130,3);e.words[17]=word(object+0x1ac);
         if(kind==9) {
             // Damage amount and the native scalar argument 7. Its semantic
@@ -170,6 +172,10 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         e.slot=uint32_t(ctx->gpr[6]);
         std::memcpy(&e.words[14],&ctx->fpr[1],sizeof(double));
         std::memcpy(&e.words[16],&ctx->fpr[2],sizeof(double));
+    } else if(kind==23) {
+        // Integer RNG wrapper uses r4 for its domain. Record its caller before
+        // the four concrete draws overwrite LR, as with the float wrapper.
+        e.slot=uint32_t(ctx->gpr[4]);
     } else if(kind==13) {
         // The concrete native draw updates the 64-bit LCG at +0x28. Domain
         // identity is established from the two native registry entries.
