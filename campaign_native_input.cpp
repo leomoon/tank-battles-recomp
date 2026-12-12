@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#if TB_DEVELOPER_DIAGNOSTICS
+#include <cstdio>
+#endif
 
 extern "C" void ps3_indirect_call_to(ppu_context*,uint32_t);
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
@@ -50,6 +53,34 @@ std::optional<wire::Metadata> metadata(uint32_t message) {
     std::array<uint8_t,wire::metadata_size> bytes{};
     for(unsigned n=0;n<bytes.size();++n)bytes[n]=vm_read8(message+wire::metadata_offset+n);
     return wire::decode(bytes);
+}
+// Observe transport, admission and expansion separately. Keep this bounded and
+// opt-in: these records must never change packet ownership or acceptance.
+void diagnostic(unsigned stage,const char* reason,uint32_t object) {
+#if TB_DEVELOPER_DIAGNOSTICS
+    if(!tb_runtime_getenv("TB_CAMPAIGN_TRACE"))return;
+    static uint64_t session=0;
+    static uint32_t attempt=0;
+    static std::array<unsigned,3> accepted{},rejected{};
+    const auto current=runtime.session.descriptor().session;
+    if(session!=current || attempt!=runtime.session.attempt()) {
+        session=current;attempt=runtime.session.attempt();accepted={};rejected={};
+    }
+    if(reason) {if(rejected[stage]++>=64)return;}
+    else if((accepted[stage]++&255)!=0)return;
+    const auto m=metadata(object);
+    unsigned changed=0;
+    if(m)for(unsigned slot=0;slot<wire::slots;++slot)
+        if(m->generations[slot]!=runtime.generations[slot])changed|=1u<<slot;
+    std::fprintf(stderr,"[campaign-input] stage=%u result=%s role=%s session=%llu attempt=%u frame=%u packet_session=%llu packet_attempt=%u tick=%llu phase=%u generations=%04x pause=%u/%u packet_pause=%u/%u accepted=%u rejected=%u\n",
+        stage,reason?reason:"accepted",runtime.session.host()?"host":"guest",
+        static_cast<unsigned long long>(current),runtime.session.attempt(),range(object,48)?vm_read32(object+44):0,
+        static_cast<unsigned long long>(m?m->session:0),m?m->attempt:0,static_cast<unsigned long long>(m?m->tick:0),
+        unsigned(runtime.session.phase()),changed,runtime.pause.serial,unsigned(runtime.pause.paused),
+        m?m->pause.serial:0,unsigned(m && m->pause.paused),accepted[stage],rejected[stage]);
+#else
+    (void)stage;(void)reason;(void)object;
+#endif
 }
 void reset_gate() {
     runtime.gate.begin(runtime.session.descriptor().session,runtime.session.attempt(),runtime.generations,runtime.pause);
@@ -250,12 +281,14 @@ extern "C" int tb_campaign_native_load(void* context) {
     }
     const auto size=wire::payload;
     if(tag!=wire::campaign_tag || ctx->gpr[5]<size || !range(ctx->gpr[4],size) || !range(object,wire::allocation)) {
+        diagnostic(0,"layout",object);
         ctx->gpr[3]=0;return 1;
     }
     // Decode the entire known layout before deciding session eligibility.
     // The native batch parser queries this object's payload size afterward;
     // clearing the tag on a stale attempt would advance by 36 instead of 284.
     for(unsigned n=0;n<size;++n)vm_write8(object+wire::header_size+n,vm_read8(ctx->gpr[4]+n));
+    diagnostic(0,nullptr,object);
     ctx->gpr[3]=size;return 1;
 }
 extern "C" int tb_campaign_native_admit(void* context) {
@@ -278,6 +311,7 @@ extern "C" int tb_campaign_native_admit(void* context) {
         // execution command. The host authors the sole admitted compact stream.
         reject=type==4 || !runtime.session.host() || !own || tag!=*own || vm_read8(object+13)!=runtime.guest_peer;
     }
+    if(type==9 && tag==wire::campaign_tag)diagnostic(1,reject?"eligibility":nullptr,object);
     if(!reject)return 0;
     discard(ctx,object);return 1;
 }
@@ -285,23 +319,23 @@ extern "C" int tb_campaign_native_expand(void* context) {
     auto* ctx=static_cast<ppu_context*>(context);const auto message=uint32_t(ctx->gpr[4]);
     if(!range(message,16) || vm_read8(message+14)!=wire::campaign_tag)return 0;
     const auto m=metadata(message);
-    if(!active() || !m)return 1;
+    if(!active() || !m){diagnostic(2,"metadata-or-inactive",message);return 1;}
     for(unsigned slot=0;slot<wire::slots;++slot)
-        if(!(vm_read8(message+wire::data_offset+slot*8+7)&0x80) && !m->generations[slot])return 1;
+        if(!(vm_read8(message+wire::data_offset+slot*8+7)&0x80) && !m->generations[slot]){diagnostic(2,"unbound-slot",message);return 1;}
     auto next_gate=runtime.gate;
-    if(!next_gate.accept(vm_read32(message+44),*m,runtime.session.descriptor().host,runtime.session.descriptor().host))return 1;
+    if(!next_gate.accept(vm_read32(message+44),*m,runtime.session.descriptor().host,runtime.session.descriptor().host)){diagnostic(2,"frame-gate",message);return 1;}
     auto next_session=runtime.session;
     if(m->transition) {
         if(!next_session.pending()) {
             // The host already collected this peer's readiness report. Verify
             // our own readiness again before admitting its ordered decision.
-            if(!runtime.local_ready || !next_session.stage(*m->transition,runtime.session.descriptor().host,0))return 1;
+            if(!runtime.local_ready || !next_session.stage(*m->transition,runtime.session.descriptor().host,0)){diagnostic(2,"transition-readiness",message);return 1;}
             next_session.ready(runtime.session.descriptor().host,m->session,m->transition->transition);
         }
-        if(!next_session.apply(*m->transition,runtime.session.descriptor().host,m->tick))return 1;
+        if(!next_session.apply(*m->transition,runtime.session.descriptor().host,m->tick)){diagnostic(2,"transition-apply",message);return 1;}
     }
     auto guest=*ctx;
-    if(guest.gpr[1]<256 || !range(guest.gpr[1]-256,256))return 1;
+    if(guest.gpr[1]<256 || !range(guest.gpr[1]-256,256)){diagnostic(2,"stack",message);return 1;}
     guest.gpr[1]-=256;const auto input=uint32_t(guest.gpr[1]+0x70);
     retire_inputs(guest);
     std::array<uint32_t,wire::slots> commands{};
@@ -314,6 +348,7 @@ extern "C" int tb_campaign_native_expand(void* context) {
         guest.gpr[3]=0x4c;call(guest,0x00012e44);const auto command=uint32_t(guest.gpr[3]);
         if(!range(command,0x4c)) {
             for(unsigned n=0;n<count;++n)discard(ctx,commands[n]);
+            diagnostic(2,"allocation",message);
             return 1;
         }
         guest.gpr[3]=command;guest.gpr[4]=slot;guest.gpr[5]=input;call(guest,0x00173914);
@@ -337,5 +372,6 @@ extern "C" int tb_campaign_native_expand(void* context) {
     if(pause_changed)tb_campaign_pause_apply(ctx,runtime.pause.paused);
     if(m->transition)tb_campaign_flow_apply(ctx,&*m->transition);
     TB_CAMPAIGN_TRACE(ctx,4,message);
+    diagnostic(2,nullptr,message);
     return 1;
 }
