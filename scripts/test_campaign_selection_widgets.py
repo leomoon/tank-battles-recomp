@@ -213,6 +213,8 @@ int main(){
  assert(!flow_view.session && !pause_presenting && !pause_menu_seen && !pause_menu);
  assert(!runtime_session.descriptor().session && attachment(invitation) && !invitation.campaign);
  tb_campaign_network_reset();assert(attachment(invitation));
+ stage=Stage::tanks;selected=d;flow_view.session=d.session;
+ tb_campaign_network_reset();assert(stage==Stage::idle && !selected && !flow_view.session && attachment(invitation));
  assert(runtime_session.open(d,33,d.content,tb::rpcn::campaign::Phase::loading));stage=Stage::tanks;selected=d;
  tb_campaign_network_reset();assert(!runtime_session.descriptor().session && stage==Stage::idle && attachment(invitation));
  for(auto pending_stage:{Stage::content,Stage::creating,Stage::joining}) {

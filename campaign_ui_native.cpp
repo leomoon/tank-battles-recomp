@@ -307,8 +307,8 @@ bool consume_guest_confirm(ppu_context* ctx) {
 }
 extern "C" void tb_campaign_network_reset() {
     // Native teardown also runs while an invitation is being established.
-    // Only a bound gameplay session owns state that must be released here.
-    if(!tb::campaign_native::session().descriptor().session)return;
+    // Tank selection can be canceled before the gameplay session is bound.
+    if(!tb::campaign_native::session().descriptor().session && stage!=Stage::tanks)return;
     tb::campaign_native::close();cancel_campaign_offer();
     stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;roster_members.clear();published_selection.reset();
     invitation_cancelled.store(false,std::memory_order_release);

@@ -244,20 +244,17 @@ extern "C" int tb_campaign_native_load(void* context) {
     auto* ctx=static_cast<ppu_context*>(context);const auto object=uint32_t(ctx->gpr[3]);
     if(!range(object,16) || vm_read32(object)!=wire::compact_vtable)return 0;
     const auto tag=vm_read8(object+14);
-    if(tag==wire::battle_tag && !active()) {
+    if(tag==wire::battle_tag) {
         if(ctx->gpr[5]>=wire::battle_payload && range(ctx->gpr[4],wire::battle_payload))return 0;
-        vm_write8(object+14,0);ctx->gpr[3]=0;return 1;
+        ctx->gpr[3]=0;return 1;
     }
     const auto size=wire::payload;
-    if(tag!=wire::campaign_tag || !active() || ctx->gpr[5]<size || !range(ctx->gpr[4],size) || !range(object,wire::allocation)) {
-        vm_write8(object+14,0);ctx->gpr[3]=0;return 1;
+    if(tag!=wire::campaign_tag || ctx->gpr[5]<size || !range(ctx->gpr[4],size) || !range(object,wire::allocation)) {
+        ctx->gpr[3]=0;return 1;
     }
-    std::array<uint8_t,wire::metadata_size> bytes{};
-    for(unsigned n=0;n<bytes.size();++n)bytes[n]=vm_read8(ctx->gpr[4]+wire::metadata_offset-wire::header_size+n);
-    const auto m=wire::decode(bytes);
-    if(!m || m->session!=runtime.session.descriptor().session || m->attempt!=runtime.session.attempt()) {
-        vm_write8(object+14,0);ctx->gpr[3]=0;return 1;
-    }
+    // Decode the entire known layout before deciding session eligibility.
+    // The native batch parser queries this object's payload size afterward;
+    // clearing the tag on a stale attempt would advance by 36 instead of 284.
     for(unsigned n=0;n<size;++n)vm_write8(object+wire::header_size+n,vm_read8(ctx->gpr[4]+n));
     ctx->gpr[3]=size;return 1;
 }
@@ -271,6 +268,10 @@ extern "C" int tb_campaign_native_admit(void* context) {
         reject=(tag!=wire::battle_tag && tag!=wire::campaign_tag) ||
                (tag==wire::campaign_tag && !active()) ||
                (active() && (tag!=wire::campaign_tag || (remote && (runtime.session.host() || vm_read8(object+13)!=runtime.host_peer))));
+        if(tag==wire::campaign_tag && !reject) {
+            const auto m=metadata(object);
+            reject=!m || m->session!=runtime.session.descriptor().session || m->attempt!=runtime.session.attempt();
+        }
     } else if(active() && remote && (type==3 || type==4)) {
         const auto own=runtime.session.human_slot(runtime.session.descriptor().guest);
         // The guest may submit its own human raw input, never AI input or an

@@ -176,6 +176,25 @@ int main() {
     assert(tb_campaign_native_expand(&ctx) && !tb::campaign_native::paused() && !presented_pause && pause_presentations==2);
     ctx.gpr[3]=clone;ctx.gpr[4]=packet+44;ctx.gpr[5]=wire::payload-1;
     assert(tb_campaign_native_load(&ctx) && ctx.gpr[3]==0);
+    assert(tb_campaign_native_payload(clone)==wire::payload);
+    // A stale first frame must retain its native wire length, otherwise the
+    // batch decoder mistakes its remaining payload for a second message.
+    constexpr uint32_t stale_body=0x80000;
+    for(unsigned n=0;n<wire::payload;++n)vm_write8(stale_body+n,vm_read8(packet+wire::header_size+n));
+    wire::Metadata stale_meta;stale_meta.session=124;
+    const auto stale_bytes=wire::encode(stale_meta);
+    for(unsigned n=0;n<stale_bytes.size();++n)vm_write8(stale_body+wire::metadata_offset-wire::header_size+n,stale_bytes[n]);
+    vm_write8(stale_body+wire::payload+8,9);
+    ctx.gpr[3]=clone;ctx.gpr[4]=stale_body;ctx.gpr[5]=wire::payload+12;
+    assert(tb_campaign_native_load(&ctx) && ctx.gpr[3]==wire::payload);
+    ctx.gpr[3]=clone;func_00845368(&ctx);
+    assert(ctx.gpr[3]==wire::payload && vm_read8(stale_body+ctx.gpr[3]+8)==9);
+    const auto destructor=vm_read32(wire::compact_vtable+8);
+    vm_write32(0x72000,0x00feed04);vm_write32(0x72004,0);
+    vm_write32(wire::compact_vtable+8,0x72000);
+    const auto discarded_stale=discarded_commands;
+    ctx.gpr[4]=clone;assert(tb_campaign_native_admit(&ctx) && discarded_commands==discarded_stale+1);
+    vm_write32(wire::compact_vtable+8,destructor);
     tb::campaign_native::close();
     assert(tb_campaign_native_payload(packet)==wire::payload); // Layout survives teardown.
     assert(tb::campaign_native::open(d,2,d.content,0,1));
