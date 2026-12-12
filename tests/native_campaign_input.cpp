@@ -17,6 +17,7 @@ static std::vector<unsigned> generator_types;
 static unsigned disposed_generators=0;
 static int allocations_until_failure=-1;
 static unsigned discarded_commands=0;
+static unsigned assigned_slots=0;
 static std::vector<std::pair<unsigned,unsigned>> retired_inputs;
 static std::vector<unsigned> allocation_sizes;
 static unsigned pause_presentations=0;
@@ -47,6 +48,8 @@ void ps3_indirect_call_to(ppu_context* c,uint32_t target) {
     case 0x00164274:c->gpr[3]=0x10000;break;
     case 0x00162028:admitted.push_back(c->gpr[4]);break;
     case 0x0015b924:retired_inputs.emplace_back(c->gpr[4],c->gpr[5]);break;
+    case 0x000489a0:
+        ++assigned_slots;vm_write32(c->gpr[3]+0x30,c->gpr[4]);vm_write8(c->gpr[3]+0x70,c->gpr[4]);break;
     case 0x00845368:func_00845368(c);break;
     case 0x0084535c:func_0084535C(c);break;
     case 0x00159934:func_00159934(c);break;
@@ -346,6 +349,32 @@ int main() {
         } else std::copy(retry_play_frame.begin(),retry_play_frame.end(),memory.begin()+packet);
         ctx.gpr[4]=packet;assert(tb_campaign_native_expand(&ctx));assert(s.phase()==Phase::playing);
         tb::campaign_native::close();
+    }
+    for(unsigned peer:{1u,2u}) {
+        assert(tb::campaign_native::open(d,peer,d.content,0,1,true));
+        const auto before=assigned_slots;
+        for(unsigned slot:{5u,6u}) {
+            const uint32_t turret=0xb0000+slot*0x1000,wrapper=turret+0x800;
+            vm_write32(turret,0xa774e0);vm_write32(turret+0x3ac,UINT32_MAX);vm_write32(turret+0x3a0,wrapper);
+            vm_write32(wrapper,0xa76ac8);vm_write32(wrapper+0x30,UINT32_MAX);vm_write32(wrapper+0x74,0);
+            ctx.gpr[3]=turret;ctx.gpr[4]=slot;func_0008B070(&ctx);
+            assert(vm_read32(turret+0x3ac)==slot && vm_read32(wrapper+0x30)==UINT32_MAX);
+            ctx.gpr[3]=turret;ctx.gpr[4]=0xabcdef;const auto saved=ctx;
+            tb_campaign_native_bind_turret(&ctx);
+            assert(ctx.gpr[3]==saved.gpr[3] && ctx.gpr[4]==saved.gpr[4] && ctx.gpr[29]==saved.gpr[29]);
+            assert(vm_read32(wrapper+0x30)==slot);
+            const auto generator=vm_read32(wrapper+0x74);
+            assert(bool(generator)==(peer==1));
+            if(generator)assert(vm_read32(generator+0x30)==slot);
+            const auto count=generator_types.size();tb_campaign_native_bind_turret(&ctx);
+            assert(vm_read32(wrapper+0x74)==generator && generator_types.size()==count);
+            vm_write32(turret+0x3ac,UINT32_MAX);tb_campaign_native_bind_turret(&ctx);
+            assert(vm_read32(wrapper+0x30)==slot);
+        }
+        assert(assigned_slots==before+2);
+        tb::campaign_native::close();
+        const auto before_close=assigned_slots;tb_campaign_native_bind_turret(&ctx);
+        assert(assigned_slots==before_close);
     }
     ctx.gpr[3]=packet;ctx.gpr[4]=20;func_00173138(&ctx);
     assert(tb_campaign_native_slots(packet)==4 && tb_campaign_native_payload(packet)==36);

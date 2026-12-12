@@ -212,6 +212,20 @@ extern "C" unsigned tb_campaign_native_slots(uint32_t message) {
 extern "C" void tb_campaign_native_retire_controller(uint32_t controller) {
     for(auto& bound:runtime.controllers)if(bound==controller)bound=0;
 }
+extern "C" void tb_campaign_native_bind_turret(void* context) {
+    auto* ctx=static_cast<ppu_context*>(context);
+    const auto object=uint32_t(ctx->gpr[3]);
+    if(!active() || !range(object,0x3b0) || vm_read32(object)!=0xa774e0)return;
+    const auto slot=vm_read32(object+0x3ac),controller=vm_read32(object+0x3a0);
+    if(slot<4 || slot>=wire::slots || !range(controller,0x7c) || vm_read32(controller)!=0xa76ac8)return;
+    // Turret::SetPlayerId stores +0x3ac but never forwards it to the online
+    // controller. Bind after native construction/configuration, before update.
+    auto guest=*ctx;
+    if(vm_read32(controller+0x30)!=slot) {
+        guest.gpr[3]=controller;guest.gpr[4]=slot;call(guest,0x000489a0);
+    }
+    guest.gpr[29]=controller;tb_campaign_native_bind_controller(&guest);
+}
 extern "C" void tb_campaign_native_bind_controller(void* context) {
     auto* ctx=static_cast<ppu_context*>(context);
     const auto controller=uint32_t(ctx->gpr[29]);

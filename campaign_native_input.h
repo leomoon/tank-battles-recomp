@@ -27,4 +27,5 @@ extern "C" int tb_campaign_native_load(void*);
 extern "C" int tb_campaign_native_admit(void*);
 extern "C" int tb_campaign_native_expand(void*);
 extern "C" void tb_campaign_native_bind_controller(void*);
+extern "C" void tb_campaign_native_bind_turret(void*);
 extern "C" void tb_campaign_native_retire_controller(uint32_t);
