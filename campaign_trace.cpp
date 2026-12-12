@@ -225,7 +225,9 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         e.slot=current_object.id;e.words[14]=table;
         for(unsigned i=0;i<4;++i)e.words[15+i]=uint32_t(ctx->gpr[4+i]);
         e.words[19]=word(object+0x338);e.words[20]=word(object+0x33c);
-        const auto animation=word(object+0x330),playback=word(animation+0x0c);
+        const auto animation_kind=word(object+0x338);
+        const auto animation=animation_kind<=4?word(object+0x320+animation_kind*4):0;
+        const auto playback=word(animation+0x0c);
         e.words[21]=word(animation+0x14);e.words[22]=word(animation+0x18);
         e.words[23]=word(playback);e.words[24]=word(word(e.words[23]+0x1c));
         e.words[25]=word(playback+4);e.words[26]=word(playback+0x14);
@@ -258,7 +260,8 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
                 animation.words[17]=word(object+0x4b0);
                 animation.words[18]=word(object+0x4b4);
                 animation.words[19]=word(object+0x264);
-                const auto active=word(object+0x330);
+                const auto animation_kind=word(object+0x338);
+                const auto active=animation_kind<=4?word(object+0x320+animation_kind*4):0;
                 animation.words[20]=word(active+0x14);
                 animation.words[21]=word(active+0x18);
                 const auto playback=word(active+0x0c),table=word(playback);

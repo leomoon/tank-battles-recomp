@@ -30,4 +30,7 @@ extern "C" int tb_campaign_native_expand(void*);
 extern "C" void tb_campaign_native_bind_controller(void*);
 extern "C" void tb_campaign_native_bind_turret(void*);
 extern "C" void tb_campaign_native_save_snapshot(void*);
+// Nonzero means the local application animation call is handled by actor passes.
+extern "C" int tb_campaign_native_animations_local();
+extern "C" void tb_campaign_native_animations_step(void*);
 extern "C" void tb_campaign_native_retire_controller(uint32_t);

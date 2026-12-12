@@ -38,6 +38,8 @@ void vm_write32(uint64_t a,uint32_t v){vm_write16(a,v>>16);vm_write16(a+2,v);}
 void vm_write64(uint64_t a,uint64_t v){vm_write32(a,v>>32);vm_write32(a+4,v);}
 void ps3_indirect_call_to(ppu_context* c,uint32_t target) {
     switch(target) {
+    case 0x001794d4:c->gpr[3]=0xc0000;break;
+    case 0x00177f5c:func_00177F5C(c);break;
     case 0x00172f60:func_00172F60(c);break;
     case 0x00173914:func_00173914(c);break;
     case 0x00012e44:
@@ -76,6 +78,10 @@ void func_00012E44(ppu_context* c){ps3_indirect_call_to(c,0x00012e44);}
 void func_00013004(ppu_context*){}
 void func_00012FE0(ppu_context*){}
 void func_0093D7E4(ppu_context* c){c->gpr[3]=0;}
+void func_0001F2E4(ppu_context* c){c->gpr[3]=vm_read32(0xaf1b38);}
+void func_00033AB0(ppu_context* c){c->gpr[3]=vm_read32(vm_read32(c->gpr[3]+0x20)+4);}
+void func_00795F48(ppu_context* c){std::memmove(memory.data()+c->gpr[3],memory.data()+c->gpr[4],c->gpr[5]);}
+void func_0017A798(ppu_context*){} // Rendering opacity does not affect the countdown.
 int main() {
     for(const auto& value:constants)vm_write32(value[0],value[1]);
     vm_write32(wire::compact_vtable,0x60000);vm_write32(0x60000,0x0084535c);vm_write32(0x60004,0xae26e0);
@@ -408,6 +414,56 @@ int main() {
     vm_write8(save_scene+0x1e48,95);vm_write32(save_app+0x20,save_scene+0x3000);
     ctx.gpr[4]=save_scene+0x1e00;tb_campaign_native_save_snapshot(&ctx);
     tb::campaign_native::close();assert(vm_read8(save_scene+0x1e48)==95);
+    // Run the actual native world-animation registry with different outer
+    // frame cadences. Only the common actor pass advances destruction time.
+    constexpr uint32_t animation_registry=0xc0000,animation_array=0xc1000,animation=0xc2000,state=0xc3000;
+    vm_write32(save_app+0x20,save_scene);vm_write32(save_app+0x28,1);vm_write32(save_scene+4,state);
+    vm_write32(state+0x6d8,1);vm_write8(state+0x20,0);
+    auto setup_animation=[&] {
+        vm_write32(animation_registry+8,animation_array);vm_write32(animation_registry+12,animation_array+4);
+        vm_write32(animation_array,animation);vm_write32(animation+4,2);vm_write32(animation+12,0);
+        vm_write8(animation+0x14,0);vm_write8(animation+0x15,1);vm_write8(animation+0x16,1);
+        vm_write32(animation+0x18,std::bit_cast<uint32_t>(1.f));vm_write32(animation+0x20,std::bit_cast<uint32_t>(1.f));
+    };
+    // Reproduce the original coupling: local application cadence changes
+    // completion state even when both peers later receive identical input.
+    std::array<uint32_t,2> local_countdowns{};
+    for(unsigned role=0;role<2;++role) {
+        setup_animation();
+        for(unsigned render=0;render<role+1;++render) {
+            ctx.gpr[3]=animation_registry;ctx.fpr[1]=.25;func_00177F5C(&ctx);
+        }
+        local_countdowns[role]=vm_read32(animation+0x18);
+    }
+    assert(local_countdowns[0]!=local_countdowns[1]);
+    std::array<std::array<uint32_t,4>,2> countdowns{};
+    for(unsigned role=0;role<2;++role) {
+        assert(tb::campaign_native::open(d,role+1,d.content,0,1,true));setup_animation();
+        for(unsigned frame=0;frame<4;++frame) {
+            for(unsigned render=0;render<(role?7u:2u);++render) {
+                ctx.gpr[3]=animation_registry;ctx.fpr[1]=1./60;
+                if(!tb_campaign_native_animations_local())func_00177F5C(&ctx);
+            }
+            assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f-frame*.25f);
+            ctx.fpr[1]=.25;const auto saved=ctx;tb_campaign_native_animations_step(&ctx);
+            assert(std::memcmp(&ctx,&saved,sizeof(ctx))==0);
+            countdowns[role][frame]=vm_read32(animation+0x18);
+        }
+        assert(vm_read32(animation_registry+12)==animation_array); // Native completion/removal.
+        assert(vm_read32(animation+4)==1); // Original object-owned reference survives.
+        tb::campaign_native::close();assert(!tb_campaign_native_animations_local());
+    }
+    assert(countdowns[0]==countdowns[1] && countdowns[0][3]==0);
+    assert(tb::campaign_native::open(d,1,d.content,0,1,true));setup_animation();
+    vm_write32(state+0x6d8,0);assert(!tb_campaign_native_animations_local());
+    ctx.fpr[1]=.25;tb_campaign_native_animations_step(&ctx);assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f);
+    vm_write32(state+0x6d8,1);vm_write32(save_app+0x28,2);assert(!tb_campaign_native_animations_local());
+    tb_campaign_native_animations_step(&ctx);assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f);
+    vm_write32(save_app+0x28,1);vm_write8(state+0x20,1);tb_campaign_native_animations_step(&ctx);
+    assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f); // Native paused mission.
+    vm_write8(state+0x20,0);ctx.fpr[1]=NAN;tb_campaign_native_animations_step(&ctx);
+    assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f);
+    tb::campaign_native::close();
     ctx.gpr[3]=packet;ctx.gpr[4]=20;func_00173138(&ctx);
     assert(tb_campaign_native_slots(packet)==4 && tb_campaign_native_payload(packet)==36);
     ctx.gpr[3]=packet;func_0015AABC(&ctx);

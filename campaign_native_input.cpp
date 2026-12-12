@@ -231,6 +231,26 @@ extern "C" void tb_campaign_native_save_snapshot(void* context) {
     auto* ctx=static_cast<ppu_context*>(context);
     if(runtime.progress_scene && ctx->gpr[4]==runtime.progress_scene+0x1e00)restore_progress();
 }
+extern "C" int tb_campaign_native_animations_local() {
+    if(!active() || !range(0xaf1b38,4))return 0;
+    const auto app=vm_read32(0xaf1b38);
+    if(!range(app,0x2c) || vm_read32(app+0x28)!=1)return 0;
+    const auto scene=vm_read32(app+0x20);
+    if(!range(scene,8))return 0;
+    const auto state=vm_read32(scene+4);
+    return range(state,0x6dc) && vm_read32(state+0x6d8)==1;
+}
+extern "C" void tb_campaign_native_animations_step(void* context) {
+    if(!tb_campaign_native_animations_local() || runtime.pause.paused)return;
+    auto guest=*static_cast<ppu_context*>(context);
+    const auto delta=guest.fpr[1];
+    if(!std::isfinite(delta) || delta<0 || delta>0.25)return;
+    // The native application advances this world-animation registry before
+    // mission work, using its local UI delta. Destruction completion feeds
+    // shared RNG in Block::Update. Advance the same registry once per admitted
+    // actor pass instead; menus and non-Campaign calls keep their native path.
+    call(guest,0x001794d4);guest.fpr[1]=delta;call(guest,0x00177f5c);
+}
 extern "C" unsigned tb_campaign_native_slots(uint32_t message) {
     return range(message,16) && vm_read8(message+14)==wire::campaign_tag?wire::slots:wire::battle_slots;
 }
