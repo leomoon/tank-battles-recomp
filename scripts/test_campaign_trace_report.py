@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from campaign_trace_report import compare,load
+from campaign_trace_report import compare,load,rng_evidence
 
 
 class CampaignTraceReportTests(unittest.TestCase):
@@ -40,6 +40,16 @@ class CampaignTraceReportTests(unittest.TestCase):
         a=self.trace('a',[self.event(1),self.event(2)])
         b=self.trace('b',[self.event(1)])
         self.assertEqual(compare(a,b)['status'],'incomplete')
+    def test_animation_request_context_is_not_filtered_as_rng_domain(self):
+        values=[0]*48;values[1]=1;values[14:16]=[0xa763d0,3]
+        request=self.event(1,kind=28,slot=300,words=values)
+        old=dict(request,tick=0)
+        result=rng_evidence([old,request],[],(10,1,0,4,1),[1])
+        self.assertEqual(result['draws'],[0,0])
+        self.assertEqual(result['animation_requests'][0][0]['slot'],300)
+        self.assertEqual(len(result['animation_requests'][0]),1)
+        self.assertEqual(result['animation_requests'][1],[])
+        self.assertNotIn('first_recorded_consumer_difference',result)
     def test_old_results_events_cannot_alias_new_scene_ticks(self):
         old=self.event(1,serial=0,kind=7,slot=1,generation=1,words=[123,3,45])
         current=self.event(1,serial=1,kind=7,slot=4,generation=1,words=[0,1,7])

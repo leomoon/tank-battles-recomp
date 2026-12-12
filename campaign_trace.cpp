@@ -215,6 +215,21 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
             if(previous<=stack || !valid(previous,24))break;
             e.words[14+i]=word(previous+20);stack=previous;
         }
+    } else if(kind==28) {
+        // GameObject::SetAnimation receives the actual object, unlike a draw
+        // observed later in a helper. Keep the request and prior common-base
+        // state as diagnostics only, including when no generic ID is known.
+        if(!valid(object,0x340))return;
+        const auto table=word(object);
+        current_object={object,o.objects.lookup(object).id,table};
+        e.slot=current_object.id;e.words[14]=table;
+        for(unsigned i=0;i<4;++i)e.words[15+i]=uint32_t(ctx->gpr[4+i]);
+        e.words[19]=word(object+0x338);e.words[20]=word(object+0x33c);
+        const auto animation=word(object+0x330),playback=word(animation+0x0c);
+        e.words[21]=word(animation+0x14);e.words[22]=word(animation+0x18);
+        e.words[23]=word(playback);e.words[24]=word(word(e.words[23]+0x1c));
+        e.words[25]=word(playback+4);e.words[26]=word(playback+0x14);
+        std::memcpy(&e.words[27],&ctx->fpr[1],sizeof(double));
     } else if(kind==13) {
         // The concrete native draw updates the 64-bit LCG at +0x28. Domain
         // identity is established from the two native registry entries.

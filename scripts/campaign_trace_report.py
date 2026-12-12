@@ -24,6 +24,11 @@ def rng_evidence(left, right, key, domains):
         return [e for e in events if tuple(e[k] for k in ('attempt','chapter','mission','tick'))==key[1:]
                 and len(e['words'])>1 and e['words'][1]==1 and e.get('slot') in domains]
     a,b=map(at_tick,(left,right))
+    # Animation requests carry object IDs in slot, not an RNG domain. Keep
+    # them separately and do not treat them as compared gameplay records.
+    requests=[[e for e in events if e['kind']==28 and
+               tuple(e[k] for k in ('attempt','chapter','mission','tick'))==key[1:]
+               and len(e['words'])>1 and e['words'][1]==1] for events in (left,right)]
     wrappers=[[e for e in rows if e['kind'] in (22,23)] for rows in (a,b)]
     result=dict(draws=[sum(e['kind']==13 for e in rows) for rows in (a,b)])
     def signature(e):
@@ -35,6 +40,9 @@ def rng_evidence(left, right, key, domains):
         if any(e is None for e in pair) or signature(pair[0])!=signature(pair[1]):
             result['first_recorded_consumer_difference']=dict(index=i,left=describe(pair[0]),right=describe(pair[1]))
             break
+    if any(requests):
+        result['animation_requests']=[[{k:e[k] for k in ('serial','caller','slot','words')}
+                                       for e in rows] for rows in requests]
     return result
 
 

@@ -64,6 +64,9 @@ int main(){
  tb_campaign_trace(&ctx,14,0x60000);tb_campaign_trace(&ctx,15,0x60000);
  tb_campaign_trace(&ctx,26,0x60000);tb_campaign_trace(&ctx,23,0);
  ctx.fpr[1]=0.125;tb_campaign_trace(&ctx,1,0);ctx.fpr[1]=9;tb_campaign_trace(&ctx,2,0);
+ ctx.gpr[4]=2;ctx.gpr[5]=7;ctx.gpr[6]=8;ctx.gpr[7]=9;ctx.lr=0x3fce4;
+ tb_campaign_trace(&ctx,28,0x60000);tb_campaign_trace(&ctx,23,0);
+ tb_campaign_trace(&ctx,28,0); // Invalid object must neither read nor rebind.
  tb_campaign_trace_flush(1);tb_campaign_trace(&ctx,99,0);
  return original==memory?0:1;
 }
@@ -119,6 +122,12 @@ int main(){
             scoped=next(row for row in reversed(rows[1:]) if row['kind']==23)
             self.assertEqual(scoped['words'][19],0xa763d0)
             self.assertEqual(scoped['words'][18],animation['slot'])
+            request=next(row for row in rows[1:] if row['kind']==28)
+            self.assertEqual(request['slot'],animation['slot'])
+            self.assertEqual(request['caller'],0x3fce4)
+            self.assertEqual(request['words'][14:21],[0xa763d0,2,7,8,9,3,0])
+            self.assertEqual(request['words'][22],0x3f000000)
+            self.assertEqual(sum(row['kind']==28 for row in rows[1:]),1)
             births=[row for row in rows[1:] if row['kind']==17 and row['words'][14]==0]
             self.assertEqual(len(births),2)
             self.assertEqual([row['generation'] for row in births],[1,2])
