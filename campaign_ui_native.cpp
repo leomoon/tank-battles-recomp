@@ -34,7 +34,7 @@ uint32_t pause_menu=0;
 struct FlowView {
     uint64_t session=0;
     uint32_t attempt=0;
-    bool briefing=false,briefing_confirm=false,briefing_released=false;
+    bool briefing=false,briefing_confirm=false,briefing_released=false,retrying=false;
     bool debrief=false,debrief_confirm=false,result_closing=false;
     uint64_t result_release=0,result_consumed=0;
     Clock::time_point sent{};
@@ -480,12 +480,15 @@ extern "C" void tb_campaign_pause_apply(void* context,bool paused) {
     trace(paused?"shared-pause-admitted":"shared-resume-admitted");
 }
 
-extern "C" void tb_campaign_flow_round(void*) {
+extern "C" void tb_campaign_flow_round(void* context) {
     const auto& session=tb::campaign_native::session();const auto& d=session.descriptor();
     if(!d.session)return;
     // Match entry already used the native two-player tank/load barrier. A
     // subsequent attempt's destination comes only from its admitted commit.
     flow_view=FlowView{};flow_view.session=d.session;flow_view.attempt=session.attempt();
+    if(session.phase()==campaign::Phase::playing || session.phase()==campaign::Phase::debrief) {
+        flow_view.retrying=true;tb::campaign_native::flow_retry(context);
+    }
     vm_write32(app()+0x2c,d.chapter);vm_write32(app()+0x30,d.mission);
     if(selected){selected->chapter=d.chapter;selected->mission=d.mission;}
 }
@@ -548,6 +551,7 @@ extern "C" void tb_campaign_flow_poll(void* context) {
     auto& session=tb::campaign_native::session();const auto& d=session.descriptor();
     if(!d.session || session.phase()==campaign::Phase::exited || !app())return;
     if(flow_view.session==d.session && flow_view.attempt==session.attempt()) {
+        if(flow_view.retrying)tb::campaign_native::flow_retry();
         if(flow_view.briefing && (session.phase()==campaign::Phase::loading || session.phase()==campaign::Phase::briefing))
             tb::campaign_native::flow_ready(flow_view.briefing_confirm);
         if(flow_view.debrief && (session.phase()==campaign::Phase::playing || session.phase()==campaign::Phase::debrief))
@@ -565,7 +569,8 @@ extern "C" void tb_campaign_flow_poll(void* context) {
     }
     tb::campaign_native::flow_prepare();
     if(session.host() && session.pending() &&
-       (session.pending()->from==campaign::Phase::playing || session.pending()->from==campaign::Phase::debrief)) {
+       (session.pending()->from==campaign::Phase::playing || session.pending()->from==campaign::Phase::debrief ||
+        (session.attempt()>1 && (session.pending()->from==campaign::Phase::loading || session.pending()->from==campaign::Phase::briefing)))) {
         const auto decision=*session.pending();
         if(send_campaign_control(d.room,decision))tb::campaign_native::flow_menu_apply(context,decision,d.host);
     }
@@ -584,13 +589,22 @@ extern "C" void tb_campaign_flow_poll(void* context) {
     }
 #endif
 }
-extern "C" void tb_campaign_flow_apply(void*,const campaign::Commit* c) {
+extern "C" void tb_campaign_flow_apply(void* context,const campaign::Commit* c) {
     if(!c)return;
     if(c->to==campaign::Phase::loading) {
         vm_write32(app()+0x2c,c->chapter);vm_write32(app()+0x30,c->mission);
         if(selected){selected->chapter=c->chapter;selected->mission=c->mission;}
+        if(c->action==campaign::Action::retry) {
+            flow_view.attempt=tb::campaign_native::session().attempt();flow_view.retrying=false;
+            flow_view.briefing_released=false;flow_view.debrief=false;flow_view.debrief_confirm=false;
+            flow_view.result_release=0;flow_view.result_consumed=0;flow_view.result_closing=false;
+            // Internal Campaign reconstruction skips Battle's outer round
+            // start callback. Reuse it to reset and arm the native scheduler.
+            auto guest=*static_cast<ppu_context*>(context);call(guest,0x000ad8a4);
+            trace("native-retry-round-start");
+        }
     }
-    if(c->from==campaign::Phase::debrief && (c->to==campaign::Phase::loading || c->to==campaign::Phase::exited))
+    if(c->action!=campaign::Action::retry && c->from==campaign::Phase::debrief && (c->to==campaign::Phase::loading || c->to==campaign::Phase::exited))
         flow_view.result_release=c->transition;
     trace("shared-lifecycle-admitted");
 }

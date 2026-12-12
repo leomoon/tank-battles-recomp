@@ -7,7 +7,7 @@
 #include <vector>
 
 namespace tb::rpcn::campaign {
-inline constexpr uint16_t version=4;
+inline constexpr uint16_t version=5;
 // 0x57 belongs to the title's native room configuration. Keep Campaign
 // metadata in the separate slot used by the original Campaign prototype.
 inline constexpr uint16_t room_attribute=0x58;
@@ -47,7 +47,7 @@ struct ReadyReport {
     uint32_t attempt=0;
     uint16_t chapter=0,mission=0;
     Phase phase=Phase::exited;
-    bool ready=false,confirmed=false;
+    bool ready=false,confirmed=false,retry=false;
 };
 std::vector<uint8_t> encode_ready(const ReadyReport&);
 std::optional<ReadyReport> decode_ready(std::span<const uint8_t>);

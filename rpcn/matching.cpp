@@ -685,7 +685,7 @@ bool pump_matching() {
                        std::find(room.members.begin(),room.members.end(),sender)!=room.members.end()) {
                         const auto old=std::find_if(room.campaign_ready.begin(),room.campaign_ready.end(),[&](const auto& m){
                             return m.sender==sender && m.report.attempt==report->attempt && m.report.transition==report->transition && m.report.phase==report->phase;});
-                        if(old!=room.campaign_ready.end()){old->report.ready|=report->ready;old->report.confirmed|=report->confirmed;}
+                        if(old!=room.campaign_ready.end()){old->report.ready|=report->ready;old->report.confirmed|=report->confirmed;old->report.retry|=report->retry;}
                         else if(room.campaign_ready.size()<8)room.campaign_ready.push_back({sender,*report});
                     }
                     continue;

@@ -25,7 +25,7 @@ struct Runtime {
     uint16_t retire_inputs=0;
     wire::PauseState pause;
     std::optional<wire::PauseState> pending_pause;
-    bool local_ready=false,confirmed=false;
+    bool local_ready=false,confirmed=false,retry=false;
     std::optional<tb::rpcn::campaign::ReadyReport> peer_ready;
 } runtime;
 bool active(){return runtime.session.phase()!=tb::rpcn::campaign::Phase::exited;}
@@ -67,7 +67,7 @@ namespace tb::campaign_native {
 bool open(const rpcn::campaign::Descriptor& d,uint16_t local,const std::array<uint8_t,32>& content,uint8_t host_peer,uint8_t guest_peer,bool native_loading) {
     if(host_peer==0xff || guest_peer==0xff || host_peer==guest_peer || !runtime.session.open(d,local,content,native_loading?rpcn::campaign::Phase::loading:rpcn::campaign::Phase::selection))return false;
     runtime.host_peer=host_peer;runtime.guest_peer=guest_peer;runtime.generations.fill(0);runtime.tick=0;runtime.delta=0;runtime.control.reset();runtime.pause={};runtime.pending_pause.reset();reset_gate();
-    runtime.local_ready=false;runtime.confirmed=false;runtime.peer_ready.reset();
+    runtime.local_ready=false;runtime.confirmed=false;runtime.retry=false;runtime.peer_ready.reset();
     TB_CAMPAIGN_TRACE_BIND(d.session,runtime.session.attempt());return true;
 }
 void close(){TB_CAMPAIGN_TRACE_FLUSH(2);TB_CAMPAIGN_TRACE_BIND(0,0);runtime=Runtime{};}
@@ -99,24 +99,37 @@ bool pause_request(bool value,uint16_t sender,uint64_t session,uint32_t attempt,
     runtime.pending_pause=wire::PauseState{serial+1,value};return true;
 }
 void flow_ready(bool confirmed){runtime.local_ready=true;runtime.confirmed|=confirmed;}
+void flow_retry(void* context) {
+    using rpcn::campaign::Phase;
+    if(active() && (runtime.session.phase()==Phase::playing || runtime.session.phase()==Phase::debrief)) {
+        if(context && !runtime.retry) {
+            auto guest=*static_cast<ppu_context*>(context);
+            runtime.retire_inputs=0xffff;retire_inputs(guest);runtime.controllers.fill(0);
+        }
+        runtime.local_ready=true;runtime.retry=true;
+    }
+}
 rpcn::campaign::ReadyReport flow_report() {
     const auto& s=runtime.session;const auto& d=s.descriptor();
-    return {d.session,s.transition(),s.attempt(),d.chapter,d.mission,s.phase(),runtime.local_ready,runtime.confirmed};
+    return {d.session,s.transition(),s.attempt(),d.chapter,d.mission,s.phase(),runtime.local_ready,runtime.confirmed,runtime.retry};
 }
 bool flow_peer(const rpcn::campaign::ReadyReport& report,uint16_t sender) {
     const auto& s=runtime.session;const auto& d=s.descriptor();
     if(!active() || !s.host() || sender!=d.guest || report.session!=d.session || report.attempt!=s.attempt() ||
        report.transition!=s.transition() || report.chapter!=d.chapter || report.mission!=d.mission || report.phase!=s.phase())return false;
-    if(runtime.peer_ready){runtime.peer_ready->ready|=report.ready;runtime.peer_ready->confirmed|=report.confirmed;}
+    if(runtime.peer_ready){runtime.peer_ready->ready|=report.ready;runtime.peer_ready->confirmed|=report.confirmed;runtime.peer_ready->retry|=report.retry;}
     else runtime.peer_ready=report;
     return true;
 }
 void flow_prepare() {
     using namespace rpcn::campaign;
     auto& s=runtime.session;const auto& d=s.descriptor();
-    if(!active() || !s.host() || s.pending() || !runtime.local_ready || !runtime.peer_ready || !runtime.peer_ready->ready || runtime.pause.paused)return;
+    if(!active() || !s.host() || s.pending() || !runtime.local_ready || !runtime.peer_ready || !runtime.peer_ready->ready || (runtime.pause.paused && !runtime.retry))return;
     auto next=s.phase();auto action=Action::advance;auto chapter=d.chapter,mission=d.mission;
-    switch(s.phase()) {
+    if(runtime.retry || runtime.peer_ready->retry) {
+        if(!runtime.retry || !runtime.peer_ready->retry)return;
+        next=Phase::loading;action=Action::retry;
+    } else switch(s.phase()) {
     case Phase::loading:next=Phase::briefing;break;
     case Phase::briefing:if(!runtime.confirmed && !runtime.peer_ready->confirmed)return;next=Phase::intro;break;
     case Phase::intro:next=Phase::playing;break;
@@ -136,16 +149,18 @@ bool flow_menu_apply(void* context,const Commit& c,uint16_t sender) {
     // Results suspend the native gameplay producer. Admit their reliable
     // control records only on the title thread, after the local panel is ready.
     if(!active() || !runtime.local_ready || sender!=d.host ||
-       !((c.from==Phase::playing && c.to==Phase::debrief) ||
-         (c.from==Phase::debrief && (c.to==Phase::loading || c.to==Phase::exited))))return false;
+       !((c.action==Action::retry && runtime.retry && c.to==Phase::loading && (c.from==Phase::playing || c.from==Phase::debrief)) ||
+         (s.attempt()>1 && ((c.from==Phase::loading && c.to==Phase::briefing) || (c.from==Phase::briefing && c.to==Phase::intro))) ||
+         (c.from==Phase::playing && c.to==Phase::debrief) ||
+         (c.action!=Action::retry && c.from==Phase::debrief && (c.to==Phase::loading || c.to==Phase::exited))))return false;
     auto next=s;
     if(!next.pending() && !next.stage(c,sender,0))return false;
     if(!next.ready(d.host,d.session,c.transition) || !next.apply(c,sender,c.tick))return false;
-    s=next;runtime.control.reset();runtime.local_ready=false;runtime.confirmed=false;runtime.peer_ready.reset();
+    s=next;runtime.control.reset();runtime.local_ready=false;runtime.confirmed=false;runtime.retry=false;runtime.peer_ready.reset();
     if(c.to==Phase::loading) {
         auto guest=*static_cast<ppu_context*>(context);
-        runtime.retire_inputs=0xffff;runtime.controllers.fill(0);runtime.generations.fill(s.attempt());
-        runtime.pause={};runtime.pending_pause.reset();retire_inputs(guest);reset_gate();
+        if(c.action!=Action::retry) {runtime.retire_inputs=0xffff;retire_inputs(guest);runtime.controllers.fill(0);}
+        runtime.generations.fill(s.attempt());runtime.pause={};runtime.pending_pause.reset();reset_gate();
         TB_CAMPAIGN_TRACE_BIND(d.session,s.attempt());
     }
     tb_campaign_flow_apply(context,&c);return true;
@@ -215,7 +230,8 @@ extern "C" void tb_campaign_native_finalize(uint32_t message) {
     wire::Metadata m;m.session=runtime.session.descriptor().session;m.attempt=runtime.session.attempt();
     m.tick=vm_read32(message+0x2c);m.delta=vm_read32(message+8);m.generations=runtime.generations;
     const auto& pending=runtime.session.pending();
-    const bool menu=pending && (pending->from==tb::rpcn::campaign::Phase::playing || pending->from==tb::rpcn::campaign::Phase::debrief);
+    const bool menu=pending && (pending->from==tb::rpcn::campaign::Phase::playing || pending->from==tb::rpcn::campaign::Phase::debrief ||
+        (runtime.session.attempt()>1 && (pending->from==tb::rpcn::campaign::Phase::loading || pending->from==tb::rpcn::campaign::Phase::briefing)));
     if(!runtime.control && runtime.session.can_commit() && !menu)runtime.control=runtime.session.bind_boundary(m.tick);
     m.transition=runtime.control;
     m.pause=runtime.pending_pause.value_or(runtime.pause);
@@ -308,7 +324,7 @@ extern "C" int tb_campaign_native_expand(void* context) {
     if(runtime.pending_pause==runtime.pause)runtime.pending_pause.reset();
     if(m->transition) {
         runtime.control.reset();
-        runtime.local_ready=false;runtime.confirmed=false;runtime.peer_ready.reset();
+        runtime.local_ready=false;runtime.confirmed=false;runtime.retry=false;runtime.peer_ready.reset();
         if(m->transition->to==tb::rpcn::campaign::Phase::loading) {
             runtime.retire_inputs=0xffff;
             runtime.controllers.fill(0);runtime.generations.fill(runtime.session.attempt());

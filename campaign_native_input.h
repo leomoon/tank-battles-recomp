@@ -13,6 +13,7 @@ bool pause_request(bool paused,uint16_t sender,uint64_t session,uint32_t attempt
 bool paused();
 rpcn::campaign::input::PauseState pause_state();
 void flow_ready(bool confirmed=false);
+void flow_retry(void* context=nullptr);
 rpcn::campaign::ReadyReport flow_report();
 bool flow_peer(const rpcn::campaign::ReadyReport&,uint16_t sender);
 void flow_prepare();

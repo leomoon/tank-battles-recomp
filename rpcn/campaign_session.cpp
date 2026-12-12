@@ -139,15 +139,16 @@ bool Session::expire(uint64_t now) {
 
 namespace tb::rpcn::campaign {
 std::vector<uint8_t> encode_ready(const ReadyReport& r) {
-    if(!r.session || r.chapter>=10 || r.mission>=5 || r.phase>=Phase::exited || (r.confirmed && !r.ready))
+    if(!r.session || r.chapter>=10 || r.mission>=5 || r.phase>=Phase::exited || ((r.confirmed || r.retry) && !r.ready) ||
+       (r.retry && r.phase!=Phase::playing && r.phase!=Phase::debrief))
         throw std::invalid_argument("Invalid Campaign readiness");
     std::vector<uint8_t> out{'T','B','C','R'};put(out,r.session,8);put(out,r.attempt,4);put(out,r.transition,8);
     put(out,r.chapter,2);put(out,r.mission,2);put(out,unsigned(r.phase),1);
-    put(out,unsigned(r.ready)|(unsigned(r.confirmed)<<1),1);put(out,0,2);return out;
+    put(out,unsigned(r.ready)|(unsigned(r.confirmed)<<1)|(unsigned(r.retry)<<2),1);put(out,0,2);return out;
 }
 std::optional<ReadyReport> decode_ready(std::span<const uint8_t> b) {
-    if(b.size()!=32 || get(b,0,4)!=0x54424352 || b[28]>=unsigned(Phase::exited) || b[29]>3 || get(b,30,2))return {};
-    ReadyReport r{get(b,4,8),get(b,16,8),uint32_t(get(b,12,4)),uint16_t(get(b,24,2)),uint16_t(get(b,26,2)),Phase(b[28]),bool(b[29]&1),bool(b[29]&2)};
+    if(b.size()!=32 || get(b,0,4)!=0x54424352 || b[28]>=unsigned(Phase::exited) || b[29]>7 || get(b,30,2))return {};
+    ReadyReport r{get(b,4,8),get(b,16,8),uint32_t(get(b,12,4)),uint16_t(get(b,24,2)),uint16_t(get(b,26,2)),Phase(b[28]),bool(b[29]&1),bool(b[29]&2),bool(b[29]&4)};
     try{encode_ready(r);}catch(const std::invalid_argument&){return {};}
     return r;
 }

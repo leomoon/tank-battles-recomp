@@ -38,7 +38,7 @@ static bool shared_paused=false;
 static unsigned requests=0,restores=0,constructs=0;
 static uint32_t menu_object=0x180000;
 static std::map<uint32_t,std::string> strings;
-static unsigned ready_calls=0;
+static unsigned ready_calls=0,round_starts=0;
 
 std::optional<std::array<uint8_t,32>> tank_battles_campaign_identity(){return {};}
 namespace tb::campaign_native {
@@ -47,6 +47,7 @@ bool paused(){return shared_paused;}
 rpcn::campaign::input::PauseState pause_state(){return {unsigned(shared_paused),shared_paused};}
 bool pause_request(bool,uint16_t,uint64_t,uint32_t,uint32_t){++requests;return true;}
 void flow_ready(bool){++ready_calls;}
+void flow_retry(void*){++ready_calls;}
 }
 uint8_t vm_read8(uint64_t at){return memory.at(at);}
 uint32_t vm_read32(uint64_t at){uint32_t n=0;for(unsigned i=0;i<4;++i)n=n*256+vm_read8(at+i);return n;}
@@ -76,6 +77,7 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx,uint32_t function) {
  else if(function==0x14b384){vm_write8(widget+0x78,ctx->gpr[4]);if(ctx->gpr[5])vm_write8(widget+0x79,ctx->gpr[4]);}
  else if(function==0xbc1c4){assert(!tb_campaign_pause_open(ctx));++constructs;ctx->gpr[3]=menu_object;vm_write8(menu_object+0x78,1);}
  else if(function==0x1434b8){vm_write32(widget+0xc,ctx->gpr[4]);vm_write8(widget+0x10,!ctx->gpr[4]);}
+ else if(function==0xad8a4)++round_starts;
  else if(function==0x1f2e4)ctx->gpr[3]=0x14000;
  else if(function==0x33ab0)ctx->gpr[3]=0x15000;
  else if(function==0x2e748){tb_campaign_pause_hold(ctx);vm_write8(widget+0x20,ctx->gpr[4]);++restores;}
@@ -174,6 +176,15 @@ int main(){
  assert(tb_campaign_results_continue(&ctx));assert(vm_read8(0x14016)==1);assert(vm_read32(0x10030)==1);
  tb_campaign_flow_apply(&ctx,&next);assert(!tb_campaign_results_gate(&ctx,1));assert(vm_read32(0x10030)==1);
  tb_campaign_flow_round(&ctx);assert(!tb_campaign_briefing_gate(&ctx,1));
+ advance(tb::rpcn::campaign::Phase::briefing,1);advance(tb::rpcn::campaign::Phase::intro,1);
+ assert(tb_campaign_briefing_gate(&ctx,0));assert(!tb_campaign_briefing_gate(&ctx,1));
+ advance(tb::rpcn::campaign::Phase::playing,1);tb_campaign_flow_round(&ctx);
+ assert(flow_view.retrying);assert(!tb_campaign_briefing_gate(&ctx,1));
+ auto retry=runtime_session.propose(tb::rpcn::campaign::Phase::loading,tb::rpcn::campaign::Action::retry,0,0,1,0);assert(retry);
+ assert(runtime_session.ready(33,d.session,retry->transition));assert(runtime_session.apply(*retry,16,0));tb_campaign_flow_apply(&ctx,&*retry);
+ assert(runtime_session.attempt()==3 && flow_view.attempt==3 && !flow_view.retrying && !flow_view.result_release);
+ assert(round_starts==1);
+ assert(vm_read32(0x10030)==1 && !tb_campaign_briefing_gate(&ctx,0));
  advance(tb::rpcn::campaign::Phase::briefing,1);advance(tb::rpcn::campaign::Phase::intro,1);
  assert(tb_campaign_briefing_gate(&ctx,0));assert(!tb_campaign_briefing_gate(&ctx,1));
  runtime_session.close();assert(!tb_campaign_briefing_copy(&ctx,0));

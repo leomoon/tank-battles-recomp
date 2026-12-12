@@ -9,6 +9,11 @@ int main() {
     assert(ready && ready->session==123 && ready->transition==7 && ready->confirmed && ready->mission==3);
     for(unsigned n=0;n<ready_bytes.size();++n)assert(!decode_ready(std::span(ready_bytes).first(n)));
     auto broken=ready_bytes;broken[29]=2;assert(!decode_ready(broken));
+    auto retry_report=report;retry_report.phase=Phase::playing;retry_report.retry=true;
+    const auto retry_bytes=encode_ready(retry_report);assert(decode_ready(retry_bytes)->retry);
+    broken=retry_bytes;broken[29]=8;assert(!decode_ready(broken));
+    broken=retry_bytes;broken[29]=4;assert(!decode_ready(broken));
+    broken=retry_bytes;broken[28]=unsigned(Phase::briefing);assert(!decode_ready(broken));
     broken=ready_bytes;broken[30]=1;assert(!decode_ready(broken));
     broken=ready_bytes;broken[28]=255;assert(!decode_ready(broken));
     auto bad=encode(d);bad[5]=version+1;assert(!decode(bad));

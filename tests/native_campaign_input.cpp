@@ -243,6 +243,58 @@ int main() {
     }
     assert(tb::campaign_native::session().attempt()==2 && tb::campaign_native::session().descriptor().mission==1);
     tb::campaign_native::close();
+    // A native automatic retry can rebuild the same mission without entering
+    // debrief. Both peers must acknowledge that rebuild before a new attempt.
+    tb::rpcn::campaign::Commit retry_commit;
+    std::vector<tb::rpcn::campaign::Commit> retry_controls;
+    std::vector<uint8_t> retry_play_frame;
+    for(const auto local:{1u,2u}) {
+        assert(tb::campaign_native::open(d,local,d.content,0,1,true));tb::campaign_native::generations(generations);
+        for(const auto& bytes:lifecycle_frames) {
+            std::copy(bytes.begin(),bytes.end(),memory.begin()+packet);tb::campaign_native::flow_ready();ctx.gpr[4]=packet;
+            if(local==1) {
+                const auto m=wire::decode(std::span(bytes).subspan(wire::metadata_offset,wire::metadata_size));assert(m && m->transition);
+                auto& s=tb::campaign_native::session();assert(s.stage(*m->transition,1,0));assert(s.ready(2,d.session,m->transition->transition));
+            }
+            assert(tb_campaign_native_expand(&ctx));
+        }
+        auto& s=tb::campaign_native::session();assert(s.phase()==Phase::playing);
+        if(local==1) {
+            tb::campaign_native::flow_ready();auto peer=tb::campaign_native::flow_report();peer.retry=true;
+            assert(tb::campaign_native::flow_peer(peer,2));tb::campaign_native::flow_prepare();assert(!s.pending());
+            const auto retired=retired_inputs.size();tb::campaign_native::flow_retry(&ctx);assert(retired_inputs.size()==retired+32);
+            tb::campaign_native::flow_retry(&ctx);assert(retired_inputs.size()==retired+32);
+            tb::campaign_native::flow_prepare();assert(s.pending());retry_commit=*s.pending();
+            assert(retry_commit.action==tb::rpcn::campaign::Action::retry && retry_commit.mission==0);
+        } else {
+            tb::campaign_native::flow_ready();assert(!tb::campaign_native::flow_menu_apply(&ctx,retry_commit,1));
+            tb::campaign_native::flow_retry(&ctx);
+        }
+        const auto retired_before_commit=retired_inputs.size();
+        assert(tb::campaign_native::flow_menu_apply(&ctx,retry_commit,1));
+        assert(retired_inputs.size()==retired_before_commit); // Preserve the reconstructed scene's seed input.
+        assert(s.phase()==Phase::loading && s.attempt()==2 && s.descriptor().mission==0);
+        assert(!tb::campaign_native::flow_menu_apply(&ctx,retry_commit,1));
+        if(local==1) {
+            for(const auto next:{Phase::briefing,Phase::intro}) {
+                tb::campaign_native::flow_ready(next==Phase::intro);const auto peer=tb::campaign_native::flow_report();
+                assert(!peer.retry);assert(tb::campaign_native::flow_peer(peer,2));tb::campaign_native::flow_prepare();
+                assert(s.pending());retry_controls.push_back(*s.pending());
+                assert(tb::campaign_native::flow_menu_apply(&ctx,retry_controls.back(),1));assert(s.phase()==next);
+            }
+        } else for(const auto& control:retry_controls) {
+            tb::campaign_native::flow_ready();assert(tb::campaign_native::flow_menu_apply(&ctx,control,1));
+        }
+        assert(s.phase()==Phase::intro && s.attempt()==2 && s.descriptor().mission==0);
+        tb::campaign_native::flow_ready();
+        if(local==1) {
+            assert(tb::campaign_native::flow_peer(tb::campaign_native::flow_report(),2));tb::campaign_native::flow_prepare();
+            ctx.gpr[3]=packet;ctx.gpr[4]=0;func_00173138(&ctx);tb_campaign_native_finalize(packet);
+            retry_play_frame.assign(memory.begin()+packet,memory.begin()+packet+wire::allocation);
+        } else std::copy(retry_play_frame.begin(),retry_play_frame.end(),memory.begin()+packet);
+        ctx.gpr[4]=packet;assert(tb_campaign_native_expand(&ctx));assert(s.phase()==Phase::playing);
+        tb::campaign_native::close();
+    }
     ctx.gpr[3]=packet;ctx.gpr[4]=20;func_00173138(&ctx);
     assert(tb_campaign_native_slots(packet)==4 && tb_campaign_native_payload(packet)==36);
     ctx.gpr[3]=packet;func_0015AABC(&ctx);
