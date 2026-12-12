@@ -35,6 +35,7 @@ int main(){
  std::vector<uint8_t> memory(ppu_vm_size);vm_base=memory.data();
  put(0xaf1b38,0x10000);put(0x10028,1);
  put(0x20030,1);put(0x30020,77);memory[0x30048]=7;
+ put(0x20004,0x3f800000);put(0x3002c,0xbf800000);
  put(0x5002c,88);memory[0x5000e]=0x21;put(0x500ac,0x12345678);
  put(0x50088,0x11112222);put(0x5008c,0x33334444);
  put(0x60920,4);put(0x601ac,0x3f800000);
@@ -51,7 +52,7 @@ int main(){
  ctx.lr=0x4ce04;ctx.gpr[6]=1;ctx.fpr[1]=0.25;ctx.fpr[2]=0.75;
  tb_campaign_trace(&ctx,22,0);
  ctx.lr=0x34950;ctx.gpr[4]=1;tb_campaign_trace(&ctx,23,0);
- ctx.gpr[30]=0x30000;tb_campaign_trace(&ctx,6,0x20000);
+ ctx.gpr[30]=0x30000;ctx.gpr[29]=0x3002c;tb_campaign_trace(&ctx,6,0x20000);
  tb_campaign_trace(&ctx,14,0x40000);tb_campaign_trace(&ctx,15,0x40000);
  tb_campaign_trace(&ctx,16,0x40000);tb_campaign_trace(&ctx,18,0x40000);
  tb_campaign_trace(&ctx,14,0x40000);
@@ -89,6 +90,9 @@ int main(){
             self.assertFalse(any(row['kind']==99 for row in rows[1:]))
             admitted=next(row for row in reversed(rows[1:]) if row['kind']==6)
             self.assertEqual(admitted['words'][23],7)
+            self.assertEqual(admitted['words'][14],0xbf800000)
+            self.assertEqual(admitted['words'][24],0x3f800000)
+            self.assertEqual(rows[0]['execution_layout'],2)
             batch=next(row for row in reversed(rows[1:]) if row['kind']==4)
             self.assertEqual(batch['words'][36:38],[0x11112222,0x33334444])
             request=next(row for row in rows[1:] if row['kind']==22)

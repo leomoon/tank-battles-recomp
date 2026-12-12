@@ -62,7 +62,7 @@ struct Observer {
         const auto temporary=std::filesystem::path(std::u8string(path.begin(),path.end())+u8".tmp");
         std::ofstream file(temporary,std::ios::trunc);
         if(!file)return;
-        file<<"{\"schema\":1,\"session\":"<<identity<<",\"complete\":false,\"tick_basis\":\"actor_update_pass\",\"shared_rng_domains\":[1],\"simulation_phases\":[1],\"batch_layout\":2,\"capacity\":32768,\"dropped\":"<<lost<<",\"overwritten\":"<<overwritten<<"}\n";
+        file<<"{\"schema\":1,\"session\":"<<identity<<",\"complete\":false,\"tick_basis\":\"actor_update_pass\",\"shared_rng_domains\":[1],\"simulation_phases\":[1],\"batch_layout\":2,\"execution_layout\":2,\"capacity\":32768,\"dropped\":"<<lost<<",\"overwritten\":"<<overwritten<<"}\n";
         for(const auto& e:events) {
             file<<"{\"serial\":"<<e.serial<<",\"session\":"<<e.session<<",\"attempt\":"<<e.attempt
                 <<",\"chapter\":"<<e.chapter<<",\"mission\":"<<e.mission
@@ -144,8 +144,12 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         e.slot=word(object+0x30);copy(e,14,object+(kind==5?0x40:4),8);
         e.words[22]=valid(object+0x70,1)?vm_read8(object+0x70):0;
         if(kind==6) {
+            // 007A1D28 is memcmp, not a copy. At this boundary r29 points to
+            // the incoming execution payload and controller +4 is still the
+            // previous input. Keep both, with the incoming data first.
+            copy(e,24,object+4,8);copy(e,14,uint32_t(ctx->gpr[29]),8);
             // Native admission writes its manager frame into command +0x20;
-            // gpr30 still owns that command at the verified copy return.
+            // r30 still owns that command at the comparison return.
             e.frame=o.frame=word(uint32_t(ctx->gpr[30])+0x20);
             e.words[23]=valid(uint32_t(ctx->gpr[30])+0x48,1)?vm_read8(uint32_t(ctx->gpr[30])+0x48):0;
         }

@@ -11,7 +11,7 @@ from pathlib import Path
 from campaign_trace_report import compare, load
 
 POLICY = ('schema', 'session', 'tick_basis', 'shared_rng_domains',
-          'simulation_phases', 'batch_layout')
+          'simulation_phases', 'batch_layout', 'execution_layout')
 
 
 def collect(paths, epoch, max_events=1_000_000):

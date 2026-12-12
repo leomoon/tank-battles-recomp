@@ -56,6 +56,8 @@ def compare(left,right):
     batch_layout=ah.get('batch_layout',1)
     if batch_layout!=bh.get('batch_layout',1) or batch_layout not in (1,2):
         return {'status':'incomplete','reason':'Incompatible admitted batch trace layout'}
+    if ah.get('execution_layout',1)!=bh.get('execution_layout',1):
+        return {'status':'incomplete','reason':'Incompatible execution observation layout'}
     def words(event):
         values=list(event['words'])
         if event['kind']==4:
