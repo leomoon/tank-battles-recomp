@@ -47,6 +47,13 @@ jobs:
           # This is a standalone native fixture, not a unittest module.
           python3 scripts/test_flip_callbacks.py
           python3 -m unittest discover -s scripts -p 'test_message_dialog.py'
+      - name: Campaign native adapters and lossless observations
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_patch_campaign_*.py'
+          python3 -m unittest discover -s scripts -p 'test_campaign_trace_*.py'
+          python3 -m unittest discover -s scripts -p 'test_campaign_selection_widgets.py'
+          c++ -std=c++20 -I. tests/campaign_trace_ring.cpp -o /tmp/campaign-trace-ring
+          /tmp/campaign-trace-ring
       - name: Launcher and overlay test dependencies
         timeout-minutes: 15
         run: |
