@@ -41,8 +41,18 @@ def compare(left,right):
     phases=ah.get('simulation_phases')
     if phases!=bh.get('simulation_phases') or phases not in (None,[1]):
         return {'status':'incomplete','reason':'Incompatible native simulation phase policy'}
+    batch_layout=ah.get('batch_layout',1)
+    if batch_layout!=bh.get('batch_layout',1) or batch_layout not in (1,2):
+        return {'status':'incomplete','reason':'Incompatible admitted batch trace layout'}
     def words(event):
         values=list(event['words'])
+        if event['kind']==4:
+            # Admission observes local state before the next completed pass.
+            # Compare the copied wire batch, not that local pre-update state.
+            for i in range(min(14,len(values))):values[i]=0
+            counter=46 if batch_layout==2 else 36
+            if domains==[1] and len(values)>counter:values[counter]=0
+            return values
         if event['kind']==16 and len(values)>20:
             # Target ID is monotonically unique; its address-reuse count is local.
             values[20]=0
@@ -79,6 +89,8 @@ def compare(left,right):
     keys=sorted(set(ai)|set(bi))
     if not keys:return {'status':'incomplete','reason':'No completed simulation snapshots'}
     coverage=[]
+    if batch_layout==1 and any(e['kind']==4 for e in a+b):
+        coverage.append({'reason':'Legacy trace overwrote two admitted input words with RNG counters'})
     for key in keys:
         if key not in ai or key not in bi:
             coverage.append({'key':key,'reason':'Missing peer simulation tick'})

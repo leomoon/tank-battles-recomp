@@ -11,7 +11,7 @@ class CampaignTraceReportTests(unittest.TestCase):
         self.root=Path(self.temp.name)
     def trace(self,name,events,**header):
         path=self.root/name
-        h=dict(schema=1,session=10,complete=True,overwritten=0,tick_basis='simulation');h.update(header)
+        h=dict(schema=1,session=10,complete=True,overwritten=0,tick_basis='simulation',batch_layout=2);h.update(header)
         path.write_text('\n'.join(map(json.dumps,[h,*events]))+'\n')
         return path
     def event(self,tick,**changes):
@@ -79,6 +79,17 @@ class CampaignTraceReportTests(unittest.TestCase):
         self.assertEqual(result['status'],'mismatch')
         self.assertEqual(result['subsystem'],'admitted_batch')
         self.assertEqual(result['word'],45)
+    def test_batch_slot11_is_not_masked_as_rng_or_local_preupdate_state(self):
+        batch=self.event(1,serial=0,kind=4,slot=0,generation=0,words=[0]*48)
+        end=self.event(1,serial=1)
+        a=self.trace('a',[batch,end],shared_rng_domains=[1])
+        changed=[0]*48;changed[9]=99
+        b=self.trace('b',[dict(batch,words=changed),end],shared_rng_domains=[1])
+        self.assertEqual(compare(a,b)['status'],'match')
+        changed[36]=99
+        b=self.trace('b',[dict(batch,words=changed),end],shared_rng_domains=[1])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
+        self.assertEqual(compare(a,b)['word'],36)
     def test_missing_damage_record_is_incomplete(self):
         damage=self.event(1,serial=0,kind=9,slot=4,generation=1)
         a=self.trace('a',[damage,self.event(1,serial=1)])

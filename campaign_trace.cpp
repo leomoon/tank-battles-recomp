@@ -62,7 +62,7 @@ struct Observer {
         const auto temporary=std::filesystem::path(std::u8string(path.begin(),path.end())+u8".tmp");
         std::ofstream file(temporary,std::ios::trunc);
         if(!file)return;
-        file<<"{\"schema\":1,\"session\":"<<identity<<",\"complete\":false,\"tick_basis\":\"actor_update_pass\",\"shared_rng_domains\":[1],\"simulation_phases\":[1],\"capacity\":32768,\"dropped\":"<<lost<<",\"overwritten\":"<<overwritten<<"}\n";
+        file<<"{\"schema\":1,\"session\":"<<identity<<",\"complete\":false,\"tick_basis\":\"actor_update_pass\",\"shared_rng_domains\":[1],\"simulation_phases\":[1],\"batch_layout\":2,\"capacity\":32768,\"dropped\":"<<lost<<",\"overwritten\":"<<overwritten<<"}\n";
         for(const auto& e:events) {
             file<<"{\"serial\":"<<e.serial<<",\"session\":"<<e.session<<",\"attempt\":"<<e.attempt
                 <<",\"chapter\":"<<e.chapter<<",\"mission\":"<<e.mission
@@ -198,7 +198,10 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         }
         if(kind==18)o.objects.retire(object);
     }
-    e.words[36]=o.draws[0];e.words[37]=o.draws[1];
+    // The batch occupies words 14..45, including slots 9..11. Keep its RNG
+    // counters outside that range instead of overwriting serialized input.
+    e.words[kind==3 || kind==4?46:36]=o.draws[0];
+    e.words[kind==3 || kind==4?47:37]=o.draws[1];
     if(kind==2 && valid(logic,0x2bc)) {
         // Sixteen native 40-byte player/controller result rows. Byte flags
         // are normalized so padding never becomes compared gameplay state.

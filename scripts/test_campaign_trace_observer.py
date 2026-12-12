@@ -36,6 +36,7 @@ int main(){
  put(0xaf1b38,0x10000);put(0x10028,1);
  put(0x20030,1);put(0x30020,77);memory[0x30048]=7;
  put(0x5002c,88);memory[0x5000e]=0x21;put(0x500ac,0x12345678);
+ put(0x50088,0x11112222);put(0x5008c,0x33334444);
  const auto original=memory;
  ppu_context ctx;ctx.fpr[1]=0.125;
  tb_campaign_trace(&ctx,12,0);
@@ -83,6 +84,8 @@ int main(){
             self.assertFalse(any(row['kind']==99 for row in rows[1:]))
             admitted=next(row for row in reversed(rows[1:]) if row['kind']==6)
             self.assertEqual(admitted['words'][23],7)
+            batch=next(row for row in reversed(rows[1:]) if row['kind']==4)
+            self.assertEqual(batch['words'][36:38],[0x11112222,0x33334444])
             request=next(row for row in rows[1:] if row['kind']==22)
             self.assertEqual(request['caller'],0x4ce04)
             self.assertEqual(request['slot'],1)
