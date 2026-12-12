@@ -25,6 +25,23 @@ class CampaignTraceReportTests(unittest.TestCase):
         a=self.trace('a',[self.event(1),self.event(2)])
         b=self.trace('b',[self.event(1)])
         self.assertEqual(compare(a,b)['status'],'incomplete')
+    def test_missing_prefix_does_not_hide_later_state_mismatch(self):
+        a=self.trace('a',[self.event(1),self.event(2),self.event(3)])
+        b=self.trace('b',[self.event(2),self.event(3,words=[0,1,99])])
+        result=compare(a,b)
+        self.assertEqual(result['status'],'mismatch')
+        self.assertEqual(result['key'][-1],3)
+        self.assertEqual(result['prior_coverage_gaps'],1)
+    def test_missing_events_do_not_hide_later_actor_mismatch(self):
+        first=self.event(1,serial=1)
+        second=self.event(2,serial=2)
+        actor=self.event(2,serial=3,kind=7,slot=4,generation=1)
+        a=self.trace('a',[dict(first,serial=0,kind=9),first,second,actor])
+        b=self.trace('b',[first,second,dict(actor,words=[0,1,99])])
+        result=compare(a,b)
+        self.assertEqual(result['status'],'mismatch')
+        self.assertEqual(result['subsystem'],'tank')
+        self.assertEqual(result['prior_coverage_gaps'],1)
     def test_eviction_is_explicit(self):
         a=self.trace('a',[self.event(10)],overwritten=10)
         b=self.trace('b',[self.event(10)])
@@ -82,6 +99,36 @@ class CampaignTraceReportTests(unittest.TestCase):
     def test_lifetime_table_overflow_is_reported(self):
         a=self.trace('a',[self.event(1)],dropped=1)
         self.assertEqual(compare(a,a)['status'],'incomplete')
+    def test_explicit_local_rng_policy_preserves_shared_rng_and_world_checks(self):
+        base=[0]*48;local=base.copy();local[11]=123;local[33]=456;local[36]=3
+        a=self.trace('a',[self.event(1,words=base)],shared_rng_domains=[1])
+        b=self.trace('b',[self.event(1,words=local)],shared_rng_domains=[1])
+        self.assertEqual(compare(a,b)['status'],'match')
+        local[35]=999
+        b=self.trace('b',[self.event(1,words=local)],shared_rng_domains=[1])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
+        self.assertEqual(compare(a,b)['word'],35)
+        b=self.trace('b',[self.event(1,words=base)])
+        self.assertEqual(compare(a,b)['status'],'incomplete')
+    def test_object_address_reuse_does_not_change_unique_birth_identity(self):
+        birth=self.event(1,serial=0,kind=17,slot=247,generation=2)
+        end=self.event(1,serial=1)
+        a=self.trace('a',[birth,end])
+        b=self.trace('b',[dict(birth,generation=1),end])
+        self.assertEqual(compare(a,b)['status'],'match')
+        b=self.trace('b',[dict(birth,slot=248,generation=1),end])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
+        b=self.trace('b',[dict(birth,words=[0,1,99],generation=1),end])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
+    def test_render_driven_result_passes_are_explicitly_outside_playing_scope(self):
+        playing=self.event(1,words=[0,1,10])
+        local_result=self.event(2,words=[10,2,10])
+        a=self.trace('a',[playing,local_result],simulation_phases=[1])
+        b=self.trace('b',[playing,dict(local_result,frame=101,words=[12,2,10])],simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'match')
+        changed=self.event(1,words=[0,1,11])
+        b=self.trace('b',[changed,local_result],simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
 
 
 if __name__=='__main__':unittest.main()

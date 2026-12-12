@@ -5,7 +5,7 @@ INCLUDE='#include "ppu_recomp.h"\n'
 TRACE='#include "campaign_trace.h"\n'
 # Entry hooks preserve the guest register context; observers never call guest code.
 ENTRIES={'0009D704':12,'0016C59C':4,'0007F5AC':7,'00073958':8,
-         '0007C3B4':9,'000F015C':11,'00827590':13}
+         '0007C3B4':9,'000F015C':11,'00827590':13,'000F3580':22}
 ANCHORS={
  '00063D4C':[
   ('        ctx->gpr[4] = vm_read32(ctx->gpr[10] + 0x28);\n        ctx->gpr[11] = vm_read32(ctx->gpr[4] + 0x0);\n        vm_write64(ctx->gpr[1] + 0x28, ctx->gpr[2]);\n        ctx->lr = ctx->gpr[11];\n        ctx->gpr[2] = vm_read32(ctx->gpr[4] + 0x4);\n        ctx->ctr = (uint32_t)ctx->lr; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx);\n',

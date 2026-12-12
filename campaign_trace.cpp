@@ -62,7 +62,7 @@ struct Observer {
         const auto temporary=std::filesystem::path(std::u8string(path.begin(),path.end())+u8".tmp");
         std::ofstream file(temporary,std::ios::trunc);
         if(!file)return;
-        file<<"{\"schema\":1,\"session\":"<<identity<<",\"complete\":false,\"tick_basis\":\"actor_update_pass\",\"capacity\":32768,\"dropped\":"<<lost<<",\"overwritten\":"<<overwritten<<"}\n";
+        file<<"{\"schema\":1,\"session\":"<<identity<<",\"complete\":false,\"tick_basis\":\"actor_update_pass\",\"shared_rng_domains\":[1],\"simulation_phases\":[1],\"capacity\":32768,\"dropped\":"<<lost<<",\"overwritten\":"<<overwritten<<"}\n";
         for(const auto& e:events) {
             file<<"{\"serial\":"<<e.serial<<",\"session\":"<<e.session<<",\"attempt\":"<<e.attempt
                 <<",\"chapter\":"<<e.chapter<<",\"mission\":"<<e.mission
@@ -164,6 +164,12 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         if(kind==8)o.actors[e.slot]=0;
     } else if(kind==10) {
         e.slot=object; // RNG domain argument at context lookup entry, not a random result.
+    } else if(kind==22) {
+        // Float-range RNG wrapper: its verified domain argument is r6.
+        // Retain the original caller before indirect draws replace LR.
+        e.slot=uint32_t(ctx->gpr[6]);
+        std::memcpy(&e.words[14],&ctx->fpr[1],sizeof(double));
+        std::memcpy(&e.words[16],&ctx->fpr[2],sizeof(double));
     } else if(kind==13) {
         // The concrete native draw updates the 64-bit LCG at +0x28. Domain
         // identity is established from the two native registry entries.

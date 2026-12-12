@@ -45,6 +45,8 @@ int main(){
  tb_campaign_trace_bind(0x123456789ull,42);
  tb_campaign_trace(&ctx,12,0);
  tb_campaign_trace(&ctx,4,0x50000);
+ ctx.lr=0x4ce04;ctx.gpr[6]=1;ctx.fpr[1]=0.25;ctx.fpr[2]=0.75;
+ tb_campaign_trace(&ctx,22,0);
  ctx.gpr[30]=0x30000;tb_campaign_trace(&ctx,6,0x20000);
  tb_campaign_trace(&ctx,14,0x40000);tb_campaign_trace(&ctx,15,0x40000);
  tb_campaign_trace(&ctx,16,0x40000);tb_campaign_trace(&ctx,18,0x40000);
@@ -81,6 +83,9 @@ int main(){
             self.assertFalse(any(row['kind']==99 for row in rows[1:]))
             admitted=next(row for row in reversed(rows[1:]) if row['kind']==6)
             self.assertEqual(admitted['words'][23],7)
+            request=next(row for row in rows[1:] if row['kind']==22)
+            self.assertEqual(request['caller'],0x4ce04)
+            self.assertEqual(request['slot'],1)
             births=[row for row in rows[1:] if row['kind']==17]
             self.assertEqual(len(births),2)
             self.assertEqual([row['generation'] for row in births],[1,2])

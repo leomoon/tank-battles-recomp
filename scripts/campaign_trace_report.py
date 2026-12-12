@@ -35,11 +35,27 @@ def compare(left,right):
         return {'status':'incomplete','reason':'Observations are not aligned to an established simulation boundary'}
     if not ah.get('session') or ah['session']!=bh.get('session'):
         return {'status':'incomplete','reason':'No common negotiated session identity'}
+    domains=ah.get('shared_rng_domains',[0,1])
+    if domains!=bh.get('shared_rng_domains',[0,1]) or domains not in ([0,1],[1]):
+        return {'status':'incomplete','reason':'Incompatible RNG comparison policy'}
+    phases=ah.get('simulation_phases')
+    if phases!=bh.get('simulation_phases') or phases not in (None,[1]):
+        return {'status':'incomplete','reason':'Incompatible native simulation phase policy'}
+    def words(event):
+        values=list(event['words'])
+        if event['kind']==16 and len(values)>20:
+            # Target ID is monotonically unique; its address-reuse count is local.
+            values[20]=0
+        if domains==[1]:
+            for i in (10,11,32,33,36):
+                if i<len(values):values[i]=0
+        return values
     def index(events):
         result={}
         for e in events:
             # Only completed simulation-boundary snapshots are comparable here.
             if e['kind']!=2:continue
+            if phases and (len(e['words'])<2 or e['words'][1] not in phases):continue
             identity=e.get('session',ah['session'])
             if identity!=ah['session']:continue
             key=(identity,)+tuple(e[k] for k in ('attempt','chapter','mission','tick'))
@@ -53,6 +69,7 @@ def compare(left,right):
             # Generated local input and RNG context lookups are observations,
             # not admitted gameplay commands or RNG draws.
             if e['kind'] not in KINDS:continue
+            if e['kind']==13 and e['slot'] not in domains:continue
             identity=e.get('session',ah['session'])
             if identity!=ah['session']:continue
             key=(identity,)+tuple(e[k] for k in ('attempt','chapter','mission','tick'))
@@ -61,32 +78,48 @@ def compare(left,right):
     ad,bd=detail(a),detail(b)
     keys=sorted(set(ai)|set(bi))
     if not keys:return {'status':'incomplete','reason':'No completed simulation snapshots'}
+    coverage=[]
     for key in keys:
         if key not in ai or key not in bi:
-            return {'status':'incomplete','key':key,'reason':'Missing peer simulation tick'}
+            coverage.append({'key':key,'reason':'Missing peer simulation tick'})
+            continue
         if ai[key]['frame']==0xffffffff or bi[key]['frame']==0xffffffff:
-            return {'status':'incomplete','key':key,'reason':'No consumed native command frame at this tick'}
+            coverage.append({'key':key,'reason':'No consumed native command frame at this tick'})
+            continue
         for field in ('frame','words'):
-            if ai[key][field]!=bi[key][field]:
+            av,bv=(words(ai[key]),words(bi[key])) if field=='words' else (ai[key][field],bi[key][field])
+            if av!=bv:
                 result={'status':'mismatch','key':key,'field':field}
                 if field=='words':
-                    result.update(difference(ai[key][field],bi[key][field]))
+                    result.update(difference(av,bv))
                     result['subsystem']=next((name for start,end,name in SUBSYSTEMS if start<=result['word']<end),'state')
                 else:result.update(subsystem='consumed_input',left=ai[key][field],right=bi[key][field])
+                if coverage:result['prior_coverage_gaps']=len(coverage)
                 return result
         ae,be=ad.get(key,[]),bd.get(key,[])
         if len(ae)!=len(be):
-            return dict(status='incomplete',key=key,reason='Unequal gameplay event coverage',left_events=len(ae),right_events=len(be))
+            coverage.append(dict(key=key,reason='Unequal gameplay event coverage',left_events=len(ae),right_events=len(be)))
+            continue
         for order,(le,re) in enumerate(zip(ae,be)):
             for field in ('kind','slot','generation','frame','words'):
-                if le[field]!=re[field]:
+                if field=='generation' and le['kind'] in (14,15,16,17,18):
+                    # Lifetime IDs increase per birth. Generation here counts
+                    # reuse of a process-local address, not shared actor identity.
+                    continue
+                lv,rv=(words(le),words(re)) if field=='words' else (le[field],re[field])
+                if lv!=rv:
                     result=dict(status='mismatch',key=key,event=order,kind=le['kind'],field=field,
                                 subsystem=KINDS[le['kind']])
-                    if field=='words':result.update(difference(le[field],re[field]))
+                    if field=='words':result.update(difference(lv,rv))
                     else:result.update(left=le[field],right=re[field])
+                    if coverage:result['prior_coverage_gaps']=len(coverage)
                     return result
+    if coverage:
+        return dict(status='incomplete',**coverage[0],coverage_gaps=len(coverage),compared_ticks=len(set(ai)&set(bi)))
     incomplete=ah.get('overwritten',0) or bh.get('overwritten',0) or ah.get('dropped',0) or bh.get('dropped',0) or not ah.get('complete') or not bh.get('complete')
     return {'status':'incomplete' if incomplete else 'match','compared_ticks':len(keys),
+            'shared_rng_domains':domains,
+            'simulation_phases':phases,
             'reason':'Retained interval only; evicted or incomplete history' if incomplete else 'Declared interval agrees'}
 
 
