@@ -130,7 +130,16 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
     for(unsigned i=0;i<2;++i)copy(e,32+i*2,word(rngs+i*4)+0x28,2);
     if(kind==3 || kind==4) {
         o.network_frame=e.network_frame=word(object+0x2c);
-        copy(e,14,object+0x30,8); // Original four records. Extended format gets its own negotiated hook.
+        // Observe the admitted extended batch too: its adapter returns before
+        // the original four-slot expansion observer can run.
+        const bool extended=valid(object,176) && vm_read8(object+14)==0x21;
+        copy(e,14,object+0x30,extended?32:8);
+        if(kind==4) {
+            e.frame=o.frame=word(object+0x2c);
+            // Admission precedes the next actor pass; do not attach this
+            // batch to the preceding already completed pass.
+            e.tick=o.tick+1;
+        }
     } else if(kind==5 || kind==6) {
         e.slot=word(object+0x30);copy(e,14,object+(kind==5?0x40:4),8);
         e.words[22]=valid(object+0x70,1)?vm_read8(object+0x70):0;

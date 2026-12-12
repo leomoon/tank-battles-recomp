@@ -7,7 +7,7 @@
 #include <vector>
 
 namespace tb::rpcn::campaign {
-inline constexpr uint16_t version=1;
+inline constexpr uint16_t version=3;
 // 0x57 belongs to the title's native room configuration. Keep Campaign
 // metadata in the separate slot used by the original Campaign prototype.
 inline constexpr uint16_t room_attribute=0x58;
@@ -42,6 +42,15 @@ struct Commit {
     Action action=Action::advance;
     bool operator==(const Commit&)const=default;
 };
+struct ReadyReport {
+    uint64_t session=0,transition=0;
+    uint32_t attempt=0;
+    uint16_t chapter=0,mission=0;
+    Phase phase=Phase::exited;
+    bool ready=false,confirmed=false;
+};
+std::vector<uint8_t> encode_ready(const ReadyReport&);
+std::optional<ReadyReport> decode_ready(std::span<const uint8_t>);
 std::vector<uint8_t> encode_commit(const Commit&);
 std::optional<Commit> decode_commit(std::span<const uint8_t>);
 // Network readiness is staged here. Only the native ordered execution boundary
@@ -56,12 +65,16 @@ class Session {
     std::optional<Commit> pending_;
     unsigned ready_=0;
 public:
-    bool open(const Descriptor&,uint16_t local,const std::array<uint8_t,32>& content);
+    bool open(const Descriptor&,uint16_t local,const std::array<uint8_t,32>& content,Phase initial=Phase::selection);
     void close();
     const Descriptor& descriptor()const{return descriptor_;}
     Phase phase()const{return phase_;}
     bool paused()const{return paused_;}
     uint32_t attempt()const{return attempt_;}
+    uint64_t transition()const{return consumed_;}
+    uint64_t boundary()const{return last_boundary_;}
+    const std::optional<Commit>& pending()const{return pending_;}
+    std::optional<Commit> bind_boundary(uint64_t);
     bool host()const{return local_ && local_==descriptor_.host;}
     bool member(uint16_t value)const;
     std::optional<unsigned> human_slot(uint16_t value)const;

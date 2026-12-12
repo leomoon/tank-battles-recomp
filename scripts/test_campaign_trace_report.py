@@ -52,6 +52,16 @@ class CampaignTraceReportTests(unittest.TestCase):
         self.assertEqual(result['status'],'mismatch')
         self.assertEqual(result['subsystem'],'tank')
         self.assertEqual(result['word'],1)
+    def test_last_ai_slot_difference_is_reported_in_admitted_batch(self):
+        batch=self.event(1,serial=0,kind=4,slot=0,generation=0,words=[0]*50)
+        end=self.event(1,serial=1)
+        changed=[0]*50;changed[45]=1
+        a=self.trace('a',[batch,end])
+        b=self.trace('b',[dict(batch,words=changed),end])
+        result=compare(a,b)
+        self.assertEqual(result['status'],'mismatch')
+        self.assertEqual(result['subsystem'],'admitted_batch')
+        self.assertEqual(result['word'],45)
     def test_missing_damage_record_is_incomplete(self):
         damage=self.event(1,serial=0,kind=9,slot=4,generation=1)
         a=self.trace('a',[damage,self.event(1,serial=1)])

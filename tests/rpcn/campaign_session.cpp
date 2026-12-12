@@ -4,7 +4,14 @@ using namespace tb::rpcn::campaign;
 int main() {
     Descriptor d{123,456,1,2,0,0,{}};d.content[0]=7;
     assert(decode(encode(d))==d);
-    auto bad=encode(d);bad[5]=2;assert(!decode(bad));
+    ReadyReport report{123,7,2,0,3,Phase::briefing,true,true};
+    const auto ready_bytes=encode_ready(report);const auto ready=decode_ready(ready_bytes);
+    assert(ready && ready->session==123 && ready->transition==7 && ready->confirmed && ready->mission==3);
+    for(unsigned n=0;n<ready_bytes.size();++n)assert(!decode_ready(std::span(ready_bytes).first(n)));
+    auto broken=ready_bytes;broken[29]=2;assert(!decode_ready(broken));
+    broken=ready_bytes;broken[30]=1;assert(!decode_ready(broken));
+    broken=ready_bytes;broken[28]=255;assert(!decode_ready(broken));
+    auto bad=encode(d);bad[5]=version+1;assert(!decode(bad));
     bad=encode(d);bad.pop_back();assert(!decode(bad));
     bad=encode(d);bad[6]=4;assert(!decode(bad));
     const std::array<uint8_t,3> native{1,2,3};
@@ -59,4 +66,12 @@ int main() {
     assert(guest.stage(*next,1,100));assert(host.ready(2,123,next->transition));assert(guest.ready(1,123,next->transition));
     assert(host.apply(*next,1,2));assert(guest.apply(*next,1,2));
     assert(host.descriptor().chapter==1 && host.descriptor().mission==0 && host.attempt()==2);
+    host.close();guest.close();d.chapter=0;d.mission=1;
+    assert(host.open(d,1,d.content,Phase::loading));assert(guest.open(d,2,d.content,Phase::loading));
+    assert(host.attempt()==1 && host.phase()==Phase::loading);
+    auto staged=host.propose(Phase::briefing,Action::advance,0,0,1,0);assert(staged);
+    assert(!host.bind_boundary(5));assert(host.ready(2,123,staged->transition));
+    const auto bound=host.bind_boundary(5);assert(bound && bound->tick==5);
+    assert(guest.stage(*bound,1,0));assert(guest.ready(1,123,bound->transition));
+    assert(host.apply(*bound,1,5));assert(guest.apply(*bound,1,5));
 }

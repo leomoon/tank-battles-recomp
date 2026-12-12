@@ -29,6 +29,20 @@ uint32_t owner_widget=0;
 std::atomic<bool> invitation_cancelled{false};
 uint64_t roster_room=0;
 std::optional<std::pair<uint16_t,uint16_t>> published_selection;
+bool pause_presenting=false,pause_menu_seen=false;
+uint32_t pause_menu=0;
+struct FlowView {
+    uint64_t session=0;
+    uint32_t attempt=0;
+    bool briefing=false,briefing_confirm=false,briefing_released=false;
+    bool debrief=false,debrief_confirm=false;
+    uint64_t result_release=0,result_consumed=0;
+    Clock::time_point sent{};
+} flow_view;
+uint64_t pause_session=0;
+Clock::time_point pause_request_sent{};
+uint32_t pause_request_serial=~0u;
+bool pause_request_value=false;
 void trace(const char* event) {
 #if TB_DEVELOPER_DIAGNOSTICS
     if(std::getenv("TB_CAMPAIGN_TRACE"))std::fprintf(stderr,"[campaign-ui] %s stage=%u\n",event,unsigned(stage));
@@ -41,6 +55,26 @@ void call(ppu_context& guest,uint32_t function) {
     while(g_trampoline_fn){const auto next=g_trampoline_fn;g_trampoline_fn=nullptr;next(&guest);}
 }
 uint32_t app() {const auto value=vm_read32(0xaf1b38);return guest_range(value,0x34)?value:0;}
+uint32_t playing_scene() {
+    if(!app() || vm_read32(app()+0x28)!=1 || !tb::campaign_native::session().descriptor().session)return 0;
+    const auto scene=vm_read32(app()+0x20);
+    if(!guest_range(scene,0xb0))return 0;
+    const auto state=vm_read32(scene+4);
+    return guest_range(state,0x6dc) && vm_read32(state+0x6d8)==1?scene:0;
+}
+void request_pause(bool value) {
+    auto& session=tb::campaign_native::session();const auto& d=session.descriptor();
+    const auto state=tb::campaign_native::pause_state();
+    if(value==state.paused)return;
+    const auto now=Clock::now();
+    if(pause_request_serial==state.serial && pause_request_value==value && now-pause_request_sent<std::chrono::milliseconds(500))return;
+    const auto roster=active_room_membership();
+    if(!roster || roster->room!=d.room || roster->owner!=d.host || roster->members.size()!=2)return;
+    bool sent=false;
+    if(session.host())sent=tb::campaign_native::pause_request(value,roster->local,d.session,session.attempt(),state.serial);
+    else sent=send_campaign_pause_request(d.room,{d.session,session.attempt(),state.serial,roster->local,value});
+    if(sent){pause_request_serial=state.serial;pause_request_value=value;pause_request_sent=now;}
+}
 bool named(uint32_t widget,const char* name) {
     if(!guest_range(widget,0x80))return false;
     const auto size=vm_read32(widget+0x18),capacity=vm_read32(widget+0x1c);
@@ -232,6 +266,7 @@ void push(ppu_context& guest,uint32_t menu) {
     guest.gpr[3]=manager;guest.gpr[4]=menu;guest.gpr[2]=vm_read32(opd+4);call(guest,vm_read32(opd));
 }
 void cancel(ppu_context& guest) {
+    tb::campaign_native::close();
     call(guest,0x001694c8);guest.gpr[4]=0;call(guest,0x00169284);
     cancel_campaign_offer();call(guest,0x00154508);call(guest,0x001536a0);
     invitation_cancelled.store(false,std::memory_order_release);
@@ -255,6 +290,12 @@ void bind_native_roster(ppu_context& guest) {
     roster_room=room->room;
     trace("native-local-roster-request");
 }
+bool consume_guest_confirm(ppu_context* ctx) {
+    if(stage!=Stage::guest_selection || ctx->gpr[3]!=owner_widget || ctx->gpr[5]!=2)return false;
+    // Consumed input must return true. Returning false lets the parent menu
+    // process Cross and play its confirmation feedback despite rejecting it.
+    ctx->gpr[3]=1;return true;
+}
 }
 extern "C" int tb_campaign_selector_event(void* context) {
     auto* ctx=static_cast<ppu_context*>(context);
@@ -262,9 +303,7 @@ extern "C" int tb_campaign_selector_event(void* context) {
        (stage==Stage::hosting || stage==Stage::joining || stage==Stage::guest_selection || stage==Stage::requested || stage==Stage::content)) {
         auto guest=*ctx;cancel(guest);return 0;
     }
-    if(stage==Stage::guest_selection && ctx->gpr[3]==owner_widget && ctx->gpr[5]==2) {
-        ctx->gpr[3]=0;return 1;
-    }
+    if(consume_guest_confirm(ctx))return 1;
     if(stage==Stage::idle || ctx->gpr[5]!=1 || ctx->gpr[3]!=selector())return 0;
     owner_widget=ctx->gpr[3];
     auto guest=*ctx;
@@ -348,7 +387,7 @@ extern "C" void tb_campaign_match_enter(void* context) {
     auto descriptor=*selected;descriptor.guest=*other;
     auto guest=*static_cast<ppu_context*>(context);call(guest,0x00154508);call(guest,0x001af47c);
     if(guest.gpr[3]!=room->local)return;
-    if(!tb::campaign_native::open(descriptor,room->local,descriptor.content,uint8_t(room->owner),uint8_t(*other)))return;
+    if(!tb::campaign_native::open(descriptor,room->local,descriptor.content,uint8_t(room->owner),uint8_t(*other),true))return;
     std::array<uint32_t,16> generations;generations.fill(1);tb::campaign_native::generations(generations);
     const auto a=app();vm_write32(a+0x28,1);vm_write32(a+0x2c,descriptor.chapter);vm_write32(a+0x30,descriptor.mission);
     const auto scene=vm_read32(a+0x20);vm_write32(scene+0xfb8+0x520,2);
@@ -394,4 +433,128 @@ extern "C" int tb_campaign_level_input(void* context) {
     const auto room=active_room_membership();
     if(!room || !room->campaign || room->campaign->session!=selected->session || room->local==room->owner)return 0;
     ctx->gpr[3]=1;return 1;
+}
+
+extern "C" int tb_campaign_pause_open(void* context) {
+    if(pause_presenting || !playing_scene())return 0;
+    request_pause(true);
+    // The original constructor is invoked only by the admitted host decision.
+    static_cast<ppu_context*>(context)->gpr[3]=0;return 1;
+}
+extern "C" void tb_campaign_pause_hold(void* context) {
+    if(playing_scene() && tb::campaign_native::paused())
+        static_cast<ppu_context*>(context)->gpr[4]=1;
+}
+extern "C" void tb_campaign_pause_poll(void*) {
+    auto& session=tb::campaign_native::session();const auto& d=session.descriptor();
+    if(d.session!=pause_session) {
+        pause_session=d.session;pause_menu=0;pause_menu_seen=false;
+        pause_request_serial=~0u;pause_request_sent={};
+    }
+    if(!playing_scene())return;
+    for(const auto& request:take_campaign_pause_requests(d.room))
+        tb::campaign_native::pause_request(request.paused,request.sender,request.session,request.attempt,request.serial);
+    if(!tb::campaign_native::paused() || !pause_menu)return;
+    const auto scene=playing_scene(),current=vm_read32(scene+0xa4);
+    if(current==pause_menu && guest_range(current,0x80) && vm_read8(current+0x78))pause_menu_seen=true;
+    // Options may temporarily replace a root. That is not a Resume request.
+    if(pause_menu_seen && ((!current && !vm_read32(scene+0xa8)) ||
+        (current==pause_menu && guest_range(current,0x80) && !vm_read8(current+0x78))))request_pause(false);
+}
+extern "C" void tb_campaign_pause_apply(void* context,bool paused) {
+    const auto scene=playing_scene();if(!scene)return;
+    auto guest=*static_cast<ppu_context*>(context);
+    if(paused) {
+        pause_presenting=true;call(guest,0x000bc1c4);pause_presenting=false;
+        pause_menu=uint32_t(guest.gpr[3]);pause_menu_seen=false;
+        if(!guest_range(pause_menu,0x80))return;
+        guest.gpr[3]=scene+0x9c;guest.gpr[4]=pause_menu;call(guest,0x001434b8);
+    } else {
+        // Shared Resume also closes an Options page opened under this pause.
+        guest.gpr[3]=scene+0x9c;guest.gpr[4]=0;call(guest,0x001434b8);
+        pause_menu=0;pause_menu_seen=false;
+    }
+    call(guest,0x0001f2e4);call(guest,0x00033ab0);
+    if(!guest_range(guest.gpr[3],0x24))return;
+    guest.gpr[4]=paused;call(guest,0x0002e748);
+    trace(paused?"shared-pause-admitted":"shared-resume-admitted");
+}
+
+extern "C" void tb_campaign_flow_round(void*) {
+    const auto& session=tb::campaign_native::session();const auto& d=session.descriptor();
+    if(!d.session)return;
+    // Match entry already used the native two-player tank/load barrier. A
+    // subsequent attempt's destination comes only from its admitted commit.
+    flow_view=FlowView{};flow_view.session=d.session;flow_view.attempt=session.attempt();
+    vm_write32(app()+0x2c,d.chapter);vm_write32(app()+0x30,d.mission);
+    if(selected){selected->chapter=d.chapter;selected->mission=d.mission;}
+}
+extern "C" int tb_campaign_briefing_copy(void* context,unsigned background) {
+    const auto& session=tb::campaign_native::session();
+    if(!session.descriptor().session || !app())return 0;
+    auto* ctx=static_cast<ppu_context*>(context);
+    if(!guest_range(ctx->gpr[4],0x1c) || vm_read32(ctx->gpr[4]+0x14))return 0;
+    const auto chapter=vm_read32(app()+0x2c);if(chapter>=10)return 0;
+    // These are the title's chapter briefing and common frame assets. No
+    // mission definition, objective string or save is copied from Mission 1.
+    const auto path=background?std::string("data/2d/sprites/prologues/basicwindow/basicwindow.xml"):
+        "data/2d/sprites/prologues/chapter"+std::to_string(chapter+1)+"/chapter"+std::to_string(chapter+1)+".xml";
+    if(ctx->gpr[1]<0x200 || !guest_range(ctx->gpr[1]-0x200,0x200))return 0;
+    auto guest=*ctx;guest.gpr[1]-=0x200;
+    const auto text=uint32_t(guest.gpr[1]+0xc0),temporary=uint32_t(guest.gpr[1]+0x80);
+    for(unsigned n=0;n<=path.size();++n)vm_write8(text+n,n==path.size()?0:uint8_t(path[n]));
+    guest.gpr[3]=temporary;guest.gpr[4]=text;call(guest,0x007cb718);
+    guest.gpr[3]=ctx->gpr[3];guest.gpr[4]=temporary;guest.gpr[5]=ctx->gpr[5];guest.gpr[6]=ctx->gpr[6];call(guest,0x007c8de8);
+    const auto result=guest.gpr[3];guest.gpr[3]=temporary;call(guest,0x007cb480);
+    ctx->gpr[3]=result;return 1;
+}
+extern "C" int tb_campaign_briefing_gate(void*,int confirmed) {
+    const auto& session=tb::campaign_native::session();
+    if(!session.descriptor().session)return confirmed!=0;
+    if(flow_view.session!=session.descriptor().session || flow_view.attempt!=session.attempt())return 0;
+    flow_view.briefing=true;flow_view.briefing_confirm|=confirmed!=0;
+    if(session.phase()==campaign::Phase::loading || session.phase()==campaign::Phase::briefing)
+        tb::campaign_native::flow_ready(flow_view.briefing_confirm);
+    if(session.phase()!=campaign::Phase::intro || flow_view.briefing_released)return 0;
+    flow_view.briefing_released=true;return 1;
+}
+extern "C" int tb_campaign_results_gate(void*,int confirmed) {
+    const auto& session=tb::campaign_native::session();
+    if(!session.descriptor().session)return confirmed!=0;
+    flow_view.debrief=true;flow_view.debrief_confirm|=confirmed!=0;
+    if(flow_view.attempt==session.attempt() && (session.phase()==campaign::Phase::playing || session.phase()==campaign::Phase::debrief))
+        tb::campaign_native::flow_ready(flow_view.debrief_confirm);
+    if(!flow_view.result_release || flow_view.result_consumed==flow_view.result_release)return 0;
+    flow_view.result_consumed=flow_view.result_release;return 1;
+}
+extern "C" int tb_campaign_shared_flow() {return tb::campaign_native::session().descriptor().session!=0;}
+extern "C" void tb_campaign_flow_poll(void* context) {
+    auto& session=tb::campaign_native::session();const auto& d=session.descriptor();
+    if(!d.session || session.phase()==campaign::Phase::exited || !app())return;
+    if(flow_view.session==d.session && flow_view.attempt==session.attempt()) {
+        if(flow_view.briefing && (session.phase()==campaign::Phase::loading || session.phase()==campaign::Phase::briefing))
+            tb::campaign_native::flow_ready(flow_view.briefing_confirm);
+        if(flow_view.debrief && (session.phase()==campaign::Phase::playing || session.phase()==campaign::Phase::debrief))
+            tb::campaign_native::flow_ready(flow_view.debrief_confirm);
+        if(session.phase()==campaign::Phase::intro && flow_view.briefing_released) {
+            auto guest=*static_cast<ppu_context*>(context);call(guest,0x0001f2e4);call(guest,0x00033ab0);
+            if(guest_range(guest.gpr[3],0x18) && !vm_read32(guest.gpr[3]+0x14))tb::campaign_native::flow_ready();
+        }
+    }
+    for(const auto& message:take_campaign_ready(d.room))tb::campaign_native::flow_peer(message.report,message.sender);
+    const auto now=Clock::now();
+    if(!session.host() && now-flow_view.sent>=std::chrono::milliseconds(100)) {
+        if(send_campaign_ready(d.room,tb::campaign_native::flow_report()))flow_view.sent=now;
+    }
+    tb::campaign_native::flow_prepare();
+}
+extern "C" void tb_campaign_flow_apply(void*,const campaign::Commit* c) {
+    if(!c)return;
+    if(c->to==campaign::Phase::loading) {
+        vm_write32(app()+0x2c,c->chapter);vm_write32(app()+0x30,c->mission);
+        if(selected){selected->chapter=c->chapter;selected->mission=c->mission;}
+    }
+    if(c->from==campaign::Phase::debrief && (c->to==campaign::Phase::loading || c->to==campaign::Phase::exited))
+        flow_view.result_release=c->transition;
+    trace("shared-lifecycle-admitted");
 }

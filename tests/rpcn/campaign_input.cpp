@@ -20,6 +20,17 @@ int main() {
     assert(gate.accept(2,m,1,1));assert(!gate.accept(1,m,1,1));
     gate.begin(123,1,m.generations);assert(gate.accept(UINT32_MAX,m,1,1));assert(gate.accept(0,m,1,1));
     assert(!gate.accept(UINT32_MAX,m,1,1));
+    // Both members request through the owner; only the owner's ordered frame
+    // carries the applied pause state. Duplicates cannot toggle it again.
+    gate.begin(123,1,m.generations);
+    auto paused=m;paused.pause={1,true};assert(input::decode(input::encode(paused))==paused);
+    assert(!gate.accept(1,paused,2,1));assert(gate.accept(1,paused,1,1));
+    assert(gate.accept(2,paused,1,1));assert(!gate.accept(3,m,1,1));
+    auto resumed=m;resumed.pause={2,false};assert(gate.accept(3,resumed,1,1));
+    auto invalid=resumed;invalid.pause={4,true};assert(!gate.accept(4,invalid,1,1));
+    invalid=resumed;invalid.pause={3,false};assert(!gate.accept(4,invalid,1,1));
+    wire=input::encode(resumed);wire[148]=2;assert(!input::decode(wire));
+    wire=input::encode(resumed);wire[149]=1;assert(!input::decode(wire));
     m.transition=Commit{123,456,1,0,1,0,0,Phase::briefing,Phase::intro,Action::advance};
     assert(input::decode(input::encode(m))==m);
     m.transition->to=Phase::loading;m.transition->action=Action::retry;m.transition->attempt=2;

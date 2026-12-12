@@ -3,13 +3,38 @@ from pathlib import Path
 
 INCLUDE='#include "ppu_recomp.h"\n'
 ADAPTER='#include "campaign_ui_native.h"\n'
-NAMES=('000C7984','000C6B1C','000B495C','000981F4','00812358','000D6C4C')
+NAMES=('000C7984','000C6B1C','000B495C','000981F4','00812358','000D6C4C',
+       '000BC1C4','000BC1EC','0002E748','000AACD0','0009D704')
 SIGNATURES={name:f'void func_{name}(ppu_context* ctx) {{\n    PPU_MM_SNAP\n' for name in NAMES}
 JOIN='        ctx->lr = 0x000B4C50; func_000C4F50(ctx); DRAIN_TRAMPOLINE(ctx);\n'
 START='        ctx->lr = 0x000C80C8; func_000D5F34(ctx); DRAIN_TRAMPOLINE(ctx);\n'
 
 
 def changes(name):
+    if name in ('000BC1C4','000BC1EC'):
+        return [(SIGNATURES[name],SIGNATURES[name]+'    if (tb_campaign_pause_open(ctx)) return;\n')]
+    if name=='0002E748':
+        return [(SIGNATURES[name],SIGNATURES[name]+'    tb_campaign_pause_hold(ctx);\n')]
+    if name=='000AACD0':
+        boundary='        ctx->lr = 0x000AACE8; func_0009FFF8(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+        briefing='        ctx->lr = 0x000AB690; func_0002E748(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+        dismiss=('        ctx->gpr[18] = ctx->gpr[1] + (int64_t)(0x188);\n'
+                 '        ctx->lr = 0x000AB710; func_00126FF0(ctx); DRAIN_TRAMPOLINE(ctx);\n')
+        results='        ctx->lr = 0x000AC198; func_0002E748(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+        advance='        ctx->lr = 0x000AC268; func_0001EFE0(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+        increment='loc_000AC6E0:\n'
+        return [(boundary,'        tb_campaign_pause_poll(ctx);\n        tb_campaign_flow_poll(ctx);\n'+boundary),
+                (briefing,briefing+'        if (tb_campaign_briefing_gate(ctx,0)) goto tb_shared_briefing_release;\n'),
+                (dismiss,'        if (!tb_campaign_briefing_gate(ctx,1)) goto loc_000AB150;\ntb_shared_briefing_release:\n'+dismiss),
+                (results,results+'        if (tb_campaign_results_gate(ctx,0)) goto tb_shared_result_release;\n'),
+                (advance,'        if (!tb_campaign_results_gate(ctx,1)) goto loc_000AB150;\ntb_shared_result_release:\n'+advance),
+                (increment,increment+'        if (tb_campaign_shared_flow()) goto loc_000AC278;\n')]
+    if name=='0009D704':
+        content='        ctx->lr = 0x0009D8E0; func_007C8DE8(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+        frame='        ctx->lr = 0x0009D9B8; func_007C8DE8(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+        return [(SIGNATURES[name],SIGNATURES[name]+'    tb_campaign_flow_round(ctx);\n'),
+                (content,'        ctx->lr = 0x0009D8E0; if (!tb_campaign_briefing_copy(ctx,0)) func_007C8DE8(ctx); DRAIN_TRAMPOLINE(ctx);\n'),
+                (frame,'        ctx->lr = 0x0009D9B8; if (!tb_campaign_briefing_copy(ctx,1)) func_007C8DE8(ctx); DRAIN_TRAMPOLINE(ctx);\n')]
     if name=='000D6C4C':
         return [(SIGNATURES[name],SIGNATURES[name]+'    if (tb_campaign_level_input(ctx)) return;\n')]
     if name=='00812358':
@@ -38,6 +63,8 @@ def patch_ui(directory):
     for name in NAMES:
         path=locations[name][0];source=edits.get(path,sources[path]);start=source.index(SIGNATURES[name]);end=source.index('\n}\n',start)+3
         body=source[start:end]
+        if name=='000AACD0' and 'tb_campaign_flow_poll(ctx);' not in body:
+            body=body.replace('        tb_campaign_pause_poll(ctx);\n','')
         for before,after in changes(name):
             if body.count(after)==1:continue
             if body.count(before)!=1:raise ValueError('Unexpected native Campaign UI instructions: '+name)

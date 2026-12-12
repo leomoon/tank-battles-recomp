@@ -35,6 +35,7 @@ int main(){
  std::vector<uint8_t> memory(ppu_vm_size);vm_base=memory.data();
  put(0xaf1b38,0x10000);put(0x10028,1);
  put(0x20030,1);put(0x30020,77);memory[0x30048]=7;
+ put(0x5002c,88);memory[0x5000e]=0x21;put(0x500ac,0x12345678);
  const auto original=memory;
  ppu_context ctx;ctx.fpr[1]=0.125;
  tb_campaign_trace(&ctx,12,0);
@@ -43,6 +44,7 @@ int main(){
  tb_campaign_trace(&ctx,1,0);ctx.fpr[1]=9;tb_campaign_trace(&ctx,2,0);
  tb_campaign_trace_bind(0x123456789ull,42);
  tb_campaign_trace(&ctx,12,0);
+ tb_campaign_trace(&ctx,4,0x50000);
  ctx.gpr[30]=0x30000;tb_campaign_trace(&ctx,6,0x20000);
  tb_campaign_trace(&ctx,14,0x40000);tb_campaign_trace(&ctx,15,0x40000);
  tb_campaign_trace(&ctx,16,0x40000);tb_campaign_trace(&ctx,18,0x40000);
@@ -71,7 +73,11 @@ int main(){
             self.assertEqual(rows[0]['session'],0x123456789)
             self.assertEqual(rows[-1]['session'],0x123456789)
             self.assertEqual(completed['frame'],77)
-            self.assertEqual(completed['network_frame'],0xffffffff)
+            self.assertEqual(completed['network_frame'],88)
+            batch=next(row for row in rows[1:] if row['kind']==4)
+            self.assertEqual(batch['frame'],88)
+            self.assertEqual(batch['tick'],1)
+            self.assertEqual(batch['words'][45],0x12345678)
             self.assertFalse(any(row['kind']==99 for row in rows[1:]))
             admitted=next(row for row in reversed(rows[1:]) if row['kind']==6)
             self.assertEqual(admitted['words'][23],7)

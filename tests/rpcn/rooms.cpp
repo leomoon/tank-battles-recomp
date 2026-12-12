@@ -258,13 +258,15 @@ void wire_checks() {
         auto invalid=descriptor;
         if(scenario==0)invalid.room++;
         if(scenario==1){invalid.host=2;invalid.guest=1;}
-        auto payload=campaign::encode(invalid);if(scenario==2)payload[5]=2;
+        auto payload=campaign::encode(invalid);if(scenario==2)payload[5]=campaign::version+1;
         bool rejected=false;
         try{room_reply(Request::get_room_data,reply_with_attribute(payload,scenario==3),"FixturePlayer");}
         catch(const std::runtime_error&){rejected=true;}
         assert(rejected);
     }
     assert(!campaign_room_update(descriptor).empty());
+    const Bytes pause_payload{'f','o','o'};
+    assert(campaign_room_message(9,pause_payload)==Bytes({8,9,18,2,8,1,34,3,'f','o','o',42,0}));
     for (const Reply bad : {Reply{},Reply{{0,255,255,255,255}},Reply{{0,1,0,0,0,255}}}) {
         bool rejected=false;
         try { room_reply(Request::create_room,bad,"FixturePlayer"); }

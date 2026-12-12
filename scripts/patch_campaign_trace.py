@@ -52,6 +52,7 @@ def patch_trace(directory):
             replacement=before+original+after
             if body.count(replacement)==1:continue
             if name=='0016C59C' and original==sig and body.startswith(sig+'    if (tb_campaign_native_expand(ctx)) return;\n'+after):continue
+            if name=='0009D704' and original==sig and body.startswith(sig+'    tb_campaign_flow_round(ctx);\n'+after):continue
             if name=='0016D6D0' and body.count(before+'        tb_campaign_native_finalize(ctx->gpr[27]);\n'+original+after)==1:continue
             if body.count(original)!=1 or before and before in body or after and after in body:
                 raise ValueError('Unexpected Campaign observation instructions: '+name)

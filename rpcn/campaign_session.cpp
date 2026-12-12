@@ -27,7 +27,7 @@ bool edge(Phase from,Phase to,Action action,bool paused) {
     case Phase::briefing:return to==Phase::intro;
     case Phase::intro:return to==Phase::playing;
     case Phase::playing:return to==Phase::debrief;
-    case Phase::debrief:return to==Phase::transition;
+    case Phase::debrief:return to==Phase::transition || to==Phase::loading;
     case Phase::transition:return to==Phase::loading;
     default:return false;
     }
@@ -89,9 +89,9 @@ bool Session::member(uint16_t value)const {return value && (value==descriptor_.h
 std::optional<unsigned> Session::human_slot(uint16_t value)const {
     if(!member(value))return {};return value==descriptor_.host?0u:1u;
 }
-bool Session::open(const Descriptor& d,uint16_t local,const std::array<uint8_t,32>& content) {
-    if(phase_!=Phase::exited || !valid(d) || !d.guest || d.content!=content || (local!=d.host && local!=d.guest))return false;
-    descriptor_=d;local_=local;phase_=Phase::selection;paused_=false;attempt_=0;consumed_=0;last_boundary_=0;deadline_=0;pending_.reset();ready_=0;return true;
+bool Session::open(const Descriptor& d,uint16_t local,const std::array<uint8_t,32>& content,Phase initial) {
+    if(phase_!=Phase::exited || (initial!=Phase::selection && initial!=Phase::loading) || !valid(d) || !d.guest || d.content!=content || (local!=d.host && local!=d.guest))return false;
+    descriptor_=d;local_=local;phase_=initial;paused_=false;attempt_=initial==Phase::loading?1:0;consumed_=0;last_boundary_=0;deadline_=0;pending_.reset();ready_=0;return true;
 }
 void Session::close(){descriptor_={};local_=0;phase_=Phase::exited;paused_=false;attempt_=0;consumed_=0;pending_.reset();ready_=0;deadline_=0;}
 std::optional<Commit> Session::propose(Phase to,Action action,uint64_t tick,uint16_t chapter,uint16_t mission,uint64_t now) {
@@ -109,8 +109,9 @@ bool Session::stage(const Commit& c,uint16_t sender,uint64_t now) {
     if(c.attempt!=attempt_+unsigned(c.to==Phase::loading) ||
        (c.action==Action::retry && (c.chapter!=descriptor_.chapter || c.mission!=descriptor_.mission)))return false;
     const bool changed=c.chapter!=descriptor_.chapter || c.mission!=descriptor_.mission;
-    if(changed && c.from!=Phase::selection && c.from!=Phase::transition)return false;
-    if(changed && c.from==Phase::transition && c.chapter*5+c.mission!=descriptor_.chapter*5+descriptor_.mission+1)return false;
+    if(changed && c.from!=Phase::selection && c.from!=Phase::transition && c.from!=Phase::debrief)return false;
+    if(changed && (c.from==Phase::transition || c.from==Phase::debrief) && c.chapter*5+c.mission!=descriptor_.chapter*5+descriptor_.mission+1)return false;
+    if(c.from==Phase::debrief && c.to==Phase::loading && c.action==Action::advance && !changed)return false;
     if(pending_)return *pending_==c;
     pending_=c;ready_=local_==descriptor_.host?1:2;
     deadline_=now>UINT64_MAX-10000?UINT64_MAX:now+10000;return true;
@@ -118,6 +119,10 @@ bool Session::stage(const Commit& c,uint16_t sender,uint64_t now) {
 bool Session::ready(uint16_t who,uint64_t session,uint64_t transition) {
     if(!pending_ || !member(who) || session!=descriptor_.session || transition!=pending_->transition)return false;
     ready_|=who==descriptor_.host?1:2;return true;
+}
+std::optional<Commit> Session::bind_boundary(uint64_t tick) {
+    if(!host() || !can_commit() || tick<last_boundary_)return {};
+    pending_->tick=tick;return pending_;
 }
 bool Session::apply(const Commit& c,uint16_t sender,uint64_t boundary) {
     if(sender!=descriptor_.host || !can_commit() || *pending_!=c || c.tick!=boundary)return false;
@@ -129,5 +134,21 @@ bool Session::apply(const Commit& c,uint16_t sender,uint64_t boundary) {
 bool Session::expire(uint64_t now) {
     if(!pending_ || now<deadline_)return false;
     close();return true;
+}
+}
+
+namespace tb::rpcn::campaign {
+std::vector<uint8_t> encode_ready(const ReadyReport& r) {
+    if(!r.session || r.chapter>=10 || r.mission>=5 || r.phase>=Phase::exited || (r.confirmed && !r.ready))
+        throw std::invalid_argument("Invalid Campaign readiness");
+    std::vector<uint8_t> out{'T','B','C','R'};put(out,r.session,8);put(out,r.attempt,4);put(out,r.transition,8);
+    put(out,r.chapter,2);put(out,r.mission,2);put(out,unsigned(r.phase),1);
+    put(out,unsigned(r.ready)|(unsigned(r.confirmed)<<1),1);put(out,0,2);return out;
+}
+std::optional<ReadyReport> decode_ready(std::span<const uint8_t> b) {
+    if(b.size()!=32 || get(b,0,4)!=0x54424352 || b[28]>=unsigned(Phase::exited) || b[29]>3 || get(b,30,2))return {};
+    ReadyReport r{get(b,4,8),get(b,16,8),uint32_t(get(b,12,4)),uint16_t(get(b,24,2)),uint16_t(get(b,26,2)),Phase(b[28]),bool(b[29]&1),bool(b[29]&2)};
+    try{encode_ready(r);}catch(const std::invalid_argument&){return {};}
+    return r;
 }
 }

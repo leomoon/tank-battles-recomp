@@ -19,6 +19,10 @@ static int allocations_until_failure=-1;
 static unsigned discarded_commands=0;
 static std::vector<std::pair<unsigned,unsigned>> retired_inputs;
 static std::vector<unsigned> allocation_sizes;
+static unsigned pause_presentations=0;
+static bool presented_pause=false;
+extern "C" void tb_campaign_pause_apply(void*,bool value) {++pause_presentations;presented_pause=value;}
+extern "C" void tb_campaign_flow_apply(void*,const tb::rpcn::campaign::Commit*) {}
 extern "C" {
 uint8_t* vm_base=memory.data();uint32_t ppu_vm_size=memory.size(),ppu_hle_inject_base=0;
 int vm_inline_ok=0,vm_inline_st_ok=0;
@@ -155,11 +159,33 @@ int main() {
     vm_write32(clone+44,12);
     for(unsigned slot=0;slot<16;++slot)vm_write8(clone+wire::data_offset+slot*8+7,0xff);
     assert(tb_campaign_native_expand(&ctx) && admitted.size()==32);
+    // Requests do not mutate the world or menus. A single host-authored
+    // compact boundary applies pause/resume on either peer exactly once.
+    assert(!tb::campaign_native::pause_request(true,3,123,0,0));
+    assert(!tb::campaign_native::pause_request(true,2,124,0,0));
+    assert(!tb::campaign_native::pause_request(true,2,123,1,0));
+    assert(tb::campaign_native::pause_request(true,2,123,0,0));
+    assert(!tb::campaign_native::paused() && !pause_presentations);
+    assert(!tb::campaign_native::pause_request(true,1,123,0,0));
+    tb_campaign_native_finalize(clone);vm_write32(clone+44,13);ctx.gpr[4]=clone;
+    assert(tb_campaign_native_expand(&ctx) && tb::campaign_native::paused() && presented_pause && pause_presentations==1);
+    assert(tb_campaign_native_expand(&ctx) && pause_presentations==1);
+    assert(!tb::campaign_native::pause_request(false,2,123,0,0));
+    assert(tb::campaign_native::pause_request(false,1,123,0,1));
+    tb_campaign_native_finalize(clone);vm_write32(clone+44,14);
+    assert(tb_campaign_native_expand(&ctx) && !tb::campaign_native::paused() && !presented_pause && pause_presentations==2);
     ctx.gpr[3]=clone;ctx.gpr[4]=packet+44;ctx.gpr[5]=wire::payload-1;
     assert(tb_campaign_native_load(&ctx) && ctx.gpr[3]==0);
     tb::campaign_native::close();
     assert(tb_campaign_native_payload(packet)==wire::payload); // Layout survives teardown.
     assert(tb::campaign_native::open(d,2,d.content,0,1));
+    tb::campaign_native::generations(generations);
+    assert(!tb::campaign_native::pause_request(true,2,123,0,0));
+    wire::Metadata guest_pause;guest_pause.session=123;guest_pause.generations=generations;guest_pause.pause={1,true};
+    const auto pause_bytes=wire::encode(guest_pause);
+    for(unsigned n=0;n<pause_bytes.size();++n)vm_write8(clone+wire::metadata_offset+n,pause_bytes[n]);
+    vm_write8(clone+14,wire::campaign_tag);vm_write32(clone+44,15);ctx.gpr[4]=clone;
+    assert(tb_campaign_native_expand(&ctx) && tb::campaign_native::paused() && pause_presentations==3);
     vm_write8(raw+12,3);ctx.gpr[4]=raw;assert(tb_campaign_native_admit(&ctx));
     ctx.gpr[4]=packet;assert(!tb_campaign_native_admit(&ctx));
     vm_write8(packet+13,1);assert(tb_campaign_native_admit(&ctx));vm_write8(packet+13,0);
@@ -170,11 +196,44 @@ int main() {
     for(unsigned slot=4;slot<16;++slot)assert(!bind(slot));
     assert(generator_types.size()==1 && generator_types[0]==0);
     tb::campaign_native::close();
+    // Run the actual runtime coordinator from the native loading barrier,
+    // then replay its frames on the guest. No local UI request applies a
+    // phase or increments a mission before the compact boundary is admitted.
+    assert(tb::campaign_native::open(d,1,d.content,0,1,true));
+    tb::campaign_native::generations(generations);
+    std::vector<std::vector<uint8_t>> lifecycle_frames;
+    unsigned frame=30;
+    using tb::rpcn::campaign::Phase;
+    for(const auto expected:{Phase::briefing,Phase::intro,Phase::playing,Phase::debrief,Phase::loading}) {
+        auto& session=tb::campaign_native::session();const auto previous=session.phase();
+        tb::campaign_native::flow_ready();
+        auto ready=tb::campaign_native::flow_report();ready.confirmed=previous==Phase::briefing || previous==Phase::debrief;
+        assert(!tb::campaign_native::flow_peer(ready,3));
+        auto stale=ready;stale.attempt++;assert(!tb::campaign_native::flow_peer(stale,2));
+        assert(tb::campaign_native::flow_peer(ready,2));tb::campaign_native::flow_prepare();
+        assert(session.phase()==previous);
+        ctx.gpr[3]=packet;ctx.gpr[4]=frame++;func_00173138(&ctx);tb_campaign_native_finalize(packet);
+        lifecycle_frames.emplace_back(memory.begin()+packet,memory.begin()+packet+wire::allocation);
+        ctx.gpr[4]=packet;assert(tb_campaign_native_expand(&ctx));assert(session.phase()==expected);
+        const auto transition=session.transition();assert(tb_campaign_native_expand(&ctx));assert(session.transition()==transition);
+    }
+    assert(tb::campaign_native::session().attempt()==2 && tb::campaign_native::session().descriptor().mission==1);
+    tb::campaign_native::close();assert(tb::campaign_native::open(d,2,d.content,0,1,true));
+    tb::campaign_native::generations(generations);
+    for(const auto& bytes:lifecycle_frames) {
+        std::copy(bytes.begin(),bytes.end(),memory.begin()+packet);
+        const auto previous=tb::campaign_native::session().phase();ctx.gpr[4]=packet;
+        assert(tb_campaign_native_expand(&ctx));assert(tb::campaign_native::session().phase()==previous); // Local load/UI not ready.
+        tb::campaign_native::flow_ready();assert(tb_campaign_native_expand(&ctx));
+        assert(tb::campaign_native::session().phase()!=previous);
+    }
+    assert(tb::campaign_native::session().attempt()==2 && tb::campaign_native::session().descriptor().mission==1);
+    tb::campaign_native::close();
     ctx.gpr[3]=packet;ctx.gpr[4]=20;func_00173138(&ctx);
     assert(tb_campaign_native_slots(packet)==4 && tb_campaign_native_payload(packet)==36);
     ctx.gpr[3]=packet;func_0015AABC(&ctx);
     const auto battle_clone=uint32_t(ctx.gpr[3]);
     assert(tb_campaign_native_payload(battle_clone)==36 && vm_read8(battle_clone+14)==wire::battle_tag);
     assert(!std::memcmp(memory.data()+packet+44,memory.data()+battle_clone+44,36));
-    std::puts("PASS: native quantizer/decoder/factory/clone, 16 execution constructors, allocation rollback, absent/duplicate frames, ownership, generation cleanup and bounds");
+    std::puts("PASS: native codec/factory/clone, 16 execution constructors, rollback, ownership, generations, pause admission and host/guest lifecycle replay with exactly-one mission advance");
 }

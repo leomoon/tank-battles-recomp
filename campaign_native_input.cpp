@@ -7,6 +7,8 @@
 
 extern "C" void ps3_indirect_call_to(ppu_context*,uint32_t);
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
+extern "C" void tb_campaign_pause_apply(void*,bool);
+extern "C" void tb_campaign_flow_apply(void*,const tb::rpcn::campaign::Commit*);
 namespace {
 namespace wire=tb::rpcn::campaign::input;
 using tb::rpcn::campaign::Commit;
@@ -21,6 +23,10 @@ struct Runtime {
     std::optional<Commit> control;
     std::array<uint32_t,16> controllers{};
     uint16_t retire_inputs=0;
+    wire::PauseState pause;
+    std::optional<wire::PauseState> pending_pause;
+    bool local_ready=false,confirmed=false;
+    std::optional<tb::rpcn::campaign::ReadyReport> peer_ready;
 } runtime;
 bool active(){return runtime.session.phase()!=tb::rpcn::campaign::Phase::exited;}
 bool range(uint64_t at,uint64_t size) {
@@ -46,7 +52,7 @@ std::optional<wire::Metadata> metadata(uint32_t message) {
     return wire::decode(bytes);
 }
 void reset_gate() {
-    runtime.gate.begin(runtime.session.descriptor().session,runtime.session.attempt(),runtime.generations);
+    runtime.gate.begin(runtime.session.descriptor().session,runtime.session.attempt(),runtime.generations,runtime.pause);
 }
 void retire_inputs(ppu_context& guest) {
     for(unsigned slot=0;slot<wire::slots;++slot)if(runtime.retire_inputs&(1u<<slot)) {
@@ -58,10 +64,11 @@ void retire_inputs(ppu_context& guest) {
 }
 }
 namespace tb::campaign_native {
-bool open(const rpcn::campaign::Descriptor& d,uint16_t local,const std::array<uint8_t,32>& content,uint8_t host_peer,uint8_t guest_peer) {
-    if(host_peer==0xff || guest_peer==0xff || host_peer==guest_peer || !runtime.session.open(d,local,content))return false;
-    runtime.host_peer=host_peer;runtime.guest_peer=guest_peer;runtime.generations.fill(0);runtime.tick=0;runtime.delta=0;runtime.control.reset();reset_gate();
-    TB_CAMPAIGN_TRACE_BIND(d.session,0);return true;
+bool open(const rpcn::campaign::Descriptor& d,uint16_t local,const std::array<uint8_t,32>& content,uint8_t host_peer,uint8_t guest_peer,bool native_loading) {
+    if(host_peer==0xff || guest_peer==0xff || host_peer==guest_peer || !runtime.session.open(d,local,content,native_loading?rpcn::campaign::Phase::loading:rpcn::campaign::Phase::selection))return false;
+    runtime.host_peer=host_peer;runtime.guest_peer=guest_peer;runtime.generations.fill(0);runtime.tick=0;runtime.delta=0;runtime.control.reset();runtime.pause={};runtime.pending_pause.reset();reset_gate();
+    runtime.local_ready=false;runtime.confirmed=false;runtime.peer_ready.reset();
+    TB_CAMPAIGN_TRACE_BIND(d.session,runtime.session.attempt());return true;
 }
 void close(){TB_CAMPAIGN_TRACE_FLUSH(2);TB_CAMPAIGN_TRACE_BIND(0,0);runtime=Runtime{};}
 rpcn::campaign::Session& session(){return runtime.session;}
@@ -81,6 +88,47 @@ bool commit(const Commit& value) {
     auto candidate=runtime.session;
     if(!candidate.apply(value,runtime.session.descriptor().host,value.tick))return false;
     runtime.control=value;return true;
+}
+bool paused(){return active() && runtime.pause.paused;}
+wire::PauseState pause_state(){return runtime.pause;}
+bool pause_request(bool value,uint16_t sender,uint64_t session,uint32_t attempt,uint32_t serial) {
+    const auto& d=runtime.session.descriptor();
+    if(!active() || !runtime.session.host() || session!=d.session || attempt!=runtime.session.attempt() ||
+       (sender!=d.host && sender!=d.guest) || serial!=runtime.pause.serial ||
+       serial==UINT32_MAX || value==runtime.pause.paused || runtime.pending_pause)return false;
+    runtime.pending_pause=wire::PauseState{serial+1,value};return true;
+}
+void flow_ready(bool confirmed){runtime.local_ready=true;runtime.confirmed|=confirmed;}
+rpcn::campaign::ReadyReport flow_report() {
+    const auto& s=runtime.session;const auto& d=s.descriptor();
+    return {d.session,s.transition(),s.attempt(),d.chapter,d.mission,s.phase(),runtime.local_ready,runtime.confirmed};
+}
+bool flow_peer(const rpcn::campaign::ReadyReport& report,uint16_t sender) {
+    const auto& s=runtime.session;const auto& d=s.descriptor();
+    if(!active() || !s.host() || sender!=d.guest || report.session!=d.session || report.attempt!=s.attempt() ||
+       report.transition!=s.transition() || report.chapter!=d.chapter || report.mission!=d.mission || report.phase!=s.phase())return false;
+    if(runtime.peer_ready){runtime.peer_ready->ready|=report.ready;runtime.peer_ready->confirmed|=report.confirmed;}
+    else runtime.peer_ready=report;
+    return true;
+}
+void flow_prepare() {
+    using namespace rpcn::campaign;
+    auto& s=runtime.session;const auto& d=s.descriptor();
+    if(!active() || !s.host() || s.pending() || !runtime.local_ready || !runtime.peer_ready || !runtime.peer_ready->ready || runtime.pause.paused)return;
+    auto next=s.phase();auto action=Action::advance;auto chapter=d.chapter,mission=d.mission;
+    switch(s.phase()) {
+    case Phase::loading:next=Phase::briefing;break;
+    case Phase::briefing:if(!runtime.confirmed && !runtime.peer_ready->confirmed)return;next=Phase::intro;break;
+    case Phase::intro:next=Phase::playing;break;
+    case Phase::playing:next=Phase::debrief;break;
+    case Phase::debrief:
+        if(!runtime.confirmed && !runtime.peer_ready->confirmed)return;
+        if(chapter*5+mission==49){next=Phase::exited;action=Action::cancel;}
+        else {const auto index=chapter*5+mission+1;chapter=index/5;mission=index%5;next=Phase::loading;}
+        break;
+    default:return;
+    }
+    if(const auto c=s.propose(next,action,s.boundary(),chapter,mission,0))s.ready(d.guest,d.session,c->transition);
 }
 }
 extern "C" unsigned tb_campaign_native_slots(uint32_t message) {
@@ -145,7 +193,10 @@ extern "C" void tb_campaign_native_init(uint32_t message) {
 extern "C" void tb_campaign_native_finalize(uint32_t message) {
     if(!active() || !runtime.session.host() || !range(message,wire::allocation) || vm_read8(message+14)!=wire::campaign_tag)return;
     wire::Metadata m;m.session=runtime.session.descriptor().session;m.attempt=runtime.session.attempt();
-    m.tick=runtime.tick;m.delta=runtime.delta;m.generations=runtime.generations;m.transition=runtime.control;
+    m.tick=vm_read32(message+0x2c);m.delta=vm_read32(message+8);m.generations=runtime.generations;
+    if(!runtime.control && runtime.session.can_commit())runtime.control=runtime.session.bind_boundary(m.tick);
+    m.transition=runtime.control;
+    m.pause=runtime.pending_pause.value_or(runtime.pause);
     // A lifecycle commit's effective tick is explicit, not the packet header frame.
     if(m.transition)m.tick=m.transition->tick;
     const auto bytes=wire::encode(m);
@@ -202,6 +253,12 @@ extern "C" int tb_campaign_native_expand(void* context) {
     if(!next_gate.accept(vm_read32(message+44),*m,runtime.session.descriptor().host,runtime.session.descriptor().host))return 1;
     auto next_session=runtime.session;
     if(m->transition) {
+        if(!next_session.pending()) {
+            // The host already collected this peer's readiness report. Verify
+            // our own readiness again before admitting its ordered decision.
+            if(!runtime.local_ready || !next_session.stage(*m->transition,runtime.session.descriptor().host,0))return 1;
+            next_session.ready(runtime.session.descriptor().host,m->session,m->transition->transition);
+        }
         if(!next_session.apply(*m->transition,runtime.session.descriptor().host,m->tick))return 1;
     }
     auto guest=*ctx;
@@ -224,13 +281,22 @@ extern "C" int tb_campaign_native_expand(void* context) {
         commands[count++]=command;
     }
     runtime.gate=next_gate;runtime.session=next_session;
+    const bool pause_changed=m->pause!=runtime.pause;
+    runtime.pause=m->pause;
+    if(runtime.pending_pause==runtime.pause)runtime.pending_pause.reset();
     if(m->transition) {
         runtime.control.reset();
+        runtime.local_ready=false;runtime.confirmed=false;runtime.peer_ready.reset();
         if(m->transition->to==tb::rpcn::campaign::Phase::loading) {
             runtime.retire_inputs=0xffff;
+            runtime.controllers.fill(0);runtime.generations.fill(runtime.session.attempt());
+            runtime.pause={};runtime.pending_pause.reset();retire_inputs(guest);
             TB_CAMPAIGN_TRACE_BIND(m->session,runtime.session.attempt());reset_gate();
         }
     }
     for(unsigned n=0;n<count;++n) {call(guest,0x00164274);guest.gpr[4]=commands[n];call(guest,0x00162028);}
+    if(pause_changed)tb_campaign_pause_apply(ctx,runtime.pause.paused);
+    if(m->transition)tb_campaign_flow_apply(ctx,&*m->transition);
+    TB_CAMPAIGN_TRACE(ctx,4,message);
     return 1;
 }

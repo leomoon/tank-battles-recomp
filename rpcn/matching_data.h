@@ -62,6 +62,7 @@ struct RoomResult {
 
 Bytes room_request(Request command, uint32_t guest_request,bool campaign_room=false);
 Bytes campaign_room_update(const campaign::Descriptor&);
+Bytes campaign_room_message(uint64_t room,std::span<const unsigned char> payload);
 Bytes frame_protobuf(Bytes communication_id, const Bytes& body);
 RoomResult room_reply(Request command, const Reply& reply, std::string_view npid);
 

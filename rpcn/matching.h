@@ -24,4 +24,16 @@ std::optional<campaign::Descriptor> current_campaign_offer();
 void cancel_campaign_offer();
 bool expect_campaign_invitation(const campaign::Descriptor&,std::string_view sender);
 
+struct CampaignPauseRequest {
+    uint64_t session=0;
+    uint32_t attempt=0,serial=0;
+    uint16_t sender=0;
+    bool paused=false;
+};
+bool send_campaign_pause_request(uint64_t room,const CampaignPauseRequest&);
+std::vector<CampaignPauseRequest> take_campaign_pause_requests(uint64_t room);
+struct CampaignReadyMessage {uint16_t sender;campaign::ReadyReport report;};
+bool send_campaign_ready(uint64_t room,const campaign::ReadyReport&);
+std::vector<CampaignReadyMessage> take_campaign_ready(uint64_t room);
+
 }

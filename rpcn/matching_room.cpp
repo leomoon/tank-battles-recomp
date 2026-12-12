@@ -406,6 +406,11 @@ Bytes campaign_room_update(const campaign::Descriptor& descriptor) {
     return out;
 }
 
+Bytes campaign_room_message(uint64_t room,std::span<const unsigned char> payload) {
+    Bytes out;number(out,1,room);wrapper(out,2,1);data(out,4,payload);wrapper(out,5,0);
+    return out;
+}
+
 Bytes room_request(Request command,uint32_t req,bool campaign_room) {
     size_t size=8;
     switch (command) {
