@@ -271,6 +271,8 @@ void cancel(ppu_context& guest) {
     cancel_campaign_offer();call(guest,0x00154508);call(guest,0x001536a0);
     invitation_cancelled.store(false,std::memory_order_release);
     stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;published_selection.reset();
+    flow_view={};pause_presenting=false;pause_menu_seen=false;pause_menu=0;
+    pause_session=0;pause_request_sent={};pause_request_serial=~0u;pause_request_value=false;
 }
 void bind_native_roster(ppu_context& guest) {
     if(stage!=Stage::hosting && stage!=Stage::guest_selection)return;
@@ -311,7 +313,7 @@ extern "C" void tb_campaign_network_reset() {
 extern "C" int tb_campaign_selector_event(void* context) {
     auto* ctx=static_cast<ppu_context*>(context);
     if(ctx->gpr[5]==6 && ctx->gpr[3]==owner_widget &&
-       (stage==Stage::hosting || stage==Stage::joining || stage==Stage::guest_selection || stage==Stage::requested || stage==Stage::content)) {
+       (stage==Stage::hosting || stage==Stage::joining || stage==Stage::guest_selection || stage==Stage::requested || stage==Stage::content || stage==Stage::creating)) {
         auto guest=*ctx;cancel(guest);return 0;
     }
     if(consume_guest_confirm(ctx))return 1;

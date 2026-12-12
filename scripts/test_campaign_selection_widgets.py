@@ -39,8 +39,13 @@ static unsigned requests=0,restores=0,constructs=0;
 static uint32_t menu_object=0x180000;
 static std::map<uint32_t,std::string> strings;
 static unsigned ready_calls=0,round_starts=0;
+static unsigned network_resets=0;
+void tb_show_network_toast(const char*,const char*){}
 
-std::optional<std::array<uint8_t,32>> tank_battles_campaign_identity(){return {};}
+static std::optional<std::array<uint8_t,32>> identity;
+static bool allow_join=false;
+static unsigned join_requests=0;
+std::optional<std::array<uint8_t,32>> tank_battles_campaign_identity(){return identity;}
 namespace tb::campaign_native {
 rpcn::campaign::Session& session(){return runtime_session;}
 void close(){runtime_session.close();shared_paused=false;}
@@ -63,8 +68,9 @@ std::optional<RoomMembership> active_room_membership(){return room;}
 bool send_campaign_pause_request(uint64_t,const CampaignPauseRequest&){++requests;return true;}
 std::vector<CampaignPauseRequest> take_campaign_pause_requests(uint64_t){return {};}
 void cancel_campaign_offer(){}
+bool prepare_campaign_offer(const campaign::Descriptor&){return false;}
 std::optional<campaign::Descriptor> current_campaign_offer(){return {};}
-bool expect_campaign_invitation(const campaign::Descriptor&,std::string_view){return false;}
+bool expect_campaign_invitation(const campaign::Descriptor&,std::string_view){++join_requests;return allow_join;}
 }
 extern "C" {thread_local void (*g_trampoline_fn)(void*)=nullptr;}
 static uint32_t selected_child(uint32_t widget,bool index) {
@@ -80,6 +86,10 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx,uint32_t function) {
  else if(function==0xbc1c4){assert(!tb_campaign_pause_open(ctx));++constructs;ctx->gpr[3]=menu_object;vm_write8(menu_object+0x78,1);}
  else if(function==0x1434b8){vm_write32(widget+0xc,ctx->gpr[4]);vm_write8(widget+0x10,!ctx->gpr[4]);}
  else if(function==0xad8a4)++round_starts;
+ else if(function==0x1694c8)ctx->gpr[3]=0x170000;
+ else if(function==0x169284){assert(ctx->gpr[4]==0);}
+ else if(function==0x154508)ctx->gpr[3]=0x171000;
+ else if(function==0x1536a0)++network_resets;
  else if(function==0x1f2e4)ctx->gpr[3]=0x14000;
  else if(function==0x33ab0)ctx->gpr[3]=0x15000;
  else if(function==0x2e748){tb_campaign_pause_hold(ctx);vm_write8(widget+0x20,ctx->gpr[4]);++restores;}
@@ -205,6 +215,23 @@ int main(){
   stage=pending_stage;selected=d;tb_campaign_network_reset();assert(stage==pending_stage && selected==d);
  }
  assert(!tb_campaign_briefing_copy(&ctx,0));
+ for(auto pending_stage:{Stage::requested,Stage::content,Stage::creating,Stage::hosting,Stage::joining,Stage::guest_selection}) {
+  stage=pending_stage;selected=d;owner_widget=level;roster_room=42;
+  flow_view.session=d.session;pause_menu=menu_object;invitation_cancelled=true;
+  ctx.gpr[3]=level;ctx.gpr[5]=6;
+  assert(!tb_campaign_selector_event(&ctx));
+  assert(stage==Stage::idle && !selected && !owner_widget && !roster_room);
+  assert(!flow_view.session && !pause_menu && !invitation_cancelled && attachment(invitation));
+ }
+ assert(network_resets==6);
+ identity=d.content;auto incompatible=d;incompatible.content[0]^=1;
+ assert(!accept(incompatible,"Host") && join_requests==0 && stage==Stage::idle);
+ assert(!accept(d,"Host") && join_requests==1 && stage==Stage::idle);
+ allow_join=true;assert(accept(d,"Host") && stage==Stage::joining);
+ auto count=join_requests;assert(!accept(d,"Host") && join_requests==count);
+ deadline=Clock::now()-std::chrono::seconds(1);
+ assert(accept(d,"Host") && join_requests==count+1 && stage==Stage::joining);
+ cancel(ctx);assert(stage==Stage::idle && attachment(invitation));
 }
 ''')
             exe=out/'selection'
