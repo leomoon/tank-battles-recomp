@@ -60,6 +60,9 @@ std::future<Reply> submit(Request command,Bytes packet){
     else {if(command==Request::search_room) ++searches;last_packet=std::move(packet);}
     return future;
 }
+std::future<Reply> submit(Request command,Bytes packet,uint64_t,std::chrono::steady_clock::time_point){
+    return submit(command,std::move(packet));
+}
 }
 
 static void number(Bytes& output,unsigned field,uint64_t value){

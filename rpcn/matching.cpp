@@ -62,6 +62,10 @@ struct Context {
     bool started=false;
     std::vector<CampaignPauseRequest> pause_requests;
     std::vector<CampaignReadyMessage> campaign_ready;
+    std::vector<CampaignControlMessage> campaign_control;
+    std::future<Reply> campaign_ready_reply;
+    std::future<Reply> campaign_control_reply;
+    std::optional<campaign::Commit> campaign_control_sending;
 };
 
 struct Event { uint16_t context; Image image; };
@@ -666,6 +670,14 @@ bool pump_matching() {
             if(message && room.campaign) {
                 const auto& image=notice.result.image;
                 const auto at=image.read(12,4),size=image.read(16,4);
+                if(size==52 && at<=image.bytes.size() && size<=image.bytes.size()-at && image.read(at,4)==0x54424345) {
+                    const auto control=campaign::decode_commit(std::span(image.bytes).subspan(at,size));
+                    const auto sender=notice.result.member;
+                    if(control && control->session==room.campaign->session && control->room==room.room &&
+                       sender==room.owner && sender!=room.local && room.campaign_control.size()<8)
+                        room.campaign_control.push_back({sender,*control});
+                    continue;
+                }
                 if(size==32 && at<=image.bytes.size() && size<=image.bytes.size()-at && image.read(at,4)==0x54424352) {
                     const auto report=campaign::decode_ready(std::span(image.bytes).subspan(at,size));
                     const auto sender=notice.result.member;
@@ -778,9 +790,39 @@ std::vector<CampaignPauseRequest> take_campaign_pause_requests(uint64_t room_id)
 }
 bool send_campaign_ready(uint64_t room_id,const campaign::ReadyReport& report) {
     const auto payload=campaign::encode_ready(report);std::lock_guard guard(lock);
-    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.campaign && room.campaign->session==report.session && room.members.size()==2)
-        return submit(Request::send_room_message,frame_protobuf(room.communication_id,campaign_room_message(room_id,payload))).valid();
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.campaign && room.campaign->session==report.session && room.members.size()==2) {
+        // The RPCN connection serializes requests. Never let periodic menu
+        // readiness reports queue behind one another across an entire mission.
+        if(room.campaign_ready_reply.valid()) {
+            if(room.campaign_ready_reply.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            room.campaign_ready_reply.get();
+        }
+        room.campaign_ready_reply=submit(Request::send_room_message,
+            frame_protobuf(room.communication_id,campaign_room_message(room_id,payload)),0,std::chrono::steady_clock::now()+std::chrono::seconds(2));
+        return room.campaign_ready_reply.valid();
+    }
     return false;
+}
+bool send_campaign_control(uint64_t room_id,const campaign::Commit& control) {
+    const auto payload=campaign::encode_commit(control);std::lock_guard guard(lock);
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.local==room.owner && room.campaign &&
+        room.campaign->session==control.session && control.room==room_id && room.members.size()==2) {
+        if(room.campaign_control_reply.valid()) {
+            if(room.campaign_control_sending!=control || room.campaign_control_reply.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            const auto reply=room.campaign_control_reply.get();room.campaign_control_sending.reset();
+            if(!reply.body.empty() && reply.body.front()==0)return true;
+        }
+        room.campaign_control_reply=submit(Request::send_room_message,
+            frame_protobuf(room.communication_id,campaign_room_message(room_id,payload)),0,std::chrono::steady_clock::now()+std::chrono::seconds(2));
+        if(room.campaign_control_reply.valid())room.campaign_control_sending=control;
+        return false;
+    }
+    return false;
+}
+std::vector<CampaignControlMessage> take_campaign_control(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.campaign)return std::exchange(room.campaign_control,{});
+    return {};
 }
 std::vector<CampaignReadyMessage> take_campaign_ready(uint64_t room_id) {
     std::lock_guard guard(lock);

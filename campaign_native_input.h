@@ -16,6 +16,7 @@ void flow_ready(bool confirmed=false);
 rpcn::campaign::ReadyReport flow_report();
 bool flow_peer(const rpcn::campaign::ReadyReport&,uint16_t sender);
 void flow_prepare();
+bool flow_menu_apply(void*,const rpcn::campaign::Commit&,uint16_t sender);
 }
 extern "C" unsigned tb_campaign_native_slots(uint32_t);
 extern "C" unsigned tb_campaign_native_payload(uint32_t);

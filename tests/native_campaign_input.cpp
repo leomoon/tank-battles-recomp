@@ -202,6 +202,7 @@ int main() {
     assert(tb::campaign_native::open(d,1,d.content,0,1,true));
     tb::campaign_native::generations(generations);
     std::vector<std::vector<uint8_t>> lifecycle_frames;
+    std::vector<tb::rpcn::campaign::Commit> menu_controls;
     unsigned frame=30;
     using tb::rpcn::campaign::Phase;
     for(const auto expected:{Phase::briefing,Phase::intro,Phase::playing,Phase::debrief,Phase::loading}) {
@@ -212,6 +213,12 @@ int main() {
         auto stale=ready;stale.attempt++;assert(!tb::campaign_native::flow_peer(stale,2));
         assert(tb::campaign_native::flow_peer(ready,2));tb::campaign_native::flow_prepare();
         assert(session.phase()==previous);
+        if(previous==Phase::playing || previous==Phase::debrief) {
+            const auto c=*session.pending();menu_controls.push_back(c);
+            assert(!tb::campaign_native::flow_menu_apply(&ctx,c,2));
+            assert(tb::campaign_native::flow_menu_apply(&ctx,c,1));assert(session.phase()==expected);
+            assert(!tb::campaign_native::flow_menu_apply(&ctx,c,1));continue;
+        }
         ctx.gpr[3]=packet;ctx.gpr[4]=frame++;func_00173138(&ctx);tb_campaign_native_finalize(packet);
         lifecycle_frames.emplace_back(memory.begin()+packet,memory.begin()+packet+wire::allocation);
         ctx.gpr[4]=packet;assert(tb_campaign_native_expand(&ctx));assert(session.phase()==expected);
@@ -226,6 +233,13 @@ int main() {
         assert(tb_campaign_native_expand(&ctx));assert(tb::campaign_native::session().phase()==previous); // Local load/UI not ready.
         tb::campaign_native::flow_ready();assert(tb_campaign_native_expand(&ctx));
         assert(tb::campaign_native::session().phase()!=previous);
+    }
+    for(const auto& c:menu_controls) {
+        assert(!tb::campaign_native::flow_menu_apply(&ctx,c,1)); // Local results not ready.
+        tb::campaign_native::flow_ready();
+        assert(!tb::campaign_native::flow_menu_apply(&ctx,c,2)); // Guest cannot author decisions.
+        assert(tb::campaign_native::flow_menu_apply(&ctx,c,1));
+        assert(!tb::campaign_native::flow_menu_apply(&ctx,c,1));
     }
     assert(tb::campaign_native::session().attempt()==2 && tb::campaign_native::session().descriptor().mission==1);
     tb::campaign_native::close();

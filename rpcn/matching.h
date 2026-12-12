@@ -35,5 +35,8 @@ std::vector<CampaignPauseRequest> take_campaign_pause_requests(uint64_t room);
 struct CampaignReadyMessage {uint16_t sender;campaign::ReadyReport report;};
 bool send_campaign_ready(uint64_t room,const campaign::ReadyReport&);
 std::vector<CampaignReadyMessage> take_campaign_ready(uint64_t room);
+struct CampaignControlMessage {uint16_t sender;campaign::Commit commit;};
+bool send_campaign_control(uint64_t room,const campaign::Commit&);
+std::vector<CampaignControlMessage> take_campaign_control(uint64_t room);
 
 }

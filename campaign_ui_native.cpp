@@ -35,7 +35,7 @@ struct FlowView {
     uint64_t session=0;
     uint32_t attempt=0;
     bool briefing=false,briefing_confirm=false,briefing_released=false;
-    bool debrief=false,debrief_confirm=false;
+    bool debrief=false,debrief_confirm=false,result_closing=false;
     uint64_t result_release=0,result_consumed=0;
     Clock::time_point sent{};
 } flow_view;
@@ -524,10 +524,26 @@ extern "C" int tb_campaign_results_gate(void*,int confirmed) {
     flow_view.debrief=true;flow_view.debrief_confirm|=confirmed!=0;
     if(flow_view.attempt==session.attempt() && (session.phase()==campaign::Phase::playing || session.phase()==campaign::Phase::debrief))
         tb::campaign_native::flow_ready(flow_view.debrief_confirm);
-    if(!flow_view.result_release || flow_view.result_consumed==flow_view.result_release)return 0;
+    if(!confirmed || !flow_view.result_release || flow_view.result_consumed==flow_view.result_release)return 0;
     flow_view.result_consumed=flow_view.result_release;return 1;
 }
+extern "C" int tb_campaign_results_dismiss(void*,int confirmed) {
+    if(!tb::campaign_native::session().descriptor().session)return confirmed!=0;
+    flow_view.debrief_confirm|=confirmed!=0;
+    if(flow_view.result_closing || !flow_view.result_release)return 0;
+    flow_view.result_closing=true;return 1;
+}
 extern "C" int tb_campaign_shared_flow() {return tb::campaign_native::session().descriptor().session!=0;}
+extern "C" int tb_campaign_results_continue(void* context) {
+    const auto& session=tb::campaign_native::session();
+    if(!session.descriptor().session || session.phase()!=campaign::Phase::loading)return 0;
+    // ACBC8 advances the original mission index and requests reconstruction.
+    // The admitted commit already assigned the index; retain its reload request.
+    auto guest=*static_cast<ppu_context*>(context);call(guest,0x0001f2e4);
+    if(!guest_range(guest.gpr[3],0x17))return 0;
+    vm_write8(guest.gpr[3]+0x16,1);
+    trace("shared-next-mission-reload");return 1;
+}
 extern "C" void tb_campaign_flow_poll(void* context) {
     auto& session=tb::campaign_native::session();const auto& d=session.descriptor();
     if(!d.session || session.phase()==campaign::Phase::exited || !app())return;
@@ -542,11 +558,31 @@ extern "C" void tb_campaign_flow_poll(void* context) {
         }
     }
     for(const auto& message:take_campaign_ready(d.room))tb::campaign_native::flow_peer(message.report,message.sender);
+    for(const auto& message:take_campaign_control(d.room))tb::campaign_native::flow_menu_apply(context,message.commit,message.sender);
     const auto now=Clock::now();
     if(!session.host() && now-flow_view.sent>=std::chrono::milliseconds(100)) {
         if(send_campaign_ready(d.room,tb::campaign_native::flow_report()))flow_view.sent=now;
     }
     tb::campaign_native::flow_prepare();
+    if(session.host() && session.pending() &&
+       (session.pending()->from==campaign::Phase::playing || session.pending()->from==campaign::Phase::debrief)) {
+        const auto decision=*session.pending();
+        if(send_campaign_control(d.room,decision))tb::campaign_native::flow_menu_apply(context,decision,d.host);
+    }
+#if TB_DEVELOPER_DIAGNOSTICS
+    if(std::getenv("TB_CAMPAIGN_TRACE")) {
+        const auto report=tb::campaign_native::flow_report();
+        const auto state=unsigned(session.phase()) | (unsigned(report.ready)<<8) | (unsigned(report.confirmed)<<9) |
+            (unsigned(flow_view.briefing)<<10) | (unsigned(flow_view.debrief)<<11) | (unsigned(bool(session.pending()))<<12);
+        static uint64_t previous_session=0;static unsigned previous_state=~0u;
+        if(previous_session!=d.session || previous_state!=state) {
+            std::fprintf(stderr,"[campaign-ui] flow phase=%u attempt=%u transition=%llu ready=%u confirm=%u briefing=%u debrief=%u pending=%u\n",
+                unsigned(session.phase()),session.attempt(),static_cast<unsigned long long>(session.transition()),unsigned(report.ready),unsigned(report.confirmed),
+                unsigned(flow_view.briefing),unsigned(flow_view.debrief),unsigned(bool(session.pending())));
+            previous_session=d.session;previous_state=state;
+        }
+    }
+#endif
 }
 extern "C" void tb_campaign_flow_apply(void*,const campaign::Commit* c) {
     if(!c)return;

@@ -17,3 +17,5 @@ extern "C" int tb_campaign_briefing_copy(void*,unsigned);
 extern "C" int tb_campaign_briefing_gate(void*,int);
 extern "C" int tb_campaign_results_gate(void*,int);
 extern "C" int tb_campaign_shared_flow();
+extern "C" int tb_campaign_results_continue(void*);
+extern "C" int tb_campaign_results_dismiss(void*,int);

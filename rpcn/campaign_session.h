@@ -7,7 +7,7 @@
 #include <vector>
 
 namespace tb::rpcn::campaign {
-inline constexpr uint16_t version=3;
+inline constexpr uint16_t version=4;
 // 0x57 belongs to the title's native room configuration. Keep Campaign
 // metadata in the separate slot used by the original Campaign prototype.
 inline constexpr uint16_t room_attribute=0x58;

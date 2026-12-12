@@ -23,12 +23,17 @@ def changes(name):
         results='        ctx->lr = 0x000AC198; func_0002E748(ctx); DRAIN_TRAMPOLINE(ctx);\n'
         advance='        ctx->lr = 0x000AC268; func_0001EFE0(ctx); DRAIN_TRAMPOLINE(ctx);\n'
         increment='loc_000AC6E0:\n'
+        first_close='loc_000ACA38:\n'
+        close=('        ctx->gpr[31] = ctx->gpr[1] + (int64_t)(0x2F4);\n'
+               '        ctx->lr = 0x000AC414; func_00126FF0(ctx); DRAIN_TRAMPOLINE(ctx);\n')
         return [(boundary,'        tb_campaign_pause_poll(ctx);\n        tb_campaign_flow_poll(ctx);\n'+boundary),
                 (briefing,briefing+'        if (tb_campaign_briefing_gate(ctx,0)) goto tb_shared_briefing_release;\n'),
                 (dismiss,'        if (!tb_campaign_briefing_gate(ctx,1)) goto loc_000AB150;\ntb_shared_briefing_release:\n'+dismiss),
-                (results,results+'        if (tb_campaign_results_gate(ctx,0)) goto tb_shared_result_release;\n'),
+                (results,results+'        tb_campaign_results_gate(ctx,0);\n        if (tb_campaign_results_dismiss(ctx,0)) goto tb_shared_result_close;\n'),
+                (close,'        if (!tb_campaign_results_dismiss(ctx,1)) goto loc_000AB150;\ntb_shared_result_close:\n'+close),
+                (first_close,first_close+'        if (tb_campaign_shared_flow()) { tb_campaign_results_dismiss(ctx,1); goto loc_000AB150; }\n'),
                 (advance,'        if (!tb_campaign_results_gate(ctx,1)) goto loc_000AB150;\ntb_shared_result_release:\n'+advance),
-                (increment,increment+'        if (tb_campaign_shared_flow()) goto loc_000AC278;\n')]
+                (increment,increment+'        if (tb_campaign_shared_flow()) { if (tb_campaign_results_continue(ctx)) goto loc_000AB150; goto loc_000AC278; }\n')]
     if name=='0009D704':
         content='        ctx->lr = 0x0009D8E0; func_007C8DE8(ctx); DRAIN_TRAMPOLINE(ctx);\n'
         frame='        ctx->lr = 0x0009D9B8; func_007C8DE8(ctx); DRAIN_TRAMPOLINE(ctx);\n'
@@ -63,6 +68,9 @@ def patch_ui(directory):
     for name in NAMES:
         path=locations[name][0];source=edits.get(path,sources[path]);start=source.index(SIGNATURES[name]);end=source.index('\n}\n',start)+3
         body=source[start:end]
+        if name=='000AACD0':
+            body=body.replace('        if (tb_campaign_results_gate(ctx,0)) goto tb_shared_result_release;\n','')
+            body=body.replace('        if (tb_campaign_shared_flow()) goto loc_000AC278;\n','')
         if name=='000AACD0' and 'tb_campaign_flow_poll(ctx);' not in body:
             body=body.replace('        tb_campaign_pause_poll(ctx);\n','')
         for before,after in changes(name):

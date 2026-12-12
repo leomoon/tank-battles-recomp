@@ -165,8 +165,13 @@ int main(){
  advance(tb::rpcn::campaign::Phase::briefing);assert(!tb_campaign_briefing_gate(&ctx,0));
  advance(tb::rpcn::campaign::Phase::intro);assert(tb_campaign_briefing_gate(&ctx,0));assert(!tb_campaign_briefing_gate(&ctx,1));
  advance(tb::rpcn::campaign::Phase::playing);advance(tb::rpcn::campaign::Phase::debrief);
+ assert(!tb_campaign_results_dismiss(&ctx,1));assert(flow_view.debrief_confirm);assert(!flow_view.result_closing);
+ assert(!tb_campaign_results_dismiss(&ctx,1));assert(!flow_view.result_closing);
  auto next=advance(tb::rpcn::campaign::Phase::loading,1);tb_campaign_flow_apply(&ctx,&next);
- assert(vm_read32(0x10030)==1);assert(tb_campaign_results_gate(&ctx,0));assert(!tb_campaign_results_gate(&ctx,1));
+ assert(vm_read32(0x10030)==1);assert(!tb_campaign_results_gate(&ctx,0));
+ assert(tb_campaign_results_dismiss(&ctx,0));assert(!tb_campaign_results_dismiss(&ctx,1));
+ assert(tb_campaign_results_gate(&ctx,1));assert(!tb_campaign_results_gate(&ctx,1));
+ assert(tb_campaign_results_continue(&ctx));assert(vm_read8(0x14016)==1);assert(vm_read32(0x10030)==1);
  tb_campaign_flow_apply(&ctx,&next);assert(!tb_campaign_results_gate(&ctx,1));assert(vm_read32(0x10030)==1);
  tb_campaign_flow_round(&ctx);assert(!tb_campaign_briefing_gate(&ctx,1));
  advance(tb::rpcn::campaign::Phase::briefing,1);advance(tb::rpcn::campaign::Phase::intro,1);

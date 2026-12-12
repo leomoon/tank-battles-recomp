@@ -130,6 +130,26 @@ void flow_prepare() {
     }
     if(const auto c=s.propose(next,action,s.boundary(),chapter,mission,0))s.ready(d.guest,d.session,c->transition);
 }
+bool flow_menu_apply(void* context,const Commit& c,uint16_t sender) {
+    using namespace rpcn::campaign;
+    auto& s=runtime.session;const auto& d=s.descriptor();
+    // Results suspend the native gameplay producer. Admit their reliable
+    // control records only on the title thread, after the local panel is ready.
+    if(!active() || !runtime.local_ready || sender!=d.host ||
+       !((c.from==Phase::playing && c.to==Phase::debrief) ||
+         (c.from==Phase::debrief && (c.to==Phase::loading || c.to==Phase::exited))))return false;
+    auto next=s;
+    if(!next.pending() && !next.stage(c,sender,0))return false;
+    if(!next.ready(d.host,d.session,c.transition) || !next.apply(c,sender,c.tick))return false;
+    s=next;runtime.control.reset();runtime.local_ready=false;runtime.confirmed=false;runtime.peer_ready.reset();
+    if(c.to==Phase::loading) {
+        auto guest=*static_cast<ppu_context*>(context);
+        runtime.retire_inputs=0xffff;runtime.controllers.fill(0);runtime.generations.fill(s.attempt());
+        runtime.pause={};runtime.pending_pause.reset();retire_inputs(guest);reset_gate();
+        TB_CAMPAIGN_TRACE_BIND(d.session,s.attempt());
+    }
+    tb_campaign_flow_apply(context,&c);return true;
+}
 }
 extern "C" unsigned tb_campaign_native_slots(uint32_t message) {
     return range(message,16) && vm_read8(message+14)==wire::campaign_tag?wire::slots:wire::battle_slots;
@@ -194,7 +214,9 @@ extern "C" void tb_campaign_native_finalize(uint32_t message) {
     if(!active() || !runtime.session.host() || !range(message,wire::allocation) || vm_read8(message+14)!=wire::campaign_tag)return;
     wire::Metadata m;m.session=runtime.session.descriptor().session;m.attempt=runtime.session.attempt();
     m.tick=vm_read32(message+0x2c);m.delta=vm_read32(message+8);m.generations=runtime.generations;
-    if(!runtime.control && runtime.session.can_commit())runtime.control=runtime.session.bind_boundary(m.tick);
+    const auto& pending=runtime.session.pending();
+    const bool menu=pending && (pending->from==tb::rpcn::campaign::Phase::playing || pending->from==tb::rpcn::campaign::Phase::debrief);
+    if(!runtime.control && runtime.session.can_commit() && !menu)runtime.control=runtime.session.bind_boundary(m.tick);
     m.transition=runtime.control;
     m.pause=runtime.pending_pause.value_or(runtime.pause);
     // A lifecycle commit's effective tick is explicit, not the packet header frame.
