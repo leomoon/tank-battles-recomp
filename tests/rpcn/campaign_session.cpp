@@ -79,4 +79,45 @@ int main() {
     const auto bound=host.bind_boundary(5);assert(bound && bound->tick==5);
     assert(guest.stage(*bound,1,0));assert(guest.ready(1,123,bound->transition));
     assert(host.apply(*bound,1,5));assert(guest.apply(*bound,1,5));
+    // Walk every mission boundary, with repeated retries and delayed commits.
+    // This is lifecycle validation, not a claim of 50-mission gameplay coverage.
+    for(bool swap:{false,true}) {
+        host.close();guest.close();d.chapter=0;d.mission=0;
+        d.host=swap?2:1;d.guest=swap?1:2;
+        assert(host.open(d,d.host,d.content,Phase::loading));
+        assert(guest.open(d,d.guest,d.content,Phase::loading));
+        std::optional<Commit> stale;
+        uint64_t boundary=0;
+        auto advance=[&](Phase to,Action action,unsigned index) {
+            const auto c=host.propose(to,action,boundary,index/5,index%5,0);assert(c);
+            assert(guest.stage(*c,d.host,0));
+            assert(host.ready(d.guest,d.session,c->transition));assert(guest.ready(d.host,d.session,c->transition));
+            assert(host.apply(*c,d.host,boundary));assert(guest.apply(*c,d.host,boundary));
+            assert(!guest.stage(*c,d.host,0) && !host.apply(*c,d.host,boundary));
+            if(stale)assert(!guest.stage(*stale,d.host,0));
+            stale=c;++boundary;
+            assert(host.attempt()==guest.attempt());
+            assert(host.descriptor().chapter==index/5 && guest.descriptor().mission==index%5);
+        };
+        for(unsigned index=0;index<50;++index) {
+            for(unsigned retry=0;retry<3;++retry) {
+                advance(Phase::briefing,Action::advance,index);
+                advance(Phase::intro,Action::advance,index);
+                advance(Phase::playing,Action::advance,index);
+                if(retry<2) {
+                    assert(!host.propose(Phase::loading,Action::retry,boundary,(index+1)/5,(index+1)%5,0));
+                    advance(Phase::loading,Action::retry,index);
+                }
+            }
+            advance(Phase::debrief,Action::advance,index);
+            if(index==49)advance(Phase::exited,Action::cancel,index);
+            else {
+                assert(!host.propose(Phase::loading,Action::advance,boundary,index/5,index%5,0));
+                if(index<48)assert(!host.propose(Phase::loading,Action::advance,boundary,(index+2)/5,(index+2)%5,0));
+                advance(Phase::loading,Action::advance,index+1);
+            }
+        }
+        assert(host.phase()==Phase::exited && guest.phase()==Phase::exited);
+        assert(host.attempt()==150);
+    }
 }
