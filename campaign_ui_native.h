@@ -1,4 +1,5 @@
 #pragma once
+extern "C" void tb_campaign_network_reset();
 extern "C" int tb_campaign_selector_event(void*);
 extern "C" int tb_campaign_join_selector(void*);
 extern "C" void tb_campaign_match_enter(void*);

@@ -43,6 +43,7 @@ static unsigned ready_calls=0,round_starts=0;
 std::optional<std::array<uint8_t,32>> tank_battles_campaign_identity(){return {};}
 namespace tb::campaign_native {
 rpcn::campaign::Session& session(){return runtime_session;}
+void close(){runtime_session.close();shared_paused=false;}
 bool paused(){return shared_paused;}
 rpcn::campaign::input::PauseState pause_state(){return {unsigned(shared_paused),shared_paused};}
 bool pause_request(bool,uint16_t,uint64_t,uint32_t,uint32_t){++requests;return true;}
@@ -62,6 +63,7 @@ std::optional<RoomMembership> active_room_membership(){return room;}
 bool send_campaign_pause_request(uint64_t,const CampaignPauseRequest&){++requests;return true;}
 std::vector<CampaignPauseRequest> take_campaign_pause_requests(uint64_t){return {};}
 void cancel_campaign_offer(){}
+std::optional<campaign::Descriptor> current_campaign_offer(){return {};}
 bool expect_campaign_invitation(const campaign::Descriptor&,std::string_view){return false;}
 }
 extern "C" {thread_local void (*g_trampoline_fn)(void*)=nullptr;}
@@ -187,7 +189,22 @@ int main(){
  assert(vm_read32(0x10030)==1 && !tb_campaign_briefing_gate(&ctx,0));
  advance(tb::rpcn::campaign::Phase::briefing,1);advance(tb::rpcn::campaign::Phase::intro,1);
  assert(tb_campaign_briefing_gate(&ctx,0));assert(!tb_campaign_briefing_gate(&ctx,1));
- runtime_session.close();assert(!tb_campaign_briefing_copy(&ctx,0));
+ // Quitting co-op must release the Campaign invitation filter for Battle.
+ stage=Stage::tanks;selected=d;owner_widget=level;roster_room=d.room;
+ published_selection=std::pair<uint16_t,uint16_t>{0,1};
+ pause_presenting=true;pause_menu_seen=true;pause_menu=menu_object;
+ tb::rpcn::BasicMessage invitation;assert(!attachment(invitation));
+ tb_campaign_network_reset();
+ assert(stage==Stage::idle && !selected && !owner_widget && !roster_room && !published_selection);
+ assert(!flow_view.session && !pause_presenting && !pause_menu_seen && !pause_menu);
+ assert(!runtime_session.descriptor().session && attachment(invitation) && !invitation.campaign);
+ tb_campaign_network_reset();assert(attachment(invitation));
+ assert(runtime_session.open(d,33,d.content,tb::rpcn::campaign::Phase::loading));stage=Stage::tanks;selected=d;
+ tb_campaign_network_reset();assert(!runtime_session.descriptor().session && stage==Stage::idle && attachment(invitation));
+ for(auto pending_stage:{Stage::content,Stage::creating,Stage::joining}) {
+  stage=pending_stage;selected=d;tb_campaign_network_reset();assert(stage==pending_stage && selected==d);
+ }
+ assert(!tb_campaign_briefing_copy(&ctx,0));
 }
 ''')
             exe=out/'selection'

@@ -4,13 +4,15 @@ from pathlib import Path
 INCLUDE='#include "ppu_recomp.h"\n'
 ADAPTER='#include "campaign_ui_native.h"\n'
 NAMES=('000C7984','000C6B1C','000B495C','000981F4','00812358','000D6C4C',
-       '000BC1C4','000BC1EC','0002E748','000AACD0','0009D704')
+       '000BC1C4','000BC1EC','0002E748','000AACD0','0009D704','001536A0')
 SIGNATURES={name:f'void func_{name}(ppu_context* ctx) {{\n    PPU_MM_SNAP\n' for name in NAMES}
 JOIN='        ctx->lr = 0x000B4C50; func_000C4F50(ctx); DRAIN_TRAMPOLINE(ctx);\n'
 START='        ctx->lr = 0x000C80C8; func_000D5F34(ctx); DRAIN_TRAMPOLINE(ctx);\n'
 
 
 def changes(name):
+    if name=='001536A0':
+        return [(SIGNATURES[name],SIGNATURES[name]+'    tb_campaign_network_reset();\n')]
     if name in ('000BC1C4','000BC1EC'):
         return [(SIGNATURES[name],SIGNATURES[name]+'    if (tb_campaign_pause_open(ctx)) return;\n')]
     if name=='0002E748':

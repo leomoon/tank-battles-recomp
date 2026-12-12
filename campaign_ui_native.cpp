@@ -297,6 +297,17 @@ bool consume_guest_confirm(ppu_context* ctx) {
     ctx->gpr[3]=1;return true;
 }
 }
+extern "C" void tb_campaign_network_reset() {
+    // Native teardown also runs while an invitation is being established.
+    // Only a bound gameplay session owns state that must be released here.
+    if(!tb::campaign_native::session().descriptor().session)return;
+    tb::campaign_native::close();cancel_campaign_offer();
+    stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;published_selection.reset();
+    invitation_cancelled.store(false,std::memory_order_release);
+    flow_view={};pause_presenting=false;pause_menu_seen=false;pause_menu=0;
+    pause_session=0;pause_request_sent={};pause_request_serial=~0u;pause_request_value=false;
+    trace("network-teardown-reset");
+}
 extern "C" int tb_campaign_selector_event(void* context) {
     auto* ctx=static_cast<ppu_context*>(context);
     if(ctx->gpr[5]==6 && ctx->gpr[3]==owner_widget &&
