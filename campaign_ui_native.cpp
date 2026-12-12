@@ -412,6 +412,7 @@ extern "C" void tb_campaign_match_enter(void* context) {
     std::array<uint32_t,16> generations;generations.fill(1);tb::campaign_native::generations(generations);
     const auto a=app();vm_write32(a+0x28,1);vm_write32(a+0x2c,descriptor.chapter);vm_write32(a+0x30,descriptor.mission);
     const auto scene=vm_read32(a+0x20);vm_write32(scene+0xfb8+0x520,2);
+    tb::campaign_native::capture_progress(scene);
     guest.gpr[3]=scene+0x152c;call(guest,0x00034edc);
 }
 extern "C" int tb_campaign_start_selection(void* context) {

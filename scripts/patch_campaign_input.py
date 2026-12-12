@@ -3,7 +3,7 @@ from pathlib import Path
 
 INCLUDE='#include "ppu_recomp.h"\n'
 ADAPTER='#include "campaign_native_input.h"\n'
-NAMES=('0016D6D0','0015A4F0','00173138','001731AC','0016C59C','00845368','00162028','00159934','000489A0','00049640','0008C4B0')
+NAMES=('0016D6D0','0015A4F0','00173138','001731AC','0016C59C','00845368','00162028','00159934','000489A0','00049640','0008C4B0','00013B38')
 SIGNATURES={n:f'void func_{n}(ppu_context* ctx) {{\n    PPU_MM_SNAP\n' for n in NAMES}
 ALLOC='        ctx->gpr[3] = (int64_t)(int32_t)(0x50);\n'
 FACTORY='loc_0015A734:\n'+ALLOC+'        ctx->lr = 0x0015A73C; func_00012E44(ctx); DRAIN_TRAMPOLINE(ctx);\n'
@@ -12,6 +12,8 @@ SIZE='        ctx->gpr[3] = (int64_t)(int32_t)(0x24);\n'
 
 
 def changes(name):
+    if name=='00013B38':
+        return [(SIGNATURES[name],SIGNATURES[name]+'    tb_campaign_native_save_snapshot(ctx);\n')]
     if name=='0008C4B0':
         return [(SIGNATURES[name],SIGNATURES[name]+'    tb_campaign_native_bind_turret(ctx);\n')]
     if name=='000489A0':

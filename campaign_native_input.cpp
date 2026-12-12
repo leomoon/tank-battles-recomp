@@ -30,6 +30,10 @@ struct Runtime {
     std::optional<wire::PauseState> pending_pause;
     bool local_ready=false,confirmed=false,retry=false;
     std::optional<tb::rpcn::campaign::ReadyReport> peer_ready;
+    uint32_t progress_scene=0;
+    // The native save has settings at 0..0x48, scores at 0x48..0x1d8,
+    // progress masks/statistics at 0x1d8..0x1f0, then magic/checksum.
+    std::array<uint8_t,0x1f0-0x48> progress{};
 } runtime;
 bool active(){return runtime.session.phase()!=tb::rpcn::campaign::Phase::exited;}
 bool range(uint64_t at,uint64_t size) {
@@ -99,15 +103,30 @@ void retire_batches(ppu_context& guest) {
     // expansion rejects its attempt. Keep the new scene's raw seed inputs.
     call(guest,0x00164274);guest.gpr[4]=9;guest.gpr[5]=uint32_t(-1);call(guest,0x0015b924);
 }
+void restore_progress() {
+    const auto scene=runtime.progress_scene;
+    // The application owns this persistent scene. Never write through a
+    // retired scene address after an application/profile replacement.
+    if(!scene || !range(0xaf1b38,4))return;
+    const auto app=vm_read32(0xaf1b38);
+    if(!range(app,0x24) || vm_read32(app+0x20)!=scene || !range(scene,0x1ff8))return;
+    for(unsigned i=0;i<runtime.progress.size();++i)vm_write8(scene+0x1e48+i,runtime.progress[i]);
+}
 }
 namespace tb::campaign_native {
 bool open(const rpcn::campaign::Descriptor& d,uint16_t local,const std::array<uint8_t,32>& content,uint8_t host_peer,uint8_t guest_peer,bool native_loading) {
     if(host_peer==0xff || guest_peer==0xff || host_peer==guest_peer || !runtime.session.open(d,local,content,native_loading?rpcn::campaign::Phase::loading:rpcn::campaign::Phase::selection))return false;
+    restore_progress();runtime.progress_scene=0;
     runtime.host_peer=host_peer;runtime.guest_peer=guest_peer;runtime.generations.fill(0);runtime.tick=0;runtime.delta=0;runtime.control.reset();runtime.pause={};runtime.pending_pause.reset();reset_gate();
     runtime.local_ready=false;runtime.confirmed=false;runtime.retry=false;runtime.peer_ready.reset();
     TB_CAMPAIGN_TRACE_BIND(d.session,runtime.session.attempt());return true;
 }
-void close(){TB_CAMPAIGN_TRACE_FLUSH(2);TB_CAMPAIGN_TRACE_BIND(0,0);runtime=Runtime{};}
+void close(){restore_progress();TB_CAMPAIGN_TRACE_FLUSH(2);TB_CAMPAIGN_TRACE_BIND(0,0);runtime=Runtime{};}
+void capture_progress(uint32_t scene) {
+    if(!active() || runtime.session.host() || runtime.progress_scene || !range(scene,0x1ff8))return;
+    for(unsigned i=0;i<runtime.progress.size();++i)runtime.progress[i]=vm_read8(scene+0x1e48+i);
+    runtime.progress_scene=scene;
+}
 rpcn::campaign::Session& session(){return runtime.session;}
 void generations(const std::array<uint32_t,16>& values) {
     if(values==runtime.generations)return;
@@ -205,6 +224,12 @@ bool flow_menu_apply(void* context,const Commit& c,uint16_t sender) {
     }
     tb_campaign_flow_apply(context,&c);return true;
 }
+}
+extern "C" void tb_campaign_native_save_snapshot(void* context) {
+    // Run before the title copies its save snapshot and computes its native
+    // checksum. Its asynchronous callback and redundant disk copies stay intact.
+    auto* ctx=static_cast<ppu_context*>(context);
+    if(runtime.progress_scene && ctx->gpr[4]==runtime.progress_scene+0x1e00)restore_progress();
 }
 extern "C" unsigned tb_campaign_native_slots(uint32_t message) {
     return range(message,16) && vm_read8(message+14)==wire::campaign_tag?wire::slots:wire::battle_slots;

@@ -49,6 +49,7 @@ std::optional<std::array<uint8_t,32>> tank_battles_campaign_identity(){return id
 namespace tb::campaign_native {
 rpcn::campaign::Session& session(){return runtime_session;}
 void close(){runtime_session.close();shared_paused=false;}
+void capture_progress(uint32_t){}
 bool paused(){return shared_paused;}
 rpcn::campaign::input::PauseState pause_state(){return {unsigned(shared_paused),shared_paused};}
 bool pause_request(bool,uint16_t,uint64_t,uint32_t,uint32_t){++requests;return true;}

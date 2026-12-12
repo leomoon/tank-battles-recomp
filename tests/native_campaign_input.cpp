@@ -75,6 +75,7 @@ void func_00012E44(ppu_context* c){ps3_indirect_call_to(c,0x00012e44);}
 // The native queue retirement routine holds its own manager mutex.
 void func_00013004(ppu_context*){}
 void func_00012FE0(ppu_context*){}
+void func_0093D7E4(ppu_context* c){c->gpr[3]=0;}
 int main() {
     for(const auto& value:constants)vm_write32(value[0],value[1]);
     vm_write32(wire::compact_vtable,0x60000);vm_write32(0x60000,0x0084535c);vm_write32(0x60004,0xae26e0);
@@ -376,6 +377,37 @@ int main() {
         const auto before_close=assigned_slots;tb_campaign_native_bind_turret(&ctx);
         assert(assigned_slots==before_close);
     }
+    constexpr uint32_t save_app=0xd0000,save_scene=0xe0000,save_state=0xf0000;
+    vm_write32(0xaf1b38,save_app);vm_write32(save_app+0x20,save_scene);
+    for(unsigned peer:{1u,2u}) {
+        assert(tb::campaign_native::open(d,peer,d.content,0,1,true));
+        for(unsigned i=0;i<0x1f8;++i)vm_write8(save_scene+0x1e00+i,uint8_t(i));
+        tb::campaign_native::capture_progress(save_scene);
+        // Keep changed Options, but isolate both score tables and progress.
+        vm_write8(save_scene+0x1e04,77);vm_write8(save_scene+0x1e48,91);vm_write8(save_scene+0x1fd8,92);
+        tb::campaign_native::capture_progress(save_scene); // Never recapture mutated progress.
+        ctx.gpr[4]=save_scene+0x1e00;const auto saved=ctx;
+        tb_campaign_native_save_snapshot(&ctx);
+        assert(ctx.gpr[4]==saved.gpr[4]);
+        assert(vm_read8(save_scene+0x1e04)==77);
+        assert(vm_read8(save_scene+0x1e48)==(peer==2?0x48:91));
+        assert(vm_read8(save_scene+0x1fd8)==(peer==2?0xd8:92));
+        ctx.gpr[3]=save_state;ctx.gpr[4]=save_scene+0x1e00;func_00013B38(&ctx);
+        uint32_t checksum=0x12343210;
+        for(unsigned i=0;i<500;++i)checksum+=vm_read8(save_state+8+i);
+        assert(vm_read32(save_state+0x1fc)==checksum);
+        assert(vm_read8(save_state+8+4)==77);
+        assert(vm_read8(save_state+8+0x48)==(peer==2?0x48:91));
+        vm_write8(save_scene+0x1f10,93);tb::campaign_native::close();
+        assert(vm_read8(save_scene+0x1f10)==(peer==2?0x10:93));
+        vm_write8(save_scene+0x1e48,94);tb_campaign_native_save_snapshot(&ctx);
+        assert(vm_read8(save_scene+0x1e48)==94);
+    }
+    assert(tb::campaign_native::open(d,2,d.content,0,1,true));
+    tb::campaign_native::capture_progress(save_scene);
+    vm_write8(save_scene+0x1e48,95);vm_write32(save_app+0x20,save_scene+0x3000);
+    ctx.gpr[4]=save_scene+0x1e00;tb_campaign_native_save_snapshot(&ctx);
+    tb::campaign_native::close();assert(vm_read8(save_scene+0x1e48)==95);
     ctx.gpr[3]=packet;ctx.gpr[4]=20;func_00173138(&ctx);
     assert(tb_campaign_native_slots(packet)==4 && tb_campaign_native_payload(packet)==36);
     ctx.gpr[3]=packet;func_0015AABC(&ctx);
