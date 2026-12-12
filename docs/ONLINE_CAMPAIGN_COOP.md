@@ -310,3 +310,12 @@ Isolation occurs before the title computes its checksum and starts the asynchron
 
 
 The lifecycle contract regression now walks all 50 mission indices in both host assignments, including two retries per mission (150 attempts), rejection of unchanged/skipped progression, stale and duplicate commits, chapter rollover and final exit. The builder CI runs this game-free contract and the compact-input/pause contract alongside the trace tests. Local execution passes; remote CI has not been run. These contracts establish state-machine behavior and do not replace live mission, native content or packaged-platform coverage.
+
+
+Live save isolation subsequently passed two natural Chapter 1 victories on the isolation build: B's progress region retained SHA-256 `361a4902e58a2f54d051509b1360eaf207a96aaf6b76e81a0e633982492d8cb1`, while A's progress changed. Both 1008-byte USR-DATA files contain identical redundant 504-byte records and valid native checksums. Whole-file hashes changed, so the acceptance is progress isolation, not byte-for-byte settings identity. Native in-memory guest progress also matches its baseline after those saves. Exit/reload and cross-mode checks remain pending.
+
+### Static mission and briefing inventory
+
+`scripts/audit_campaign_content.py` reads a locally decrypted asset ZIP without extracting assets. It inventories the native 10-by-5 mission descriptor table, actor types and template references, custom briefing paths and chapter/common-frame fallback availability. Synthetic regressions cover custom-asset preservation, missing briefing rejection, turret capacity, path case aliases and explicitly unresolved template references. The report labels all gameplay and dynamic spawning unverified.
+
+The local content contains 40 missing per-mission prologue paths, with all ten chapter prologues and the common frame available. The largest static enemy roster is 12 in Chapter 8 Mission 2, Chapter 9 Mission 4 and Chapter 10 Mission 5, fitting controller slots 4–15. Across the 50 definitions, actor types include Block, Tank, Dummy, Powerup, Turret, Mine and Zone. The audit retains unresolved template `l` in Chapter 7 Missions 1 and 3 and a trailing-space Block template reference in Chapter 9 Mission 1. These content references are not changed or assumed to cause a gameplay defect; native/runtime handling still needs inspection. Licensed inventory output stays private under `analysis/`.

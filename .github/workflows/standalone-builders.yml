@@ -52,6 +52,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_patch_campaign_*.py'
           python3 -m unittest discover -s scripts -p 'test_campaign_trace_*.py'
           python3 -m unittest discover -s scripts -p 'test_campaign_selection_widgets.py'
+          python3 -m unittest discover -s scripts -p 'test_campaign_content.py'
           c++ -std=c++20 -I. tests/campaign_trace_ring.cpp -o /tmp/campaign-trace-ring
           /tmp/campaign-trace-ring
           c++ -std=c++20 -I. tests/rpcn/campaign_session.cpp rpcn/campaign_session.cpp -o /tmp/campaign-session
