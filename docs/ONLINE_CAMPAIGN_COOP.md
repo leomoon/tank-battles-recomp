@@ -286,3 +286,10 @@ The observer also records post-application controller state at the native `00049
 
 
 The native base-update context hook now binds existing object identities without allocating or emitting unchanged scenery. This showed shared animation RNG consumers on `Block` (native vtable `00A763D0`), so the position of a draw after a Tank input event must not be interpreted as Tank ownership. Changed Block animation state is retained in a separate bounded cache. Direct base-update delta observations test the timestep at that native entry; the current replay has not shown a difference from the enclosing pass. The report attaches recorded RNG draw counts and the first differing wrapper caller to a shared-RNG failure, while leaving missing consumers explicitly unknown. The Mission 5 failure remains unresolved; these are diagnostic corrections and narrower evidence, not a gameplay fix.
+
+
+### Retiring compact batches across retry
+
+A delayed-client retry capture showed the guest rejecting old-attempt batches during expansion after the native scheduler had already consumed their frame slots. In attempt 3, the host admitted frames 0–62 in order, while the guest admitted 0–2, consumed stale batches for 3–50, then resumed admission at 51. The host had created human tanks at frames 10 and 41; the guest first created human 0 at frame 59 and lacked human 1 at the first compared combat boundary. Shared RNG and clocks still matched at that point. This is a separate evidenced lifecycle defect from the unresolved later Mission 5 RNG split.
+
+Loading admission now retires type-9 batches through the native message manager before round-start resets its scheduler. Retry retains the reconstructed scene's raw and execution seed inputs. The lifted native queue-retirement fixture verifies that compact batches are marked processed while raw inputs, execution commands and unrelated lifecycle messages survive. The host/guest retry fixture verifies one retirement per admitted attempt. The executable builds and 40 focused Python regressions pass; delayed-client live acceptance remains in progress.

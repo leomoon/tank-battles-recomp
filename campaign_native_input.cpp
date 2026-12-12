@@ -93,6 +93,12 @@ void retire_inputs(ppu_context& guest) {
     }
     runtime.retire_inputs=0;
 }
+void retire_batches(ppu_context& guest) {
+    // Round-start resets the scheduler, but not the message manager's queue.
+    // An old compact batch can otherwise consume a new round's frame before
+    // expansion rejects its attempt. Keep the new scene's raw seed inputs.
+    call(guest,0x00164274);guest.gpr[4]=9;guest.gpr[5]=uint32_t(-1);call(guest,0x0015b924);
+}
 }
 namespace tb::campaign_native {
 bool open(const rpcn::campaign::Descriptor& d,uint16_t local,const std::array<uint8_t,32>& content,uint8_t host_peer,uint8_t guest_peer,bool native_loading) {
@@ -192,6 +198,7 @@ bool flow_menu_apply(void* context,const Commit& c,uint16_t sender) {
     s=next;runtime.control.reset();runtime.local_ready=false;runtime.confirmed=false;runtime.retry=false;runtime.peer_ready.reset();
     if(c.to==Phase::loading) {
         auto guest=*static_cast<ppu_context*>(context);
+        retire_batches(guest);
         if(c.action!=Action::retry) {runtime.retire_inputs=0xffff;retire_inputs(guest);runtime.controllers.fill(0);}
         runtime.generations.fill(s.attempt());runtime.pause={};runtime.pending_pause.reset();reset_gate();
         TB_CAMPAIGN_TRACE_BIND(d.session,s.attempt());
@@ -364,6 +371,7 @@ extern "C" int tb_campaign_native_expand(void* context) {
         runtime.control.reset();
         runtime.local_ready=false;runtime.confirmed=false;runtime.retry=false;runtime.peer_ready.reset();
         if(m->transition->to==tb::rpcn::campaign::Phase::loading) {
+            retire_batches(guest);
             runtime.retire_inputs=0xffff;
             runtime.controllers.fill(0);runtime.generations.fill(runtime.session.attempt());
             runtime.pause={};runtime.pending_pause.reset();retire_inputs(guest);

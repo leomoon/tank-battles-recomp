@@ -69,6 +69,9 @@ void func_001AF47C(ppu_context* c){c->gpr[3]=0;}
 void func_007A1C54(ppu_context* c){for(unsigned i=0;i<c->gpr[5];++i)vm_write8(c->gpr[3]+i,c->gpr[4]);}
 void func_00795984(ppu_context* c){std::memmove(memory.data()+c->gpr[3],memory.data()+c->gpr[4],c->gpr[5]);}
 void func_00012E44(ppu_context* c){ps3_indirect_call_to(c,0x00012e44);}
+// The native queue retirement routine holds its own manager mutex.
+void func_00013004(ppu_context*){}
+void func_00012FE0(ppu_context*){}
 int main() {
     for(const auto& value:constants)vm_write32(value[0],value[1]);
     vm_write32(wire::compact_vtable,0x60000);vm_write32(0x60000,0x0084535c);vm_write32(0x60004,0xae26e0);
@@ -76,6 +79,19 @@ int main() {
     vm_write32(wire::compact_vtable+20,0x60020);vm_write32(0x60020,0x00159934);vm_write32(0x60024,0xae26e0);
     vm_write32(0xa78ac8+8,0x60030);vm_write32(0x60030,0x00feed04);vm_write32(0x60034,0xae26e0);
     ppu_context ctx{};ctx.gpr[1]=0x100000;ctx.gpr[2]=0xae26e0;
+    // Execute the lifted retirement code against queued old compact batches
+    // alongside new-scene raw/exec seeds and unrelated lifecycle messages.
+    constexpr uint32_t manager=0x90000,head=0x91000;
+    vm_write32(manager+0xcc,head);vm_write32(head,head+16);
+    for(unsigned i=0;i<4;++i) {
+        const auto node=head+16*(i+1),message=0x92000+0x100*i;
+        vm_write32(node,i==3?head:node+16);vm_write32(node+8,message);
+        vm_write8(message+12,std::array<unsigned,4>{9,3,4,8}[i]);
+        vm_write8(message+13,i);
+    }
+    ctx.gpr[3]=manager;ctx.gpr[4]=9;ctx.gpr[5]=UINT32_MAX;func_0015B924(&ctx);
+    assert(vm_read8(0x92000+0x24)==1);
+    for(unsigned i=1;i<4;++i)assert(vm_read8(0x92000+0x100*i+0x24)==0);
     constexpr uint32_t packet=0x30000,input=0x20000,decoded=0x21000;
     vm_write32(packet-4,0xcafe1234);vm_write32(packet+wire::allocation,0x1234cafe);
     ctx.gpr[3]=packet;ctx.gpr[4]=10;func_00173138(&ctx);
@@ -291,7 +307,8 @@ int main() {
         }
         const auto retired_before_commit=retired_inputs.size();
         assert(tb::campaign_native::flow_menu_apply(&ctx,retry_commit,1));
-        assert(retired_inputs.size()==retired_before_commit); // Preserve the reconstructed scene's seed input.
+        assert(retired_inputs.size()==retired_before_commit+1);
+        assert(retired_inputs.back()==std::make_pair(9u,UINT32_MAX)); // Retire old batches, preserve new raw seed inputs.
         assert(s.phase()==Phase::loading && s.attempt()==2 && s.descriptor().mission==0);
         assert(!tb::campaign_native::flow_menu_apply(&ctx,retry_commit,1));
         if(local==1) {
