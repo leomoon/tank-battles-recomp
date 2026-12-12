@@ -28,6 +28,7 @@ uint64_t constructions=0,requested_construction=0;
 uint32_t owner_widget=0;
 std::atomic<bool> invitation_cancelled{false};
 uint64_t roster_room=0;
+std::vector<uint16_t> roster_members;
 std::optional<std::pair<uint16_t,uint16_t>> published_selection;
 bool pause_presenting=false,pause_menu_seen=false;
 uint32_t pause_menu=0;
@@ -251,8 +252,8 @@ bool accept(const campaign::Descriptor& descriptor,std::string_view sender) {
         cancel_campaign_offer();stage=Stage::idle;selected.reset();
     }
     const auto identity=tank_battles_campaign_identity();
-    if(stage!=Stage::idle || !identity || descriptor.content!=*identity || !expect_campaign_invitation(descriptor,sender))return false;
-    selected=descriptor;stage=Stage::joining;deadline=Clock::now()+std::chrono::seconds(15);return true;
+    if(stage!=Stage::idle || !identity || descriptor.content!=*identity || !expect_campaign_invitation(descriptor,sender)) {trace("invitation-rejected");return false;}
+    selected=descriptor;stage=Stage::joining;deadline=Clock::now()+std::chrono::seconds(15);trace("invitation-accepted");return true;
 }
 struct Register {
     Register(){campaign_shortcut(shortcut);campaign_attachment(attachment);campaign::invitation_validator(accept);
@@ -270,15 +271,20 @@ void cancel(ppu_context& guest) {
     call(guest,0x001694c8);guest.gpr[4]=0;call(guest,0x00169284);
     cancel_campaign_offer();call(guest,0x00154508);call(guest,0x001536a0);
     invitation_cancelled.store(false,std::memory_order_release);
-    stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;published_selection.reset();
+    stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;roster_members.clear();published_selection.reset();
     flow_view={};pause_presenting=false;pause_menu_seen=false;pause_menu=0;
     pause_session=0;pause_request_sent={};pause_request_serial=~0u;pause_request_value=false;
 }
 void bind_native_roster(ppu_context& guest) {
     if(stage!=Stage::hosting && stage!=Stage::guest_selection)return;
     const auto room=active_room_membership();
-    if(!selected || !room || room->room==roster_room || !room->campaign ||
-       room->campaign->session!=selected->session || room->members.size()!=2)return;
+    if(!selected || !room || !room->campaign || room->campaign->session!=selected->session)return;
+    // A reinvited peer receives a new member ID in the same room. Its native
+    // join waits for configuration, even when the selected map is unchanged.
+    if(room->members!=roster_members) {
+        roster_members=room->members;roster_room=0;published_selection.reset();
+    }
+    if(room->room==roster_room || room->members.size()!=2)return;
     call(guest,0x00154508);const auto engine=uint32_t(guest.gpr[3]);
     if(!guest_range(engine,0xa0))return;
     call(guest,0x001af47c);
@@ -304,7 +310,7 @@ extern "C" void tb_campaign_network_reset() {
     // Only a bound gameplay session owns state that must be released here.
     if(!tb::campaign_native::session().descriptor().session)return;
     tb::campaign_native::close();cancel_campaign_offer();
-    stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;published_selection.reset();
+    stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;roster_members.clear();published_selection.reset();
     invitation_cancelled.store(false,std::memory_order_release);
     flow_view={};pause_presenting=false;pause_menu_seen=false;pause_menu=0;
     pause_session=0;pause_request_sent={};pause_request_serial=~0u;pause_request_value=false;
@@ -385,10 +391,12 @@ extern "C" int tb_campaign_join_selector(void* context) {
     const auto room=active_room_membership();
     if(!room || !room->campaign || *room->campaign!=*selected || room->room!=selected->room || room->owner!=selected->host)return 0;
     const auto a=app();if(!a)return 0;
+    auto* ctx=static_cast<ppu_context*>(context);
+    auto guest=*ctx;call(guest,0x001694c8);guest.gpr[4]=1;call(guest,0x00169284);
     vm_write32(a+0x28,1);vm_write32(a+0x2c,selected->chapter);vm_write32(a+0x30,selected->mission);
     const auto scene=vm_read32(a+0x20);if(!guest_range(scene,0x2000))return 0;
     vm_write32(scene+0xfb8+0x520,2);
-    auto* ctx=static_cast<ppu_context*>(context);call(*ctx,0x000c6b1c);
+    call(*ctx,0x000c6b1c);
     stage=Stage::guest_selection;trace("joined-campaign-selector");return 1;
 }
 extern "C" void tb_campaign_match_enter(void* context) {

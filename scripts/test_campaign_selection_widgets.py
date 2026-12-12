@@ -39,7 +39,7 @@ static unsigned requests=0,restores=0,constructs=0;
 static uint32_t menu_object=0x180000;
 static std::map<uint32_t,std::string> strings;
 static unsigned ready_calls=0,round_starts=0;
-static unsigned network_resets=0;
+static unsigned network_resets=0,roster_bindings=0;
 void tb_show_network_toast(const char*,const char*){}
 
 static std::optional<std::array<uint8_t,32>> identity;
@@ -87,9 +87,13 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx,uint32_t function) {
  else if(function==0x1434b8){vm_write32(widget+0xc,ctx->gpr[4]);vm_write8(widget+0x10,!ctx->gpr[4]);}
  else if(function==0xad8a4)++round_starts;
  else if(function==0x1694c8)ctx->gpr[3]=0x170000;
- else if(function==0x169284){assert(ctx->gpr[4]==0);}
+ else if(function==0x169284){assert(ctx->gpr[4]<=1);vm_write8(ctx->gpr[3]+8,ctx->gpr[4]);}
  else if(function==0x154508)ctx->gpr[3]=0x171000;
+ else if(function==0x1af47c)ctx->gpr[3]=room->local;
+ else if(function==0x154150){assert(ctx->gpr[4]==2);}
+ else if(function==0x156924){++roster_bindings;ctx->gpr[3]=1;}
  else if(function==0x1536a0)++network_resets;
+ else if(function==0xc6b1c)ctx->gpr[3]=0x182000;
  else if(function==0x1f2e4)ctx->gpr[3]=0x14000;
  else if(function==0x33ab0)ctx->gpr[3]=0x15000;
  else if(function==0x2e748){tb_campaign_pause_hold(ctx);vm_write8(widget+0x20,ctx->gpr[4]);++restores;}
@@ -224,6 +228,13 @@ int main(){
   assert(!flow_view.session && !pause_menu && !invitation_cancelled && attachment(invitation));
  }
  assert(network_resets==6);
+ stage=Stage::hosting;selected=d;roster_room=42;roster_members={16,33};published_selection=std::pair<uint16_t,uint16_t>{0,0};
+ room=tb::rpcn::RoomMembership{42,16,16,{16,33},d};
+ bind_native_roster(ctx);assert(roster_bindings==0 && published_selection);
+ room->members={16};bind_native_roster(ctx);assert(!published_selection && !roster_room);
+ published_selection=std::pair<uint16_t,uint16_t>{0,0};room->members={16,34};bind_native_roster(ctx);
+ assert(roster_bindings==1 && roster_room==42 && !published_selection);
+ bind_native_roster(ctx);assert(roster_bindings==1);cancel(ctx);room.reset();
  identity=d.content;auto incompatible=d;incompatible.content[0]^=1;
  assert(!accept(incompatible,"Host") && join_requests==0 && stage==Stage::idle);
  assert(!accept(d,"Host") && join_requests==1 && stage==Stage::idle);
@@ -231,6 +242,11 @@ int main(){
  auto count=join_requests;assert(!accept(d,"Host") && join_requests==count);
  deadline=Clock::now()-std::chrono::seconds(1);
  assert(accept(d,"Host") && join_requests==count+1 && stage==Stage::joining);
+ room=tb::rpcn::RoomMembership{42,16,33,{16,33},d};
+ assert(tb_campaign_join_selector(&ctx));
+ assert(stage==Stage::guest_selection && vm_read8(0x170008)==1);
+ assert(vm_read32(0x10028)==1 && vm_read32(vm_read32(0x10020)+0xfb8+0x520)==2);
+ assert(!tb_campaign_join_selector(&ctx));
  cancel(ctx);assert(stage==Stage::idle && attachment(invitation));
 }
 ''')

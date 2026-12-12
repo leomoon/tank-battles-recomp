@@ -56,7 +56,9 @@ def changes(name):
         return [(SIGNATURES[name],SIGNATURES[name]+'    if (tb_campaign_selector_event(ctx)) return;\n'),
                 (START,'        ctx->lr = 0x000C80C8;\n        if (!tb_campaign_start_selection(ctx)) { ctx->gpr[0] = 0; goto loc_000C7AD0; }\n        DRAIN_TRAMPOLINE(ctx);\n')]
     if name=='000B495C':
-        return [(JOIN,'        ctx->lr = 0x000B4C50;\n        if (!tb_campaign_join_selector(ctx)) func_000C4F50(ctx);\n        DRAIN_TRAMPOLINE(ctx);\n')]
+        local='        ctx->lr = 0x000B4ADC; func_000C6B1C(ctx); DRAIN_TRAMPOLINE(ctx);\n'
+        return [(JOIN,'        ctx->lr = 0x000B4C50;\n        if (!tb_campaign_join_selector(ctx)) func_000C4F50(ctx);\n        DRAIN_TRAMPOLINE(ctx);\n'),
+                (local,'        ctx->lr = 0x000B4ADC;\n        if (!tb_campaign_join_selector(ctx)) func_000C6B1C(ctx);\n        DRAIN_TRAMPOLINE(ctx);\n')]
     hook='tb_campaign_match_enter(ctx);'
     return [(SIGNATURES[name],SIGNATURES[name]+'    '+hook+'\n')]
 
