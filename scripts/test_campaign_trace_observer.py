@@ -36,9 +36,12 @@ int main(){
  put(0xaf1b38,0x10000);put(0x10028,1);
  put(0x20030,1);put(0x30020,77);memory[0x30048]=7;
  put(0x20004,0x3f800000);put(0x3002c,0xbf800000);
+ put(0x20074,0x70000);put(0x70004,0x3f000000);put(0x20040,0xbe800000);
  put(0x5002c,88);memory[0x5000e]=0x21;put(0x500ac,0x12345678);
  put(0x50088,0x11112222);put(0x5008c,0x33334444);
  put(0x60920,4);put(0x601ac,0x3f800000);
+ put(0x60000,0xa77340);put(0x60338,3);put(0x60330,0x90000);put(0x90018,0x3f000000);
+ put(0x80004,0x80100);put(0x80114,0x7a9e4);
  const auto original=memory;
  ppu_context ctx;ctx.fpr[1]=0.125;
  tb_campaign_trace(&ctx,12,0);
@@ -51,11 +54,13 @@ int main(){
  tb_campaign_trace(&ctx,7,0x60000);
  ctx.lr=0x4ce04;ctx.gpr[6]=1;ctx.fpr[1]=0.25;ctx.fpr[2]=0.75;
  tb_campaign_trace(&ctx,22,0);
- ctx.lr=0x34950;ctx.gpr[4]=1;tb_campaign_trace(&ctx,23,0);
+ ctx.lr=0x34950;ctx.gpr[4]=1;ctx.gpr[1]=0x80000;tb_campaign_trace(&ctx,23,0);
  ctx.gpr[30]=0x30000;ctx.gpr[29]=0x3002c;tb_campaign_trace(&ctx,6,0x20000);
+ tb_campaign_trace(&ctx,5,0x20000);tb_campaign_trace(&ctx,24,0x20000);
  tb_campaign_trace(&ctx,14,0x40000);tb_campaign_trace(&ctx,15,0x40000);
  tb_campaign_trace(&ctx,16,0x40000);tb_campaign_trace(&ctx,18,0x40000);
  tb_campaign_trace(&ctx,14,0x40000);
+ tb_campaign_trace(&ctx,14,0x60000);tb_campaign_trace(&ctx,23,0);tb_campaign_trace(&ctx,15,0x60000);
  ctx.fpr[1]=0.125;tb_campaign_trace(&ctx,1,0);ctx.fpr[1]=9;tb_campaign_trace(&ctx,2,0);
  tb_campaign_trace_flush(1);tb_campaign_trace(&ctx,99,0);
  return original==memory?0:1;
@@ -93,6 +98,10 @@ int main(){
             self.assertEqual(admitted['words'][14],0xbf800000)
             self.assertEqual(admitted['words'][24],0x3f800000)
             self.assertEqual(rows[0]['execution_layout'],2)
+            generated=next(row for row in rows[1:] if row['kind']==5)
+            self.assertEqual((generated['words'][14],generated['words'][24]),(0x3f000000,0xbe800000))
+            applied=next(row for row in rows[1:] if row['kind']==24)
+            self.assertEqual((applied['slot'],applied['words'][14]),(1,0x3f800000))
             batch=next(row for row in reversed(rows[1:]) if row['kind']==4)
             self.assertEqual(batch['words'][36:38],[0x11112222,0x33334444])
             request=next(row for row in rows[1:] if row['kind']==22)
@@ -100,7 +109,13 @@ int main(){
             self.assertEqual(request['slot'],1)
             integer=next(row for row in rows[1:] if row['kind']==23)
             self.assertEqual((integer['caller'],integer['slot']),(0x34950,1))
-            births=[row for row in rows[1:] if row['kind']==17]
+            self.assertEqual(integer['words'][14],0x7a9e4)
+            animation=next(row for row in rows[1:] if row['kind']==25)
+            self.assertEqual((animation['words'][14],animation['words'][21]),(3,0x3f000000))
+            scoped=next(row for row in reversed(rows[1:]) if row['kind']==23)
+            self.assertEqual(scoped['words'][19],0xa77340)
+            self.assertEqual(scoped['words'][18],animation['slot'])
+            births=[row for row in rows[1:] if row['kind']==17 and row['words'][14]==0]
             self.assertEqual(len(births),2)
             self.assertEqual([row['generation'] for row in births],[1,2])
             self.assertNotEqual(births[0]['slot'],births[1]['slot'])

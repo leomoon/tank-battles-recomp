@@ -15,6 +15,8 @@
 
 namespace {
 using tb::campaign_trace::Event;
+struct CurrentObject {uint32_t address=0,id=0,table=0;};
+thread_local CurrentObject current_object;
 // Local observation identity is deliberately not negotiated identity.
 struct Observer {
     tb::campaign_trace::Ring<32768> ring;
@@ -113,6 +115,7 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
     if(o.frozen && kind!=12)return;
     if(kind==12)o.frozen=false;
     if(kind==12){o.requested.store(true);if(!o.session)++o.attempt;o.tick=0;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.result_seen={};o.frame=o.network_frame=0xffffffffu;}
+    if(kind==1 || kind==2 || kind==12)current_object={};
     if(kind==1)++o.tick;
     Event e;e.kind=kind;e.tick=o.tick;e.session=o.session;e.attempt=o.attempt;e.chapter=word(app+0x2c);e.mission=word(app+0x30);e.caller=uint32_t(ctx->lr);e.frame=o.frame;e.network_frame=o.network_frame;
     float dt=float(ctx->fpr[1]);std::memcpy(&e.words[0],&dt,4);
@@ -140,9 +143,13 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
             // batch to the preceding already completed pass.
             e.tick=o.tick+1;
         }
-    } else if(kind==5 || kind==6) {
-        e.slot=word(object+0x30);copy(e,14,object+(kind==5?0x40:4),8);
+    } else if(kind==5 || kind==6 || kind==24) {
+        e.slot=word(object+0x30);copy(e,14,object+4,8);
         e.words[22]=valid(object+0x70,1)?vm_read8(object+0x70):0;
+        if(kind==5) {
+            copy(e,24,object+0x40,8);
+            copy(e,14,word(object+0x74)+4,8);
+        }
         if(kind==6) {
             // 007A1D28 is memcmp, not a copy. At this boundary r29 points to
             // the incoming execution payload and controller +4 is still the
@@ -180,6 +187,15 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         // Integer RNG wrapper uses r4 for its domain. Record its caller before
         // the four concrete draws overwrite LR, as with the float wrapper.
         e.slot=uint32_t(ctx->gpr[4]);
+        e.words[18]=current_object.id;e.words[19]=current_object.table;
+        // PPC callers save LR at their incoming SP + 16. Follow the bounded
+        // guest backchain to identify the consumer above a shared helper.
+        auto stack=uint32_t(ctx->gpr[1]);
+        for(unsigned i=0;i<3 && valid(stack,8);++i) {
+            const auto previous=word(stack+4);
+            if(previous<=stack || !valid(previous,24))break;
+            e.words[14+i]=word(previous+20);stack=previous;
+        }
     } else if(kind==13) {
         // The concrete native draw updates the 64-bit LCG at +0x28. Domain
         // identity is established from the two native registry entries.
@@ -188,6 +204,7 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         if(e.slot<2)++o.draws[e.slot];
         copy(e,14,object+4,2);copy(e,16,object+0x28,2);
     } else if(kind>=14 && kind<=18) {
+        if(kind==14 || kind==15)current_object={};
         if(!valid(object,0x1b0))return;
         const auto handle=o.objects.observe(object);
         if(!handle.id){++o.dropped;return;}
@@ -195,6 +212,24 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         // Static guest vtable address is a class marker from the same content,
         // not an allocation address. Only verified base scalar fields follow.
         e.words[14]=word(object);copy(e,15,object+0x130,3);e.words[18]=word(object+0x1ac);
+        if(kind==14) {
+            current_object={object,handle.id,e.words[14]};
+            if(e.words[14]==0xa77340 && valid(object,0x4b8)) {
+                // Diagnostic animation inputs, not a claim that render state
+                // is shared gameplay state. Never serialize local pointers.
+                auto animation=e;animation.kind=25;
+                animation.words[14]=word(object+0x338);
+                animation.words[15]=word(object+0x39c);
+                animation.words[16]=word(object+0x3a0);
+                animation.words[17]=word(object+0x4b0);
+                animation.words[18]=word(object+0x4b4);
+                animation.words[19]=word(object+0x264);
+                const auto active=word(object+0x330);
+                animation.words[20]=word(active+0x14);
+                animation.words[21]=word(active+0x18);
+                o.ring.push(animation);
+            }
+        }
         if(handle.born) {auto birth=e;birth.kind=17;o.ring.push(birth);}
         auto& cached=o.object_states[handle.id%o.object_states.size()];
         std::array<uint32_t,5> values{};std::copy_n(e.words.begin()+14,5,values.begin());

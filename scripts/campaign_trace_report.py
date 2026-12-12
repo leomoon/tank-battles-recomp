@@ -5,7 +5,7 @@ from pathlib import Path
 
 SUBSYSTEMS=((0,1,'delta'),(1,2,'phase'),(2,10,'mission'),(10,14,'rng'),(32,38,'rng'))
 KINDS={4:'admitted_batch',6:'admitted_input',7:'tank',8:'tank_destruction',9:'tank_damage',13:'rng_draw',
-       14:'object_before',15:'object_after',16:'projectile_hit',17:'object_birth',18:'object_retirement',19:'mission_results'}
+       14:'object_before',15:'object_after',16:'projectile_hit',17:'object_birth',18:'object_retirement',19:'mission_results',24:'applied_controller_input'}
 
 
 def difference(left,right):

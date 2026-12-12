@@ -22,6 +22,7 @@ ANCHORS={
    '        TB_CAMPAIGN_TRACE(ctx, 1, ctx->gpr[3]);\n',
    '        TB_CAMPAIGN_TRACE(ctx, 2, ctx->gpr[3]);\n')],
  '00048F30':[
+  ('loc_000491C4:\n', '', '        TB_CAMPAIGN_TRACE(ctx, 24, ctx->gpr[31]);\n'),
   ('        ctx->lr = 0x00049018; func_007A1D28(ctx); DRAIN_TRAMPOLINE(ctx);\n','',
    '        TB_CAMPAIGN_TRACE(ctx, 5, ctx->gpr[31]);\n'),
   ('        ctx->lr = 0x00049150; func_007A1D28(ctx); DRAIN_TRAMPOLINE(ctx);\n','',
