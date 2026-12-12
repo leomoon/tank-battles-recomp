@@ -179,9 +179,11 @@ bool flow_menu_apply(void* context,const Commit& c,uint16_t sender) {
     auto& s=runtime.session;const auto& d=s.descriptor();
     // Results suspend the native gameplay producer. Admit their reliable
     // control records only on the title thread, after the local panel is ready.
+    // Loading readiness may also use this path, but briefing release starts
+    // the native intro clock and must always consume an ordered compact frame.
     if(!active() || !runtime.local_ready || sender!=d.host ||
        !((c.action==Action::retry && runtime.retry && c.to==Phase::loading && (c.from==Phase::playing || c.from==Phase::debrief)) ||
-         (s.attempt()>1 && ((c.from==Phase::loading && c.to==Phase::briefing) || (c.from==Phase::briefing && c.to==Phase::intro))) ||
+         (s.attempt()>1 && c.from==Phase::loading && c.to==Phase::briefing) ||
          (c.from==Phase::playing && c.to==Phase::debrief) ||
          (c.action!=Action::retry && c.from==Phase::debrief && (c.to==Phase::loading || c.to==Phase::exited))))return false;
     auto next=s;
@@ -262,7 +264,7 @@ extern "C" void tb_campaign_native_finalize(uint32_t message) {
     m.tick=vm_read32(message+0x2c);m.delta=vm_read32(message+8);m.generations=runtime.generations;
     const auto& pending=runtime.session.pending();
     const bool menu=pending && (pending->from==tb::rpcn::campaign::Phase::playing || pending->from==tb::rpcn::campaign::Phase::debrief ||
-        (runtime.session.attempt()>1 && (pending->from==tb::rpcn::campaign::Phase::loading || pending->from==tb::rpcn::campaign::Phase::briefing)));
+        (runtime.session.attempt()>1 && pending->from==tb::rpcn::campaign::Phase::loading));
     if(!runtime.control && runtime.session.can_commit() && !menu)runtime.control=runtime.session.bind_boundary(m.tick);
     m.transition=runtime.control;
     m.pause=runtime.pending_pause.value_or(runtime.pause);

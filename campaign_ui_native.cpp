@@ -591,7 +591,7 @@ extern "C" void tb_campaign_flow_poll(void* context) {
     tb::campaign_native::flow_prepare();
     if(session.host() && session.pending() &&
        (session.pending()->from==campaign::Phase::playing || session.pending()->from==campaign::Phase::debrief ||
-        (session.attempt()>1 && (session.pending()->from==campaign::Phase::loading || session.pending()->from==campaign::Phase::briefing)))) {
+        (session.attempt()>1 && session.pending()->from==campaign::Phase::loading))) {
         const auto decision=*session.pending();
         if(send_campaign_control(d.room,decision))tb::campaign_native::flow_menu_apply(context,decision,d.host);
     }

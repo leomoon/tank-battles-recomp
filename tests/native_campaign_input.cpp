@@ -266,7 +266,7 @@ int main() {
     // debrief. Both peers must acknowledge that rebuild before a new attempt.
     tb::rpcn::campaign::Commit retry_commit;
     std::vector<tb::rpcn::campaign::Commit> retry_controls;
-    std::vector<uint8_t> retry_play_frame;
+    std::vector<uint8_t> retry_play_frame, retry_intro_frame;
     for(const auto local:{1u,2u}) {
         assert(tb::campaign_native::open(d,local,d.content,0,1,true));tb::campaign_native::generations(generations);
         for(const auto& bytes:lifecycle_frames) {
@@ -299,16 +299,32 @@ int main() {
                 tb::campaign_native::flow_ready(next==Phase::intro);const auto peer=tb::campaign_native::flow_report();
                 assert(!peer.retry);assert(tb::campaign_native::flow_peer(peer,2));tb::campaign_native::flow_prepare();
                 assert(s.pending());retry_controls.push_back(*s.pending());
-                assert(tb::campaign_native::flow_menu_apply(&ctx,retry_controls.back(),1));assert(s.phase()==next);
+                if(next==Phase::briefing) {
+                    assert(tb::campaign_native::flow_menu_apply(&ctx,retry_controls.back(),1));
+                } else {
+                    // Intro may never start on reliable-message arrival. It
+                    // must be consumed at the same compact frame by both peers.
+                    assert(!tb::campaign_native::flow_menu_apply(&ctx,retry_controls.back(),1));
+                    ctx.gpr[3]=packet;ctx.gpr[4]=10;func_00173138(&ctx);tb_campaign_native_finalize(packet);
+                    retry_intro_frame.assign(memory.begin()+packet,memory.begin()+packet+wire::allocation);
+                    ctx.gpr[4]=packet;assert(tb_campaign_native_expand(&ctx));
+                }
+                assert(s.phase()==next);
             }
         } else for(const auto& control:retry_controls) {
-            tb::campaign_native::flow_ready();assert(tb::campaign_native::flow_menu_apply(&ctx,control,1));
+            tb::campaign_native::flow_ready();
+            if(control.to==Phase::briefing)assert(tb::campaign_native::flow_menu_apply(&ctx,control,1));
+            else {
+                assert(!tb::campaign_native::flow_menu_apply(&ctx,control,1));
+                std::copy(retry_intro_frame.begin(),retry_intro_frame.end(),memory.begin()+packet);
+                ctx.gpr[4]=packet;assert(tb_campaign_native_expand(&ctx));
+            }
         }
         assert(s.phase()==Phase::intro && s.attempt()==2 && s.descriptor().mission==0);
         tb::campaign_native::flow_ready();
         if(local==1) {
             assert(tb::campaign_native::flow_peer(tb::campaign_native::flow_report(),2));tb::campaign_native::flow_prepare();
-            ctx.gpr[3]=packet;ctx.gpr[4]=0;func_00173138(&ctx);tb_campaign_native_finalize(packet);
+            ctx.gpr[3]=packet;ctx.gpr[4]=11;func_00173138(&ctx);tb_campaign_native_finalize(packet);
             retry_play_frame.assign(memory.begin()+packet,memory.begin()+packet+wire::allocation);
         } else std::copy(retry_play_frame.begin(),retry_play_frame.end(),memory.begin()+packet);
         ctx.gpr[4]=packet;assert(tb_campaign_native_expand(&ctx));assert(s.phase()==Phase::playing);
