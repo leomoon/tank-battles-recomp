@@ -47,7 +47,7 @@ endif()
 #         -DRECOMP_DIR=/path/to/my_game/recompiled
 #
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics_policy.h")
-option(TB_DEVELOPER_DIAGNOSTICS "Enable developer profiling, captures and comparison overrides" ON)
+option(TB_DEVELOPER_DIAGNOSTICS "Enable developer profiling, captures and comparison overrides" OFF)
 option(TB_BUILD_RUNTIME_BUNDLE "Build a game-free reusable runtime and synthetic smoke tools" OFF)
 set(PS3RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/ps3recomp" CACHE PATH
     "ps3recomp source directory (defaults to the vendored SDK)")

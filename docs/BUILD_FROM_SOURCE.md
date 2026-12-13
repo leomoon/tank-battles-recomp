@@ -70,7 +70,7 @@ The overlay starts hidden. Display, overlay and FXAA preferences are saved in `g
 
 ### Production and developer diagnostics
 
-Source builds retain developer diagnostics by default, including optimized Release builds. Tagged builders carry production runtimes and build games with the matching production policy. Manual CI builds default to production; enable the **developer_diagnostics** input to produce a diagnostic builder. Environment variables cannot re-enable captures compiled out of a production runtime.
+Fresh source builds disable developer diagnostics by default, including optimized Release builds. Existing developer build caches can retain ON; configure with `-DTB_DEVELOPER_DIAGNOSTICS=OFF` before producing a release. Tagged builders carry production runtimes and build games with the matching production policy. Manual CI builds default to production; enable the **developer_diagnostics** input to produce a diagnostic builder. Environment variables cannot re-enable captures compiled out of a production runtime.
 
 For an already prepared source checkout, select the policy when configuring:
 

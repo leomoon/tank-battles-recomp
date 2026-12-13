@@ -12,6 +12,9 @@ class DiagnosticsPolicyTests(unittest.TestCase):
         source = r'''
 #include "diagnostics_policy.h"
 #include <assert.h>
+#if TB_DEVELOPER_DIAGNOSTICS != EXPECTED_DIAGNOSTICS
+#error Unexpected diagnostics default or explicit policy
+#endif
 int main(void) {
  const char* traces[]={"TB_CAMPAIGN_TRACE","TB_GPU_TIMING","TB_FRAME_BUDGET","TB_PACING_TRACE",
  "TB_RSX_TRACE","PS3_HLE_TRACE","SPURS_TRACE","TB_VK_ASYNC","TB_RAW_SPU_IDLE"};
@@ -37,9 +40,10 @@ int main(void) {
             path = Path(tmp)/'policy.c'
             path.write_text(source)
             for compiler in ('cc','c++'):
-                for mode in (0,1):
+                for mode in (None,0,1):
                     exe = Path(tmp)/f'policy-{compiler}-{mode}'
+                    options=[] if mode is None else [f'-DTB_DEVELOPER_DIAGNOSTICS={mode}']
                     subprocess.run([compiler, '-O2', '-I'+str(ROOT),
-                                    f'-DTB_DEVELOPER_DIAGNOSTICS={mode}', str(path),
+                                    f'-DEXPECTED_DIAGNOSTICS={mode or 0}', *options, str(path),
                                     '-o', str(exe)], check=True)
                     subprocess.run([str(exe)], env=env, check=True, timeout=5)

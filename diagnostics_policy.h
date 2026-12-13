@@ -1,7 +1,7 @@
 #pragma once
-/* Source builds retain diagnostics unless their build configuration says otherwise. */
+/* Profiling and captures require an explicit developer build configuration. */
 #ifndef TB_DEVELOPER_DIAGNOSTICS
-#define TB_DEVELOPER_DIAGNOSTICS 1
+#define TB_DEVELOPER_DIAGNOSTICS 0
 #endif
 #if TB_DEVELOPER_DIAGNOSTICS != 0 && TB_DEVELOPER_DIAGNOSTICS != 1
 #error TB_DEVELOPER_DIAGNOSTICS must be 0 or 1
