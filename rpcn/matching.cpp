@@ -711,9 +711,12 @@ bool pump_matching() {
                 room.members.push_back(notice.result.member);
             if(notice.event==0x1102)std::erase(room.members,notice.result.member);
             const bool owner_left=notice.event==0x1102 && notice.result.member==room.owner;
-            if (owner_left && !(room.room_flags & room_owner_auto_grant)) {
+            const bool campaign_partner_left=notice.event==0x1102 && room.campaign && notice.result.member!=room.local;
+            if ((owner_left && !(room.room_flags & room_owner_auto_grant)) || campaign_partner_left) {
                 // Stock RPCN elects a successor even when automatic transfer is disabled.
                 // Leave its migrated room and deliver the original departure cause to the game.
+                // Campaign also requires its partner: use the same native closure
+                // when the guest leaves, including while the title is paused.
                 leave(room.communication_id,notice.room);
                 const auto& member_update=notice.result.image;
                 Image closure{Bytes(28),{}};
@@ -730,6 +733,7 @@ bool pump_matching() {
                 room.local=0;
                 room.members.clear();
                 room.campaign.reset();room.campaign_advertisement={};room.campaign_advertised=false;
+                room.pause_requests.clear();room.campaign_ready.clear();room.campaign_control.clear();
             }
             if (notice.event==0x1106) room.room_flags=notice.result.flags;
             if (owner_left && notice.event==0x1102) {
