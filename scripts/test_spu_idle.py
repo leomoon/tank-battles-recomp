@@ -9,14 +9,16 @@ SDK = ROOT / "external/ps3recomp"
 
 with tempfile.TemporaryDirectory(prefix="tank-battles-spu-idle-") as directory:
     executable = Path(directory) / "test"
-    subprocess.run(["cc", "-std=gnu17", "-O2", "-UNDEBUG",
+    for diagnostics in (0, 1):
+        subprocess.run(["cc", "-std=gnu17", "-O2", "-UNDEBUG",
+                    f"-DTB_DEVELOPER_DIAGNOSTICS={diagnostics}",
                     "-I" + str(SDK / "include"),
                     "-I" + str(SDK / "runtime/spu"),
                     "-I" + str(SDK / "runtime/platform"),
                     str(ROOT / "tests/test_spu_idle.c"),
                     str(SDK / "runtime/platform/win32_compat.c"),
                     "-pthread", "-o", str(executable)], check=True)
-    subprocess.run([str(executable)], check=True, timeout=15)
+        subprocess.run([str(executable)], check=True, timeout=15)
     spu = SDK / "runtime/spu"
     sources = ["spu_channels.c", "spu_drain.c", "spu_workload.c", "spu_lockstep.c",
                "spu_coherency.c", "spurs_policy.c", "spurs_job.c", "spu_tsp_weak.c",

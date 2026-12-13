@@ -43,6 +43,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_online_pacing*.py'
           python3 -m unittest discover -s scripts -p 'test_online_network_lab.py'
+          python3 scripts/test_spu_idle.py
           python3 -m unittest discover -s scripts -p 'test_patch_network_events.py'
           # This is a standalone native fixture, not a unittest module.
           python3 scripts/test_flip_callbacks.py

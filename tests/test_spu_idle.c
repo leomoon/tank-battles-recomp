@@ -60,7 +60,8 @@ int main(void)
     assert(g_spu_idle_poll_hook);
     setting("0");
     tank_battles_spu_idle_init();
-    assert(!g_spu_idle_poll_hook);
+    /* Production ignores comparison overrides and retains bounded waiting. */
+    assert((g_spu_idle_poll_hook != NULL) == !TB_DEVELOPER_DIAGNOSTICS);
     setting("1");
     tank_battles_spu_idle_init();
     assert(g_spu_idle_poll_hook);
