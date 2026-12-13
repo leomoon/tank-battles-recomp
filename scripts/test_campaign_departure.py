@@ -14,6 +14,8 @@ class CampaignDeparture(unittest.TestCase):
         fixture=(ROOT/'tests/rpcn/room_browser.cpp').read_text().split('int main(){',1)[0]
         fixture=fixture.replace('std::vector<Notification> take_notifications(){return {};}',
             'static std::vector<Notification> notices;\nstd::vector<Notification> take_notifications(){auto result=std::move(notices);notices.clear();return result;}')
+        fixture=fixture.replace('std::vector<SignalingFailure> take_signaling_failures(){return {};}',
+            'static std::vector<SignalingFailure> failures;\nstd::vector<SignalingFailure> take_signaling_failures(){auto result=std::move(failures);failures.clear();return result;}')
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)
             subprocess.run(['python3',str(ROOT/'scripts/runtime_abi.py'),'--sdk',str(ROOT/'external/ps3recomp'),'--output',str(out/'abi')],check=True,capture_output=True)
@@ -44,6 +46,25 @@ int main(){
   assert(!tb::rpcn::pump_matching());assert(callbacks.size()==1);
   // Settle the ordinary Battle owner-migration lookup before resetting its fixture.
   if(!closes && owner_departure){response.set_value(Reply{});tb::rpcn::pump_matching();}
+ }
+ for(bool campaign_room:{false,true})for(uint16_t local:{16,33})for(unsigned failure=0;failure<5;++failure) {
+  tb::rpcn::reset_matching();tb::rpcn::pump_matching();callbacks.clear();
+  auto& c=tb::rpcn::contexts[1];c.started=true;c.room=9;c.owner=16;c.local=local;
+  c.members={16,33};c.room_event={ids,77};
+  c.member_names={{16,"Host"},{33,"Guest"}};
+  c.joined=std::chrono::steady_clock::now();
+  if(campaign_room)c.campaign=campaign::Descriptor{101,9,16,33,0,0,{}};
+  auto peer=local==16?"Guest":"Host";
+  if(failure==1)peer="Unrelated";
+  if(failure==2)peer=local==16?"Host":"Guest";
+  if(failure==4)c.members={local};
+  tb::rpcn::failures.push_back({peer,c.joined+(failure==3?-std::chrono::seconds(1):std::chrono::seconds(1))});
+  const bool closes=campaign_room && failure==0;
+  assert(tb::rpcn::pump_matching()==closes);
+  assert(callbacks.size()==unsigned(closes));
+  if(closes){assert(callbacks[0][2]==0x1104);assert(tb::rpcn::events.at(callbacks[0][3]).image.read(0,1)==7);}
+  assert(bool(tb::rpcn::active_room_membership())==!closes);
+  assert(!tb::rpcn::pump_matching());assert(callbacks.size()==unsigned(closes));
  }
 }
 ''')

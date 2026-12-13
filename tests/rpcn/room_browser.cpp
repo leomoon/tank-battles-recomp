@@ -3,6 +3,7 @@
 #include "stubs.h"
 #include "fps_overlay.h"
 #include "rpcn/matching.h"
+#include "rpcn/signaling.h"
 #include "rpcn/matching_data.h"
 #include <array>
 #include <cassert>
@@ -52,6 +53,7 @@ Relationships relationships(){Relationships value;value.endpoint="fixture";value
 void register_signaling(){}
 void reset_signaling(){}
 void pump_signaling(){}
+std::vector<SignalingFailure> take_signaling_failures(){return {};}
 std::vector<Notification> take_notifications(){return {};}
 std::future<Reply> submit(Request command,Bytes packet){
     response=std::promise<Reply>();

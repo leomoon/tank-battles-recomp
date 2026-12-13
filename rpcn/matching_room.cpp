@@ -336,6 +336,7 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
             throw std::runtime_error("Invalid duplicate or zero Matching2 room member");
         result.members.push_back(id);
         const auto name=Fields(row.bytes(1)).bytes(1);
+        result.member_names.emplace_back(id,std::string(name.begin(),name.end()));
         if (std::ranges::equal(name,npid)) {
             image.pointer(at+44,entry);
             result.member=id;
@@ -534,6 +535,8 @@ RoomNotice room_notice(const Notification& notification,std::string_view npid) {
         const Fields update(joined.bytes(2)), row(update.bytes(1));
         output.event=0x1101;
         result.member=row.value(3);
+        const auto name=Fields(row.bytes(1)).bytes(1);
+        result.member_names.emplace_back(result.member,std::string(name.begin(),name.end()));
         image.allocate(28);
         image.pointer(0,member(image,row));
         image.write(4,update.wrapped(2),1);

@@ -55,6 +55,8 @@ struct Context {
     uint16_t owner=0;
     uint16_t local=0;
     std::vector<uint16_t> members;
+    std::vector<std::pair<uint16_t,std::string>> member_names;
+    std::chrono::steady_clock::time_point joined;
     std::optional<campaign::Descriptor> campaign;
     std::future<Reply> campaign_advertisement;
     std::chrono::steady_clock::time_point campaign_deadline;
@@ -535,7 +537,31 @@ void reset_matching() {
 
 bool pump_matching() {
     pump_signaling();
+    const auto failures=take_signaling_failures();
     std::lock_guard guard(lock);
+    // Signaling can fail while the native briefing suspends its gameplay
+    // connection handler. Use the same native room closure as partner Quit.
+    // Match only an authenticated current room member and a connection that
+    // began after this membership, never a stale failure from an earlier room.
+    for(auto& [id,room]:contexts)if(room.room && room.campaign) {
+        const bool lost=std::any_of(failures.begin(),failures.end(),[&](const auto& failure){
+            return failure.began>=room.joined && std::any_of(room.member_names.begin(),room.member_names.end(),[&](const auto& member){
+                return member.first!=room.local && member.second==failure.peer &&
+                    std::find(room.members.begin(),room.members.end(),member.first)!=room.members.end();
+            });
+        });
+        if(!lost)continue;
+        const auto room_id=room.room;const auto cb=room.room_event;
+        leave(room.communication_id,room_id);
+        Image closure{Bytes(28),{}};closure.write(0,7,1); // SCE_NP_MATCHING2_EVENT_CAUSE_CONNECTION_ERROR.
+        const auto key=store_image(id,std::move(closure));
+        if(cb.opd)calls.push_back({id,cb.opd,{id,room_id,0x1104,key,0,28,cb.arg}});
+        room_exited=true;room.room=0;room.owner=room.local=0;room.room_flags=0;
+        room.members.clear();room.member_names.clear();room.campaign.reset();
+        room.campaign_advertisement={};room.campaign_advertised=false;
+        room.pause_requests.clear();room.campaign_ready.clear();room.campaign_control.clear();
+        room.campaign_ready_reply={};room.campaign_control_reply={};room.campaign_control_sending.reset();
+    }
     for (auto& [id,ctx]:contexts)
         if (ctx.discovery.valid() && ctx.discovery.wait_for(0ms)==std::future_status::ready)
             finish_discovery(id,ctx);
@@ -599,6 +625,8 @@ bool pump_matching() {
                         ctx->second.room_flags=result.flags;
                         ctx->second.local=result.member;
                         ctx->second.members=result.members;
+                        ctx->second.member_names=result.member_names;
+                        ctx->second.joined=std::chrono::steady_clock::now();
                         ctx->second.campaign=result.campaign;
                         ctx->second.campaign_advertised=result.campaign.has_value();
                         if(item.command==Request::create_room && item.campaign_intent) {
@@ -629,6 +657,7 @@ bool pump_matching() {
                         ctx->second.owner=result.owner;
                         ctx->second.local=result.member;
                         ctx->second.members=result.members;
+                        ctx->second.member_names=result.member_names;
                         ctx->second.campaign=result.campaign;
                         const auto cb=ctx->second.room_event;
                         if (cb.opd && item.previous_owner && result.owner!=item.previous_owner) {
@@ -709,7 +738,12 @@ bool pump_matching() {
             if(notice.event==0x1101 && notice.result.member &&
                std::find(room.members.begin(),room.members.end(),notice.result.member)==room.members.end())
                 room.members.push_back(notice.result.member);
-            if(notice.event==0x1102)std::erase(room.members,notice.result.member);
+            if(notice.event==0x1101)for(const auto& member:notice.result.member_names)
+                if(std::none_of(room.member_names.begin(),room.member_names.end(),[&](const auto& old){return old.first==member.first;}))room.member_names.push_back(member);
+            if(notice.event==0x1102) {
+                std::erase(room.members,notice.result.member);
+                std::erase_if(room.member_names,[&](const auto& member){return member.first==notice.result.member;});
+            }
             const bool owner_left=notice.event==0x1102 && notice.result.member==room.owner;
             const bool campaign_partner_left=notice.event==0x1102 && room.campaign && notice.result.member!=room.local;
             if ((owner_left && !(room.room_flags & room_owner_auto_grant)) || campaign_partner_left) {
@@ -732,6 +766,7 @@ bool pump_matching() {
                 room.room_flags=0;
                 room.local=0;
                 room.members.clear();
+                room.member_names.clear();
                 room.campaign.reset();room.campaign_advertisement={};room.campaign_advertised=false;
                 room.pause_requests.clear();room.campaign_ready.clear();room.campaign_control.clear();
             }

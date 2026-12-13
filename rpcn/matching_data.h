@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <span>
 #include <stdexcept>
+#include <utility>
 
 namespace tb::rpcn {
 
@@ -56,6 +57,7 @@ struct RoomResult {
     uint16_t count=0;
     std::optional<campaign::Descriptor> campaign;
     std::vector<uint16_t> members;
+    std::vector<std::pair<uint16_t,std::string>> member_names;
     std::string owner_npid;
     bool campaign_attribute_available=true;
 };

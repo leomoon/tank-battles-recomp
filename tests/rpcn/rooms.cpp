@@ -246,6 +246,7 @@ void wire_checks() {
     const auto campaign_reply=room_reply(Request::get_room_data,reply_with_attribute(campaign::encode(descriptor)),"FixturePlayer");
     assert(campaign_reply.campaign==descriptor);
     assert(campaign_reply.members==std::vector<uint16_t>{1});
+    assert((campaign_reply.member_names==std::vector<std::pair<uint16_t,std::string>>{{1,"FixturePlayer"}}));
     assert(campaign_reply.owner_npid=="FixturePlayer");
     assert(!room_reply(Request::get_room_data,reply_with_attribute(Bytes{'f','i','x','t','u','r','e'}),"FixturePlayer").campaign);
     assert(!room_reply(Request::get_room_data,reply_with_attribute(Bytes{'f','i','x','t','u','r','e'}),"FixturePlayer").campaign_attribute_available);
