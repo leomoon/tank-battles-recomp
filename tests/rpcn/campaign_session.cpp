@@ -120,4 +120,31 @@ int main() {
         assert(host.phase()==Phase::exited && guest.phase()==Phase::exited);
         assert(host.attempt()==150);
     }
+    // Reliable cancellation can arrive during any panel or while paused.
+    // Duplicate/stale controls must not affect a subsequently reopened room.
+    for(bool swap:{false,true})for(unsigned stop=0;stop<9;++stop) {
+        host.close();guest.close();d.chapter=0;d.mission=0;
+        d.host=swap?2:1;d.guest=swap?1:2;
+        assert(host.open(d,d.host,d.content));assert(guest.open(d,d.guest,d.content));
+        uint64_t boundary=1;
+        const Phase path[]={Phase::tanks,Phase::loading,Phase::briefing,Phase::intro,
+                            Phase::playing,Phase::playing,Phase::playing,Phase::debrief};
+        auto apply=[&](Phase to,Action action) {
+            auto c=host.propose(to,action,boundary,0,0,100);assert(c);
+            assert(!guest.stage(*c,d.guest,100));assert(guest.stage(*c,d.host,100));
+            assert(host.ready(d.guest,d.session,c->transition));assert(guest.ready(d.host,d.session,c->transition));
+            assert(host.apply(*c,d.host,boundary));assert(guest.apply(*c,d.host,boundary));
+            ++boundary;return *c;
+        };
+        for(unsigned i=0;i<stop;++i)
+            apply(path[i],i==5?Action::pause:i==6?Action::resume:Action::advance);
+        const auto cancel=apply(Phase::exited,Action::cancel);
+        assert(!host.paused() && !guest.paused());
+        assert(!host.apply(cancel,d.host,cancel.tick) && !guest.stage(cancel,d.host,100));
+        host.close();guest.close();auto fresh=d;++fresh.session;
+        assert(host.open(fresh,d.host,d.content));assert(guest.open(fresh,d.guest,d.content));
+        assert(!guest.stage(cancel,d.host,100));
+        assert(!host.ready(d.guest,d.session,cancel.transition));
+        assert(host.phase()==Phase::selection && guest.phase()==Phase::selection);
+    }
 }
