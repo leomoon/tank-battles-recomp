@@ -90,7 +90,7 @@ int main(int argc,char** argv) {
   ppu_context c{};
   if(!strcmp(argv[1],"render-audit")) {tb_pacing_hook(&c,0);std::this_thread::sleep_for(std::chrono::milliseconds(50));}
   memory[0x13014]=1;memory[0x10121]=1;memory[0x10122]=1;
-  const bool enabled=!getenv("TB_ONLINE_PACING") || strcmp(getenv("TB_ONLINE_PACING"),"original");
+  const bool enabled=!TB_DEVELOPER_DIAGNOSTICS || !getenv("TB_ONLINE_PACING") || strcmp(getenv("TB_ONLINE_PACING"),"original");
   auto request=[&](unsigned delta) {
     c.gpr[29]=33;c.gpr[3]=16;tb_pacing_experiment(&c,14);
     c.gpr[30]=0x13000;c.gpr[3]=0x14000;c.gpr[31]=101+delta;c.gpr[28]=101;
@@ -154,7 +154,9 @@ int main(int argc,char** argv) {
   compiler=shutil.which('g++') or shutil.which('clang++')
   if not compiler:raise unittest.SkipTest('C++ compiler unavailable')
   cls.exe=cls.root/'fixture'
-  subprocess.run([compiler,'-std=c++20','-O2','-pthread','-I'+str(cls.root),'-I'+str(ROOT),str(ROOT/'online_pacing.cpp'),str(cls.root/'fixture.cpp'),'-o',str(cls.exe)],check=True)
+  cls.production_exe=cls.root/'production-fixture'
+  for mode,exe in ((1,cls.exe),(0,cls.production_exe)):
+   subprocess.run([compiler,'-std=c++20','-O2','-pthread',f'-DTB_DEVELOPER_DIAGNOSTICS={mode}','-I'+str(cls.root),'-I'+str(ROOT),str(ROOT/'online_pacing.cpp'),str(cls.root/'fixture.cpp'),'-o',str(exe)],check=True)
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
  def run_fixture(self,name,enabled,overflow=False,early=False,audit=False,clock_only=False,frame_only=False):
@@ -167,6 +169,14 @@ int main(int argc,char** argv) {
   return trace
  def test_disabled_creates_no_output_and_preserves_guest(self):
   self.assertFalse(self.run_fixture('off',False).exists())
+ def test_production_ignores_inherited_capture_and_comparison_selectors(self):
+  trace=self.root/'production.jsonl';trigger=self.root/'production.trigger';trigger.touch()
+  env={k:v for k,v in os.environ.items() if not k.startswith(('TB_PACING_','TB_EXPERIMENTAL_','TB_ONLINE_PACING'))}
+  env.update(TB_PACING_TRACE=str(trace),TB_PACING_TRIGGER=str(trigger),TB_PACING_SECONDS='1',TB_ONLINE_PACING='original')
+  subprocess.run([str(self.production_exe),'audit'],env=env,check=True)
+  subprocess.run([str(self.production_exe),'render-candidate'],env=env,check=True)
+  self.assertFalse(trace.exists())
+  self.assertTrue(trigger.exists())
  def test_release_default_and_original_control_scope_mutation(self):
   for option in (None,'','original','0','1','stale-phase','recovery-no-wait','recovery-render-typo','recovery-render'):
    env={k:v for k,v in os.environ.items() if not k.startswith(('TB_PACING_','TB_EXPERIMENTAL_','TB_ONLINE_PACING'))}
