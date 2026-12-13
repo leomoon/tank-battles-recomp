@@ -35,3 +35,6 @@ extern "C" void tb_campaign_native_save_snapshot(void*);
 extern "C" int tb_campaign_native_animations_local();
 extern "C" void tb_campaign_native_animations_step(void*);
 extern "C" void tb_campaign_native_retire_controller(uint32_t);
+// Capture the application-owned world root; defer only negotiated playing updates.
+extern "C" int tb_campaign_native_model_local(void*);
+extern "C" void tb_campaign_native_model_clock(void*);

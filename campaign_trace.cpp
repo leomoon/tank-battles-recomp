@@ -248,10 +248,10 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         e.words[20]=word(object+0x2c);
         e.words[21]=vm_read8(object+0x38);e.words[22]=vm_read8(object+0x39);
         auto stack=uint32_t(ctx->gpr[1]);
-        for(unsigned i=0;i<3 && valid(stack,8);++i) {
+        for(unsigned i=0;i<11 && valid(stack,8);++i) {
             const auto previous=word(stack+4);
             if(previous<=stack || !valid(previous,24))break;
-            e.words[23+i]=word(previous+20);stack=previous;
+            e.words[i<3?23+i:39+i-3]=word(previous+20);stack=previous;
         }
     } else if(kind==13) {
         // The concrete native draw updates the 64-bit LCG at +0x28. Domain

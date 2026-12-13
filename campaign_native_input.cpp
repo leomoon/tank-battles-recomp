@@ -23,6 +23,9 @@ struct Runtime {
     uint8_t guest_peer=0xff;
     uint64_t tick=0;
     uint32_t delta=0;
+    uint32_t model_root=0,model_attempt=0;
+    double model_milliseconds=0;
+    bool model_advancing=false;
     std::optional<Commit> control;
     std::array<uint32_t,16> controllers{};
     uint16_t retire_inputs=0;
@@ -119,6 +122,7 @@ bool open(const rpcn::campaign::Descriptor& d,uint16_t local,const std::array<ui
     restore_progress();runtime.progress_scene=0;
     runtime.host_peer=host_peer;runtime.guest_peer=guest_peer;runtime.generations.fill(0);runtime.tick=0;runtime.delta=0;runtime.control.reset();runtime.pause={};runtime.pending_pause.reset();reset_gate();
     runtime.local_ready=false;runtime.confirmed=false;runtime.retry=false;runtime.peer_ready.reset();
+    runtime.model_root=0;runtime.model_attempt=0;runtime.model_milliseconds=0;runtime.model_advancing=false;
     TB_CAMPAIGN_TRACE_BIND(d.session,runtime.session.attempt());return true;
 }
 void close(){restore_progress();TB_CAMPAIGN_TRACE_FLUSH(2);TB_CAMPAIGN_TRACE_BIND(0,0);runtime=Runtime{};}
@@ -248,15 +252,47 @@ extern "C" int tb_campaign_native_animations_local() {
     const auto state=vm_read32(scene+4);
     return range(state,0x6dc) && vm_read32(state+0x6d8)==1;
 }
+extern "C" int tb_campaign_native_model_local(void* context) {
+    if(!active() || runtime.model_advancing)return 0;
+    const auto* ctx=static_cast<ppu_context*>(context);
+    if(ctx->lr!=0x000e0e54)return 0;
+    const auto application=range(0xaf1b38,4)?vm_read32(0xaf1b38):0;
+    if(!range(application,0x2c) || vm_read32(application+0x28)!=1)return 0;
+    // This is the world root invoked by the application, not individual UI
+    // sprite or playback objects. Keep its native argument and caller intact.
+    const auto root=uint32_t(static_cast<ppu_context*>(context)->gpr[3]);
+    if(!range(root,0x348))return 0;
+    runtime.model_root=root;return tb_campaign_native_animations_local();
+}
+extern "C" void tb_campaign_native_model_clock(void* context) {
+    if(runtime.model_advancing)
+        static_cast<ppu_context*>(context)->gpr[4]=uint64_t(runtime.model_milliseconds);
+}
 extern "C" void tb_campaign_native_animations_step(void* context) {
     if(!tb_campaign_native_animations_local() || runtime.pause.paused)return;
     auto guest=*static_cast<ppu_context*>(context);
     const auto delta=guest.fpr[1];
     if(!std::isfinite(delta) || delta<0 || delta>0.25)return;
+    // Resolve the native mission logic through its original accessors. The
+    // scene's phase-state object is not the mission pause/clock object.
+    call(guest,0x0001f2e4);call(guest,0x00033ab0);
+    if(!range(guest.gpr[3],0x21) || vm_read8(guest.gpr[3]+0x20))return;
     // The native application advances this world-animation registry before
     // mission work, using its local UI delta. Destruction completion feeds
     // shared RNG in Block::Update. Advance the same registry once per admitted
     // actor pass instead; menus and non-Campaign calls keep their native path.
+    if(runtime.model_attempt!=runtime.session.attempt()) {
+        runtime.model_attempt=runtime.session.attempt();runtime.model_milliseconds=0;
+    }
+    runtime.model_milliseconds+=double(float(delta))*1000.;
+    // Native outer updates run while waiting for input. Model playback uses
+    // their accumulated integer milliseconds, separately from the fade
+    // registry. Advance the original root traversal once at this same pass.
+    if(range(runtime.model_root,0x348)) {
+        guest.gpr[3]=runtime.model_root;guest.gpr[5]=0;
+        guest.fpr[1]=double(float(delta))*1000.;
+        runtime.model_advancing=true;call(guest,0x003e30a4);runtime.model_advancing=false;
+    }
     call(guest,0x001794d4);guest.fpr[1]=delta;call(guest,0x00177f5c);
 }
 extern "C" unsigned tb_campaign_native_slots(uint32_t message) {

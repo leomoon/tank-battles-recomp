@@ -22,6 +22,7 @@ static std::vector<std::pair<unsigned,unsigned>> retired_inputs;
 static std::vector<unsigned> allocation_sizes;
 static unsigned pause_presentations=0;
 static bool presented_pause=false;
+static uint32_t animation_pause_fixture=0;
 extern "C" void tb_campaign_pause_apply(void*,bool value) {++pause_presentations;presented_pause=value;}
 extern "C" void tb_campaign_flow_apply(void*,const tb::rpcn::campaign::Commit*) {}
 extern "C" {
@@ -38,6 +39,10 @@ void vm_write32(uint64_t a,uint32_t v){vm_write16(a,v>>16);vm_write16(a+2,v);}
 void vm_write64(uint64_t a,uint64_t v){vm_write32(a,v>>32);vm_write32(a+4,v);}
 void ps3_indirect_call_to(ppu_context* c,uint32_t target) {
     switch(target) {
+    case 0x0001f2e4:c->gpr[3]=vm_read32(0xaf1b38);break;
+    case 0x00033ab0:c->gpr[3]=animation_pause_fixture;break;
+    case 0x003e30a4:func_003E30A4(c);break;
+    case 0x002f44a8:c->gpr[3]=0xc4000;func_002F44A8(c);break;
     case 0x001794d4:c->gpr[3]=0xc0000;break;
     case 0x00177f5c:func_00177F5C(c);break;
     case 0x00172f60:func_00172F60(c);break;
@@ -64,7 +69,7 @@ void ps3_indirect_call_to(ppu_context* c,uint32_t target) {
     case 0x00feed02:vm_write32(c->gpr[3]+0x2c,c->gpr[4]);break;
     case 0x00feed03:++disposed_generators;break;
     case 0x00feed04:++discarded_commands;break;
-    default:std::fprintf(stderr,"Unexpected native fixture call %08x\n",target);std::abort();
+    default:std::fprintf(stderr,"Unexpected native fixture call %08x lr=%08x object=%08x\n",target,unsigned(c->lr),unsigned(c->gpr[3]));std::abort();
     }
 }
 void ps3_indirect_call(ppu_context* c){ps3_indirect_call_to(c,c->ctr);}
@@ -79,7 +84,7 @@ void func_00013004(ppu_context*){}
 void func_00012FE0(ppu_context*){}
 void func_0093D7E4(ppu_context* c){c->gpr[3]=0;}
 void func_0001F2E4(ppu_context* c){c->gpr[3]=vm_read32(0xaf1b38);}
-void func_00033AB0(ppu_context* c){c->gpr[3]=vm_read32(vm_read32(c->gpr[3]+0x20)+4);}
+void func_00033AB0(ppu_context* c){c->gpr[3]=animation_pause_fixture?animation_pause_fixture:vm_read32(vm_read32(c->gpr[3]+0x20)+4);}
 void func_00795F48(ppu_context* c){std::memmove(memory.data()+c->gpr[3],memory.data()+c->gpr[4],c->gpr[5]);}
 void func_0017A798(ppu_context*){} // Rendering opacity does not affect the countdown.
 int main() {
@@ -423,9 +428,10 @@ int main() {
     tb::campaign_native::close();assert(vm_read8(save_scene+0x1e48)==95);
     // Run the actual native world-animation registry with different outer
     // frame cadences. Only the common actor pass advances destruction time.
-    constexpr uint32_t animation_registry=0xc0000,animation_array=0xc1000,animation=0xc2000,state=0xc3000;
+    constexpr uint32_t animation_registry=0xc0000,animation_array=0xc1000,animation=0xc2000,state=0xc3000,pause_logic=0xc8000;
     vm_write32(save_app+0x20,save_scene);vm_write32(save_app+0x28,1);vm_write32(save_scene+4,state);
-    vm_write32(state+0x6d8,1);vm_write8(state+0x20,0);
+    vm_write32(state+0x6d8,1);vm_write8(state+0x20,1);
+    animation_pause_fixture=pause_logic;vm_write8(pause_logic+0x20,0); // A different native object owns pause.
     auto setup_animation=[&] {
         vm_write32(animation_registry+8,animation_array);vm_write32(animation_registry+12,animation_array+4);
         vm_write32(animation_array,animation);vm_write32(animation+4,2);vm_write32(animation+12,0);
@@ -477,14 +483,46 @@ int main() {
         assert(completed_at[role]);
     }
     assert(completed_at[0]!=completed_at[1]); // Reproduces the impaired-link playback split.
+    constexpr uint32_t model=0xc5000,model_table=0xc6000,model_opd=0xc7000;
+    // Root virtual traversal is a fixture boundary forwarding to the actual
+    // lifted playback updater. The root clock conversion body is also real.
+    vm_write32(model+4,model_table);vm_write32(model_table+0x14,model_opd);vm_write32(model_table+0x18,model_opd);
+    vm_write32(model_opd,0x002f44a8);vm_write32(model_opd+4,0xae26e0);
+    // Use a fixture root method to pass the original playback receiver.
+    std::array<std::array<uint32_t,8>,2> playback_frames{};
+    for(unsigned role=0;role<2;++role) {
+        assert(tb::campaign_native::open(d,role+1,d.content,0,1,true));setup_animation();
+        vm_write32(model+0x344,std::bit_cast<uint32_t>(role?3000.9f:1000.1f));
+        std::fill(memory.begin()+playback,memory.begin()+playback+0x40,0);
+        vm_write32(playback+0x14,2166);vm_write8(playback+0x18,1);
+        vm_write32(playback+0x2c,std::bit_cast<uint32_t>(1.f));
+        vm_write32(state+0x6d8,0);ctx.gpr[3]=model;ctx.lr=0x000e0e54;
+        assert(!tb_campaign_native_model_local(&ctx)); // Cache while native briefing is visible.
+        vm_write32(state+0x6d8,1);ctx.lr=0x1234;assert(!tb_campaign_native_model_local(&ctx));
+        for(unsigned frame=0;frame<8;++frame) {
+            for(unsigned outer=0;outer<(role?9u:2u);++outer) {
+                ctx.gpr[3]=model;ctx.lr=0x000e0e54;ctx.fpr[1]=16.7;
+                const auto saved=ctx;assert(tb_campaign_native_model_local(&ctx));assert(!std::memcmp(&saved,&ctx,sizeof(ctx)));
+            }
+            ctx.fpr[1]=float(1.f/60);const auto saved=ctx;tb_campaign_native_animations_step(&ctx);
+            assert(!std::memcmp(&saved,&ctx,sizeof(ctx)));
+            playback_frames[role][frame]=vm_read32(playback+4);
+        }
+        const auto before_pause=vm_read32(playback+4);
+        vm_write8(pause_logic+0x20,1);ctx.fpr[1]=.25;tb_campaign_native_animations_step(&ctx);
+        assert(vm_read32(playback+4)==before_pause);vm_write8(pause_logic+0x20,0);
+        ctx.fpr[1]=NAN;tb_campaign_native_animations_step(&ctx);assert(vm_read32(playback+4)==before_pause);
+        tb::campaign_native::close();ctx.gpr[3]=model;assert(!tb_campaign_native_model_local(&ctx));
+    }
+    assert(playback_frames[0]==playback_frames[1] && playback_frames[0][7]>100);
     assert(tb::campaign_native::open(d,1,d.content,0,1,true));setup_animation();
     vm_write32(state+0x6d8,0);assert(!tb_campaign_native_animations_local());
     ctx.fpr[1]=.25;tb_campaign_native_animations_step(&ctx);assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f);
     vm_write32(state+0x6d8,1);vm_write32(save_app+0x28,2);assert(!tb_campaign_native_animations_local());
     tb_campaign_native_animations_step(&ctx);assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f);
-    vm_write32(save_app+0x28,1);vm_write8(state+0x20,1);tb_campaign_native_animations_step(&ctx);
+    vm_write32(save_app+0x28,1);vm_write8(pause_logic+0x20,1);tb_campaign_native_animations_step(&ctx);
     assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f); // Native paused mission.
-    vm_write8(state+0x20,0);ctx.fpr[1]=NAN;tb_campaign_native_animations_step(&ctx);
+    vm_write8(pause_logic+0x20,0);ctx.fpr[1]=NAN;tb_campaign_native_animations_step(&ctx);
     assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f);
     tb::campaign_native::close();
     ctx.gpr[3]=packet;ctx.gpr[4]=20;func_00173138(&ctx);

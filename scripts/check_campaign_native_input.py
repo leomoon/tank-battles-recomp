@@ -6,7 +6,7 @@ import struct
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
-FUNCTIONS=('00172DC0','00172F60','00173914','00159D68','00173138','001731AC','00159934','0015AABC','00845368','0084535C','0015A4F0','0015B924','0008B070','00013B38','00177F5C','002F44A8')
+FUNCTIONS=('00172DC0','00172F60','00173914','00159D68','00173138','001731AC','00159934','0015AABC','00845368','0084535C','0015A4F0','0015B924','0008B070','00013B38','00177F5C','002F44A8','003E30A4')
 
 
 def main():
@@ -48,7 +48,7 @@ def main():
             raise ValueError('Unexpected native compact-message virtual method')
     offsets={int(v,16) for v in re.findall(r'ctx->gpr\[2\] \+ -0x([0-9A-F]+)',body)}
     values={toc-o:word(toc-o) for o in offsets}
-    values.update({toc+offset:word(toc+offset) for offset in (0x64c,0x658,0x65c)})
+    values.update({toc+offset:word(toc+offset) for offset in (0x64c,0x658,0x65c,0x1840)})
     table=word(toc-0x2680)
     values.update({table+n*4:word(table+n*4) for n in range(26)})
     (args.output/'native_constants.h').write_text('static const unsigned constants[][2]={'+','.join('{'+str(at)+','+str(value)+'}' for at,value in sorted(values.items()))+'};\n')

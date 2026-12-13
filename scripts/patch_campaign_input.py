@@ -3,7 +3,7 @@ from pathlib import Path
 
 INCLUDE='#include "ppu_recomp.h"\n'
 ADAPTER='#include "campaign_native_input.h"\n'
-NAMES=('0016D6D0','0015A4F0','00173138','001731AC','0016C59C','00845368','00162028','00159934','000489A0','00049640','0008C4B0','00013B38','0001F518','00063D4C')
+NAMES=('0016D6D0','0015A4F0','00173138','001731AC','0016C59C','00845368','00162028','00159934','000489A0','00049640','0008C4B0','00013B38','0001F518','00063D4C','003E30A4')
 SIGNATURES={n:f'void func_{n}(ppu_context* ctx) {{\n    PPU_MM_SNAP\n' for n in NAMES}
 ALLOC='        ctx->gpr[3] = (int64_t)(int32_t)(0x50);\n'
 FACTORY='loc_0015A734:\n'+ALLOC+'        ctx->lr = 0x0015A73C; func_00012E44(ctx); DRAIN_TRAMPOLINE(ctx);\n'
@@ -12,6 +12,11 @@ SIZE='        ctx->gpr[3] = (int64_t)(int32_t)(0x24);\n'
 
 
 def changes(name):
+    if name=='003E30A4':
+        clock='        ctx->gpr[4] = vm_read64(ctx->gpr[1] + 0x70);\n'
+        return [(SIGNATURES[name],SIGNATURES[name]+'    if (tb_campaign_native_model_local(ctx)) return;\n'),
+                (clock,clock+'        tb_campaign_native_model_clock(ctx);\n')]
+
     if name=='0001F518':
         anchor='        ctx->lr = 0x0001F5C8; func_00177F5C(ctx); DRAIN_TRAMPOLINE(ctx);\n'
         return [(anchor,'        ctx->lr = 0x0001F5C8; if (!tb_campaign_native_animations_local()) func_00177F5C(ctx); DRAIN_TRAMPOLINE(ctx);\n')]
