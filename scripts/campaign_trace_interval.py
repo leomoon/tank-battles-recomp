@@ -23,6 +23,7 @@ def collect(paths, epoch, max_events=1_000_000):
     header = None
     records = {}
     overwritten = 0
+    birth_prefix_complete = False
     for path in paths:
         h, rows = load(path)
         if h.get('dropped'):
@@ -34,16 +35,19 @@ def collect(paths, epoch, max_events=1_000_000):
         if not h.get('session') or h.get('batch_layout') != 2 or h.get('simulation_phases') != [1]:
             raise ValueError('Require bound session, full batch layout and playing-phase policy')
         overwritten = max(overwritten, h.get('overwritten', 0))
-        for row in rows:
+        for index,row in enumerate(rows):
             if row.get('session') != h['session'] or tuple(row[k] for k in ('attempt', 'chapter', 'mission')) != tuple(epoch):
                 continue
             serial = row['serial']
+            previous=rows[index-1] if index else None
+            if serial==0 or previous is not None and previous['serial']+1==serial and (previous.get('session')!=h['session'] or tuple(previous[k] for k in ('attempt','chapter','mission'))!=tuple(epoch)):
+                birth_prefix_complete=True
             if serial in records and records[serial] != row:
                 raise ValueError('Conflicting overlapping observation')
             records[serial] = row
             if len(records) > max_events:
                 raise ValueError('Capture event budget exceeded')
-    return header, records, dict(source_snapshots=len(paths), source_overwritten=overwritten)
+    return header, records, dict(source_snapshots=len(paths), source_overwritten=overwritten, object_birth_prefix_complete=birth_prefix_complete)
 
 
 def completed(records):
@@ -86,7 +90,7 @@ def write_interval(capture, output, epoch, start, end):
     required={(r['attempt'],r['chapter'],r['mission'],r['slot']) for r in rows if r['kind'] in (14,15,16,17,18)}
     required.update((r['attempt'],r['chapter'],r['mission'],r['words'][19]) for r in rows if r['kind']==16 and len(r['words'])>19)
     construction=max([s for s,r in records.items() if r['kind']==12 and s<=first],default=min(records))
-    births=birth_correspondence([records[s] for s in sorted(records) if construction<=s<=last],header['session'],header.get('object_identities',()))
+    births=birth_correspondence([records[s] for s in sorted(records) if construction<=s<=last],header['session'],header.get('object_identities',()),prefix_complete=provenance.get('object_birth_prefix_complete',False))
     identities=[[*identity,key[3],*key[4],key[5]] for key,identity in births.items() if identity in required]
     if len(identities)>65536:raise ValueError('Object identity context budget exceeded')
     # Old result animation can share the new attempt before scene construction

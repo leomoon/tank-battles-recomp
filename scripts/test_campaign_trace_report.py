@@ -60,6 +60,27 @@ class CampaignTraceReportTests(unittest.TestCase):
         changed=list(values);changed[13]=99
         b=self.trace('b',[dict(actor,slot=102),dict(end,words=changed)],simulation_phases=[1])
         self.assertEqual(compare(a,b)['status'],'mismatch')
+    def test_evicted_identical_loading_birth_cannot_shift_correspondence(self):
+        values=[0]*48;values[14:19]=[0xa77340,11,12,13,14]
+        birth=self.event(0,kind=17,slot=192,generation=1,words=values)
+        playing=list(values);playing[1]=1
+        actor=self.event(10,serial=102,kind=14,slot=193,generation=1,words=playing)
+        end=self.event(10,serial=103)
+        a=self.trace('a',[dict(birth,serial=100),dict(birth,serial=101,slot=193),actor,end],overwritten=100,simulation_phases=[1])
+        b=self.trace('b',[dict(birth,serial=101,slot=193),actor,end],overwritten=101,simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'incomplete')
+        # Losing the prefix also cannot invent occurrence zero midway through
+        # a playing pass. An observed entry is required before numbering births.
+        dynamic=dict(birth,tick=10,words=playing)
+        self.assertFalse(birth_correspondence([dynamic],10,prefix_complete=False))
+        reset=self.event(10,kind=12,words=playing)
+        self.assertFalse(birth_correspondence([dynamic,reset,dynamic],10,prefix_complete=False))
+        entry=self.event(10,kind=1,words=playing)
+        self.assertTrue(birth_correspondence([entry,dynamic],10,prefix_complete=False))
+        changed=dict(end,words=[0,1,99])
+        b=self.trace('b',[dict(birth,serial=101,slot=193),actor,changed],overwritten=101,simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
+
     def test_animation_request_context_is_not_filtered_as_rng_domain(self):
         values=[0]*48;values[1]=1;values[14:16]=[0xa763d0,3]
         request=self.event(1,kind=28,slot=300,words=values)

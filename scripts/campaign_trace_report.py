@@ -59,7 +59,7 @@ def load(path):
     return header,events
 
 
-def birth_correspondence(events, session, context=()):
+def birth_correspondence(events, session, context=(), prefix_complete=True):
     """Map observed lifetimes by birth evidence, never allocation addresses.
 
     Loading may finish at different local ticks. Initial objects therefore use
@@ -68,7 +68,7 @@ def birth_correspondence(events, session, context=()):
     """
     if not isinstance(context,(list,tuple)) or len(context)>65536:
         raise ValueError('Invalid object identity context budget')
-    counts={};result={};known=set();observed=set();ambiguous=set()
+    counts={};result={};known=set();observed=set();ambiguous=set();entries=set()
     for row in context:
         if (not isinstance(row,list) or len(row)!=10 or
             any(type(row[i]) is not int or not 0<=row[i]<=0xffffffff for i in (*range(4),*range(5,10))) or
@@ -80,6 +80,10 @@ def birth_correspondence(events, session, context=()):
         result[key]=identity;known.add(identity)
         counts[key[:-1]]=max(counts.get(key[:-1],0),row[9]+1)
     for e in events:
+        if e.get('session',session)!=session:continue
+        if e['kind']==12:prefix_complete=True
+        if e['kind']==1 and len(e['words'])>1 and e['words'][1]==1:
+            entries.add(tuple(e[k] for k in ('attempt','chapter','mission','tick')))
         if e['kind']!=17 or e.get('session',session)!=session or len(e['words'])<19:continue
         w=e['words']
         if w[1] not in (0,1) or not 0x10000<=w[14]<0xe0000000:continue
@@ -87,6 +91,9 @@ def birth_correspondence(events, session, context=()):
         if identity in known:continue
         if identity in observed:ambiguous.add(identity)
         observed.add(identity)
+        # An evicted loading prefix can omit earlier identical-position births.
+        # Likewise, a window cut within a playing pass cannot number its births.
+        if not prefix_complete and (w[1]==0 or tuple(e[k] for k in ('attempt','chapter','mission','tick')) not in entries):continue
         key=tuple(e[k] for k in ('attempt','chapter','mission'))
         key+=(e['tick'] if w[1]==1 else None,tuple(w[14:18]))
         occurrence=counts.get(key,0);counts[key]=occurrence+1
@@ -125,7 +132,9 @@ def compare(left,right):
         return {'status':'incomplete','reason':'Incompatible admitted batch trace layout'}
     if ah.get('execution_layout',1)!=bh.get('execution_layout',1):
         return {'status':'incomplete','reason':'Incompatible execution observation layout'}
-    births=[birth_correspondence(events,ah['session'],header.get('object_identities',()))
+    births=[birth_correspondence(events,ah['session'],header.get('object_identities',()),
+                                 prefix_complete=not header.get('overwritten',0) and not header.get('interval') and
+                                 bool(events) and events[0]['serial']==0)
             for events,header in ((a,ah),(b,bh))]
     right_ids={births[1][key]:value[-1] for key,value in births[0].items() if key in births[1]}
     def object_id(event, value):
@@ -211,7 +220,7 @@ def compare(left,right):
         for order,(le,re) in enumerate(zip(ae,be)):
             unknown_identity=(le['kind']==re['kind'] and le['kind'] in (14,15,16,17,18) and
                               len(le['words'])>=19 and len(re['words'])>=19 and
-                              le['slot']!=re['slot'] and not known_object(re,re['slot']))
+                              not known_object(re,re['slot']))
             if unknown_identity:
                 coverage.append(dict(key=key,reason='Missing comparable object birth identity'))
                 if le['kind']!=17:continue
@@ -231,7 +240,9 @@ def compare(left,right):
                     result=dict(status='mismatch',key=key,event=order,kind=le['kind'],field=field,
                                 subsystem=KINDS[le['kind']])
                     if field=='words':result.update(difference(lv,rv))
-                    else:result.update(left=le[field],right=re[field])
+                    else:
+                        result.update(left=lv,right=rv)
+                        if field=='slot' and re[field]!=rv:result.update(left_observed=le[field],right_observed=re[field])
                     if coverage:result['prior_coverage_gaps']=len(coverage)
                     return result
     if coverage:

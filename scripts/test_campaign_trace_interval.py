@@ -29,10 +29,10 @@ class IntervalTests(unittest.TestCase):
                   slot=100,generation=1,frame=0,words=values)
         playing=list(values);playing[1]=1
         rows=[dict(base,serial=100+i,tick=10,kind=kind,words=playing) for i,kind in enumerate((1,14,2))]
-        left=self.snapshot('left',[dict(base,serial=99),*rows])
+        left=self.snapshot('left',[dict(base,serial=98,kind=12),dict(base,serial=99),*rows])
         cleanup=list(values);cleanup[14]=0xa76360
         right_rows=[dict(row,slot=102) for row in rows]
-        right=self.snapshot('right',[dict(base,serial=98,words=cleanup),dict(base,serial=99,slot=102,tick=5),*right_rows])
+        right=self.snapshot('right',[dict(base,serial=97,kind=12),dict(base,serial=98,words=cleanup),dict(base,serial=99,slot=102,tick=5),*right_rows])
         result=assemble_pair([left],[right],self.root/'out',(2,0,4))
         self.assertEqual(result['status'],'match')
         header=json.loads((self.root/'out/A.jsonl').read_text().splitlines()[0])
@@ -41,14 +41,23 @@ class IntervalTests(unittest.TestCase):
         # A later native reconstruction can reuse IDs before the next attempt
         # commit. It is outside this interval and cannot replace its evidence.
         late=list(values);late[15]=99
-        right=self.snapshot('right',[dict(base,serial=98,words=cleanup),dict(base,serial=99,slot=102,tick=5),*right_rows,
+        right=self.snapshot('right',[dict(base,serial=97,kind=12),dict(base,serial=98,words=cleanup),dict(base,serial=99,slot=102,tick=5),*right_rows,
                                      dict(base,serial=103,kind=12),dict(base,serial=104,slot=102,words=late)])
         self.assertEqual(assemble_pair([left],[right],self.root/'later',(2,0,4))['status'],'match')
         changed=list(playing);changed[18]=99
         right_rows[1]=dict(right_rows[1],words=changed)
-        right=self.snapshot('right',[dict(base,serial=98,words=cleanup),dict(base,serial=99,slot=102,tick=5),*right_rows])
+        right=self.snapshot('right',[dict(base,serial=97,kind=12),dict(base,serial=98,words=cleanup),dict(base,serial=99,slot=102,tick=5),*right_rows])
         result=assemble_pair([left],[right],self.root/'changed',(2,0,4))
         self.assertEqual(result['status'],'mismatch')
+    def test_epoch_edge_proves_birth_prefix_but_evicted_loading_does_not(self):
+        values=[0]*48;values[14]=0xa77340
+        birth=dict(self.rows[0],serial=99,tick=0,kind=17,slot=100,words=values)
+        old=dict(birth,serial=98,attempt=1,kind=2)
+        cap=collect([self.snapshot('edge',[old,birth,*self.rows])],(2,0,4))
+        self.assertTrue(cap[2]['object_birth_prefix_complete'])
+        cap=collect([self.snapshot('evicted',[birth,*self.rows])],(2,0,4))
+        self.assertFalse(cap[2]['object_birth_prefix_complete'])
+
     def test_overlap_restores_complete_explicit_interval_without_hiding_divergence(self):
         left=[self.snapshot('l1',self.rows[:10]),self.snapshot('l2',self.rows[6:])]
         right=[self.snapshot('r1',self.rows[:8]),self.snapshot('r2',self.rows[8:])]
