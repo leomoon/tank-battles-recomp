@@ -37,6 +37,34 @@ int main(){
             l.drain();for(unsigned i=0;i<count;++i){assert(!l.peers[i].coordinator().paused());assert(l.admit(i,base+8)==Admission::run);}
         }
     }
+    // An ahead-of-owner requester reports its admitted frame. Schedule after
+    // both observations rather than knowingly proposing an already missed frame.
+    {
+        Lab l(2);l.negotiate();assert(l.admit(0,100)==Admission::run);assert(l.admit(1,110)==Admission::run);
+        assert(l.peers[1].request(true,l.sender(1)));l.drain();
+        assert(l.peers[0].coordinator().pending()->frame==113);
+        assert(l.peers[1].coordinator().pending()->serial==1);
+        assert(l.admit(0,113)==Admission::parked);assert(l.admit(1,113)==Admission::parked);l.drain();
+        for(auto& p:l.peers)assert(p.coordinator().paused());
+    }
+    // A long stable pause must not replay every historical control. Reliable
+    // completions and completed barriers stay quiet instead of delaying Resume
+    // behind repeated capabilities, preparations and obsolete releases.
+    {
+        Lab l(4);l.negotiate();
+        for(unsigned i=0;i<4;++i)l.peers[i].retry(l.sender(i));assert(l.wire.empty());
+        assert(l.peers[1].request(true,l.sender(1)));l.drain();
+        for(unsigned i=0;i<4;++i)assert(l.admit(i,3)==Admission::parked);l.drain();
+        for(unsigned frame=4;frame<36004;++frame)for(unsigned i=0;i<4;++i){
+            assert(l.admit(i,frame)==Admission::frozen);
+            if(frame%45==0)l.peers[i].retry(l.sender(i));
+        }
+        assert(l.wire.empty());
+        assert(l.peers[2].request(false,l.sender(2)));l.drain();
+        for(unsigned i=0;i<4;++i)assert(l.admit(i,36006)==Admission::parked);l.drain();
+        for(unsigned i=0;i<4;++i){assert(l.admit(i,36007)==Admission::run);l.peers[i].retry(l.sender(i));}
+        assert(l.wire.empty());
+    }
     // A release delivered to peers does not let the owner bypass a stalled or
     // failed reliable send completion. No wall-clock timeout releases its gate.
     for(bool success:{false,true}){

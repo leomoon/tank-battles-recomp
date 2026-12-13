@@ -86,10 +86,12 @@ void Driver::poll(std::span<const Received> incoming,std::span<const SendResult>
             }
             break;
         case Kind::activation_ack:c.activation_ack(r.binding,sender);break;
-        case Kind::request:
-            if(c.latest_frame()>std::numeric_limits<Frame>::max()-lead_){failed_=true;break;}
-            if(const auto p=c.request(sender,{r.binding,r.serial,r.paused},c.latest_frame()+lead_))prepared(*p,send);
+        case Kind::request: {
+            const auto latest=std::max(c.latest_frame(),r.observed);
+            if(latest>std::numeric_limits<Frame>::max()-lead_ || latest-c.latest_frame()>max_lead_frames-lead_)break;
+            if(const auto p=c.request(sender,{r.binding,r.serial,r.paused},latest+lead_))prepared(*p,send);
             break;
+        }
         case Kind::prepare: {
             const auto staged=c.stage(sender,preparation(r),c.latest_frame());
             if(staged==Staged::missed_boundary)missed_boundary(c.latest_frame(),send);
@@ -113,11 +115,24 @@ void Driver::poll(std::span<const Received> incoming,std::span<const SendResult>
 }
 void Driver::retry(const Sender& send) {
     if(failed_)return;
+    const auto& c=coordinator_;
     for(const auto& r:outgoing_)if(r) {
+        bool needed=false;
+        switch(r->kind) {
+        case Kind::capability:needed=!c.enabled();break;
+        case Kind::activate:needed=c.owner() && !c.can_start();break;
+        case Kind::activation_ack:needed=false;break; // Stock reliable delivery owns retries.
+        case Kind::request:needed=!c.pending() && r->serial==c.serial() && r->paused!=c.paused();break;
+        case Kind::prepare:case Kind::arrived:case Kind::missed:
+            needed=c.pending() && r->serial==c.pending()->serial && r->frame==c.pending()->frame;break;
+        case Kind::release:needed=owner_release_==r;break;
+        }
+        if(!needed)continue;
         const auto result=send(*r,true);
         if(result==Queued::rejected || result==Queued::full){failed_=true;return;}
     }
 }
+
 bool Driver::request(bool paused,const Sender& send) {
     auto& c=coordinator_;
     if(failed_ || !c.enabled() || c.pending() || paused==c.paused())return false;
@@ -127,7 +142,7 @@ bool Driver::request(bool paused,const Sender& send) {
         if(!p)return false;
         prepared(*p,send);return !failed_;
     }
-    return emit({Kind::request,c.binding(),c.serial(),0,0,0,paused},send);
+    return emit({Kind::request,c.binding(),c.serial(),0,c.latest_frame(),0,paused},send);
 }
 Admission Driver::admit(Frame frame,const Sender& send) {
     if(failed_ || !coordinator_.enabled())return Admission::parked;

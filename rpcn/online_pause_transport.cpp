@@ -21,7 +21,7 @@ bool valid(const Record& r) {
     if(r.kind==Kind::capability)return !r.serial && !r.frame && !r.observed && !r.paused;
     if(r.capability)return false;
     if(r.kind==Kind::activate || r.kind==Kind::activation_ack)return !r.serial && !r.frame && !r.observed && !r.paused;
-    if(r.kind==Kind::request)return !r.frame && !r.observed;
+    if(r.kind==Kind::request)return !r.frame; // Observed admission lets the owner account for an ahead-of-owner requester.
     if(!r.serial || !r.frame)return false;
     if(r.kind==Kind::arrived)return r.observed==r.frame;
     if(r.kind==Kind::missed)return r.observed>=r.frame;

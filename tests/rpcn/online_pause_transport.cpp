@@ -147,4 +147,6 @@ void delayed_controls() {
     assert(!host.hold() && !guest.hold());
 }
 }
-int main(){codec();routing();bounds_and_completion();delayed_controls();}
+int main(){
+    {Record r{Kind::request,binding,0,0,411,0,true};assert(decode(*encode(r))==r);}
+codec();routing();bounds_and_completion();delayed_controls();}
