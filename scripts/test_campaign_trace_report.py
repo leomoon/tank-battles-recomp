@@ -60,6 +60,23 @@ class CampaignTraceReportTests(unittest.TestCase):
         changed=list(values);changed[13]=99
         b=self.trace('b',[dict(actor,slot=102),dict(end,words=changed)],simulation_phases=[1])
         self.assertEqual(compare(a,b)['status'],'mismatch')
+    def test_future_reconstruction_birth_cannot_identify_previous_actor(self):
+        values=[0]*48;values[1]=1;values[14]=0xa77340
+        actor=self.event(10,serial=100,kind=14,slot=206,generation=1,words=values)
+        end=self.event(10,serial=101,words=values)
+        reset=self.event(0,serial=102,kind=12,words=values)
+        loading=list(values);loading[1]=0;loading[14]=0xa763d0
+        birth=self.event(1,serial=103,kind=17,slot=202,generation=1,words=loading)
+        a=self.trace('a',[actor,end,reset,birth],overwritten=100,simulation_phases=[1])
+        b=self.trace('b',[dict(actor,slot=202),end,reset,birth],overwritten=100,simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'incomplete')
+        self.assertFalse(birth_correspondence([dict(actor,slot=202),reset,birth],10,prefix_complete=False))
+        hit=list(values);hit[19]=202
+        projectile=dict(actor,kind=16,slot=300,words=hit)
+        self.assertFalse(birth_correspondence([projectile,reset,birth],10,prefix_complete=False))
+        changed=list(values);changed[13]=99
+        b=self.trace('b',[dict(actor,slot=202),dict(end,words=changed),reset,birth],overwritten=100,simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
     def test_evicted_identical_loading_birth_cannot_shift_correspondence(self):
         values=[0]*48;values[14:19]=[0xa77340,11,12,13,14]
         birth=self.event(0,kind=17,slot=192,generation=1,words=values)

@@ -68,7 +68,7 @@ def birth_correspondence(events, session, context=(), prefix_complete=True):
     """
     if not isinstance(context,(list,tuple)) or len(context)>65536:
         raise ValueError('Invalid object identity context budget')
-    counts={};result={};known=set();observed=set();ambiguous=set();entries=set()
+    counts={};result={};known=set();observed=set();ambiguous=set();entries=set();before_birth=set()
     for row in context:
         if (not isinstance(row,list) or len(row)!=10 or
             any(type(row[i]) is not int or not 0<=row[i]<=0xffffffff for i in (*range(4),*range(5,10))) or
@@ -84,12 +84,18 @@ def birth_correspondence(events, session, context=(), prefix_complete=True):
         if e['kind']==12:prefix_complete=True
         if e['kind']==1 and len(e['words'])>1 and e['words'][1]==1:
             entries.add(tuple(e[k] for k in ('attempt','chapter','mission','tick')))
+        if e['kind'] in (14,15,16,18):
+            identity=tuple(e[k] for k in ('attempt','chapter','mission','slot'))
+            if identity not in known and identity not in observed:before_birth.add(identity)
+            if e['kind']==16 and len(e['words'])>19 and e['words'][19]:
+                target=identity[:3]+(e['words'][19],)
+                if target not in known and target not in observed:before_birth.add(target)
         if e['kind']!=17 or e.get('session',session)!=session or len(e['words'])<19:continue
         w=e['words']
         if w[1] not in (0,1) or not 0x10000<=w[14]<0xe0000000:continue
         identity=tuple(e[k] for k in ('attempt','chapter','mission','slot'))
         if identity in known:continue
-        if identity in observed:ambiguous.add(identity)
+        if identity in observed or identity in before_birth:ambiguous.add(identity)
         observed.add(identity)
         # An evicted loading prefix can omit earlier identical-position births.
         # Likewise, a window cut within a playing pass cannot number its births.
@@ -100,6 +106,7 @@ def birth_correspondence(events, session, context=(), prefix_complete=True):
         result[key+(occurrence,)]=identity
     # Native reconstruction can precede the next attempt's reliable commit.
     # Reused observation IDs across that reset are not proof of correspondence.
+    # A later birth must never identify an earlier, already observed lifetime.
     return {key:value for key,value in result.items() if value not in ambiguous}
 
 
