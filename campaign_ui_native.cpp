@@ -307,8 +307,11 @@ bool consume_guest_confirm(ppu_context* ctx) {
 }
 extern "C" void tb_campaign_network_reset() {
     // Native teardown also runs while an invitation is being established.
-    // Tank selection can be canceled before the gameplay session is bound.
-    if(!tb::campaign_native::session().descriptor().session && stage!=Stage::tanks)return;
+    // A room can end in shared level/tank selection before gameplay is bound.
+    // Keep only the invitation creation/join stages protected from the native
+    // setup reset, otherwise a departed guest rejects every later invitation.
+    if(!tb::campaign_native::session().descriptor().session && stage!=Stage::tanks &&
+       stage!=Stage::hosting && stage!=Stage::guest_selection)return;
     tb::campaign_native::close();cancel_campaign_offer();
     stage=Stage::idle;selected.reset();owner_widget=0;roster_room=0;roster_members.clear();published_selection.reset();
     invitation_cancelled.store(false,std::memory_order_release);

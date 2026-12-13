@@ -226,6 +226,18 @@ int main(){
  for(auto pending_stage:{Stage::content,Stage::creating,Stage::joining}) {
   stage=pending_stage;selected=d;tb_campaign_network_reset();assert(stage==pending_stage && selected==d);
  }
+ // Native room closure during level selection has no gameplay Session yet.
+ // Both the hosting selector and invited selector must release their filter.
+ for(auto selecting:{Stage::hosting,Stage::guest_selection}) {
+  runtime_session.close();stage=selecting;selected=d;owner_widget=level;
+  roster_room=42;roster_members={16,33};published_selection=std::pair<uint16_t,uint16_t>{0,0};
+  tb_campaign_network_reset();
+  assert(stage==Stage::idle && !selected && !owner_widget && !roster_room && roster_members.empty());
+  assert(!published_selection && attachment(invitation));
+  identity=d.content;allow_join=true;
+  assert(accept(d,"Host") && stage==Stage::joining);cancel(ctx);
+ }
+ join_requests=0;allow_join=false;identity.reset();
  assert(!tb_campaign_briefing_copy(&ctx,0));
  for(auto pending_stage:{Stage::requested,Stage::content,Stage::creating,Stage::hosting,Stage::joining,Stage::guest_selection}) {
   stage=pending_stage;selected=d;owner_widget=level;roster_room=42;
@@ -235,7 +247,7 @@ int main(){
   assert(stage==Stage::idle && !selected && !owner_widget && !roster_room);
   assert(!flow_view.session && !pause_menu && !invitation_cancelled && attachment(invitation));
  }
- assert(network_resets==6);
+ assert(network_resets==8);
  stage=Stage::hosting;selected=d;roster_room=42;roster_members={16,33};published_selection=std::pair<uint16_t,uint16_t>{0,0};
  room=tb::rpcn::RoomMembership{42,16,16,{16,33},d};
  bind_native_roster(ctx);assert(roster_bindings==0 && published_selection);
