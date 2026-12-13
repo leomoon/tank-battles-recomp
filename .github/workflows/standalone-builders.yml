@@ -61,6 +61,8 @@ jobs:
           /tmp/campaign-session
           c++ -std=c++20 -I. tests/rpcn/campaign_input.cpp rpcn/campaign_input.cpp rpcn/campaign_session.cpp -o /tmp/campaign-input
           /tmp/campaign-input
+          c++ -std=c++20 -I. tests/rpcn/online_pause.cpp rpcn/online_pause.cpp -o /tmp/online-pause
+          /tmp/online-pause
       - name: Launcher and overlay test dependencies
         timeout-minutes: 15
         run: |

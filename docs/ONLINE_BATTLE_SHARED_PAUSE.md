@@ -59,3 +59,24 @@ Campaign's pause request currently requires its descriptor and exactly two membe
 The planned Battle coordinator serializes requests through the current room owner, binds decisions to a session nonce, round epoch, roster revision and a future native admitted frame, and explicitly rejects or reschedules a missed boundary. A received room message alone never freezes or resumes a world. Every participant must reach and acknowledge the selected boundary; Resume travels over stock reliable room messaging and is released through an agreed continuation boundary. No participant resumes because a local timeout expires. Capability agreement precedes enabling the feature, and unsupported peers cannot enter a partially paused match.
 
 This completes baseline investigation, not implementation or 3/4-player acceptance. Native integration still must prove complete simulation freeze, continued packet/control delivery, bounded queues, input neutrality, timing after Resume, eliminated-player controls, membership changes and round/session teardown.
+
+## Step 2: Coordinator contract
+
+`rpcn/online_pause.h` and `.cpp` implement a pure title-thread coordinator. `online_pause_room.h` projects an authenticated `RoomMembership` snapshot into its participant set, rejecting Campaign descriptors. Member IDs are stored separately from native controller slots; the coordinator holds at most four human IDs and one pending transition. It has no socket, guest-memory access, wall clock or automatic timeout release, and is not connected to live Battle yet.
+
+Every request and decision is scoped by a nonzero 64-bit session nonce and room, a nonzero 32-bit round epoch and roster revision, and the current owner. The transition serial is 64-bit and cannot wrap. Admission frames are monotonically extended within a round, separate from rendering and native service counters. An owner-proposed boundary must be in the future and no more than 600 admitted frames ahead. The native integration must map these boundaries to stock Battle frames without treating counter reset as ordinary progress.
+
+Each authenticated human must advertise protocol version 1. Unknown or incompatible members block activation; capability reports are immutable within their binding. Activation comes from the owner after compatible reports exist on the receiving peer. The owner cannot start or propose pause until every participant acknowledges activation. There is no silent fallback to a mixed shared/local pause match; room messaging and UI enforcement remain the next integration steps.
+
+| State | Admission and release rule |
+| --- | --- |
+| Running | Any current human can request an explicit pause, scoped to the current serial. The owner serializes one preparation. |
+| Preparing pause | Admit only through the proposed boundary. On reaching it, hold admission and report an acknowledgement. Do not admit the next frame while the barrier is pending. |
+| Paused | Enter only after the owner's full-participant release decision. Further Start/pause requests cannot toggle Resume. |
+| Preparing resume | Keep the world frozen while reaching the common continuation boundary, then park admission there until the full-participant release. |
+| Missed boundary | Hold further admission and report the missed frame. Only an authenticated owner decision with a later target and new serial can reschedule it; old acknowledgements/releases are stale. |
+| Retired | Reject old requests and decisions. Starting a replacement binding requires explicit retirement rather than an accidental second `begin`. |
+
+Rescheduling a pause preparation permits owner-authorized catch-up to its replacement boundary before committing a stable pause. Rescheduling Resume preserves the already-paused state. The adapter must park admission without parking UI or transport, preserve ordered buffered inputs and prevent paused wall time from becoming simulation catch-up. The contract alone does not establish those native properties.
+
+The native test covers all 2/3/4-participant owner and initiator combinations, a different participant resuming, repeated cycles, sparse member IDs, roster projection, unsupported/unknown capabilities, activation acknowledgements, simultaneous requests, held Start, wrong senders, stale bindings/serials, duplicate release, late preparations, rescheduling, missing acknowledgements and bounded future targets. The test is registered in CTest and standalone-builder CI. Strict-warning compilation, AddressSanitizer/UndefinedBehaviorSanitizer (leak checking disabled under the local sandbox) and the three focused pause/Campaign session/input CTests pass. This is contract acceptance, not live multiplayer feature acceptance.
