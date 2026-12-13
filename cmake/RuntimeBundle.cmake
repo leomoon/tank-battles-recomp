@@ -149,7 +149,7 @@ foreach(fixture IN ITEMS draw_groups depth16 nv3089 render_scale window)
         target_sources(vulkan_${fixture} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gpu-fixtures/hooks.c"
             "${PS3RECOMP_DIR}/libs/video/rsx_shader_spirv.cpp" "${PS3RECOMP_DIR}/libs/video/rsx_texture_layout.c")
     endif()
-    target_include_directories(vulkan_${fixture} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PS3RECOMP_DIR}/include" "${PS3RECOMP_DIR}/libs/video" "${Vulkan_INCLUDE_DIRS}")
+    target_include_directories(vulkan_${fixture} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PS3RECOMP_DIR}/include" "${PS3RECOMP_DIR}/libs/video" "${PS3RECOMP_VULKAN_INCLUDE_DIR}" "${Vulkan_INCLUDE_DIRS}")
     target_compile_definitions(vulkan_${fixture} PRIVATE PS3RECOMP_HAVE_SPIRV_TRANSLATION=1 NOMINMAX SDL_MAIN_HANDLED)
     target_link_libraries(vulkan_${fixture} PRIVATE glslang::glslang glslang::SPIRV SDL2::SDL2)
     if(TARGET glslang::glslang-default-resource-limits)
