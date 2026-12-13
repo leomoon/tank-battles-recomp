@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from campaign_trace_report import compare,load,rng_evidence
+from campaign_trace_report import compare,load,rng_evidence,birth_correspondence
 
 
 class CampaignTraceReportTests(unittest.TestCase):
@@ -40,6 +40,26 @@ class CampaignTraceReportTests(unittest.TestCase):
         a=self.trace('a',[self.event(1),self.event(2)])
         b=self.trace('b',[self.event(1)])
         self.assertEqual(compare(a,b)['status'],'incomplete')
+    def test_invalid_or_conflicting_identity_context_is_rejected(self):
+        identity=[1,0,4,100,None,0xa77340,0,0,0,0]
+        self.assertTrue(birth_correspondence([],10,[identity]))
+        for context in ([identity,identity],[[1]],[[*identity[:5],0,*identity[6:]]]):
+            with self.assertRaises(ValueError):birth_correspondence([],10,context)
+        with self.assertRaisesRegex(ValueError,'budget'):
+            birth_correspondence([],10,[identity]*65537)
+        values=[0]*48;values[14:18]=[0xa77340,1,2,3]
+        first=self.event(0,kind=17,slot=100,words=values)
+        self.assertFalse(birth_correspondence([first,dict(first,serial=2)],10))
+    def test_evicted_birth_cannot_make_local_id_offset_a_world_failure(self):
+        values=[0]*48;values[1]=1;values[14]=0xa77340
+        actor=self.event(1,serial=0,kind=14,slot=100,generation=1,words=values)
+        end=self.event(1,serial=1)
+        a=self.trace('a',[actor,end],simulation_phases=[1])
+        b=self.trace('b',[dict(actor,slot=102),end],simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'incomplete')
+        changed=list(values);changed[13]=99
+        b=self.trace('b',[dict(actor,slot=102),dict(end,words=changed)],simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
     def test_animation_request_context_is_not_filtered_as_rng_domain(self):
         values=[0]*48;values[1]=1;values[14:16]=[0xa763d0,3]
         request=self.event(1,kind=28,slot=300,words=values)
@@ -165,6 +185,28 @@ class CampaignTraceReportTests(unittest.TestCase):
         self.assertEqual(compare(a,b)['status'],'mismatch')
         b=self.trace('b',[dict(birth,words=[0,1,99],generation=1),end])
         self.assertEqual(compare(a,b)['status'],'mismatch')
+    def test_initial_cleanup_objects_do_not_rename_playing_projectiles(self):
+        def birth(slot,tick,kind,phase=1):
+            values=[0]*48;values[1]=phase;values[14]=kind;values[15:19]=[11,12,13,14]
+            return self.event(tick,kind=17,slot=slot,generation=1,words=values)
+        initial=birth(1,0,0xa77340,0)
+        cleanup=birth(2,0,0xa76360,0)
+        bullet=birth(2,10,0xa765e0)
+        hit=self.event(10,kind=16,slot=2,generation=1,words=list(bullet['words']))
+        hit['words'][19]=1
+        def numbered(rows):return [dict(e,serial=i) for i,e in enumerate(rows)]
+        a=self.trace('a',numbered([initial,bullet,hit,self.event(10)]),simulation_phases=[1])
+        other_initial=dict(initial,slot=3,tick=5)
+        other_hit=dict(hit,slot=4,words=list(hit['words']));other_hit['words'][19]=3
+        right=numbered([cleanup,other_initial,dict(bullet,slot=4),other_hit,self.event(10)])
+        b=self.trace('b',right,simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'match')
+        changed=list(other_hit['words']);changed[21]=999
+        b=self.trace('b',numbered([cleanup,other_initial,dict(bullet,slot=4),dict(other_hit,words=changed),self.event(10)]),simulation_phases=[1])
+        self.assertEqual(compare(a,b)['status'],'mismatch')
+        # A projectile born at a different playing tick is never paired.
+        b=self.trace('b',numbered([cleanup,other_initial,dict(bullet,slot=4,tick=11),other_hit,self.event(10)]),simulation_phases=[1])
+        self.assertNotEqual(compare(a,b)['status'],'match')
     def test_render_driven_result_passes_are_explicitly_outside_playing_scope(self):
         playing=self.event(1,words=[0,1,10])
         local_result=self.event(2,words=[10,2,10])

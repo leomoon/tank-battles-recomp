@@ -8,7 +8,7 @@ from collections import Counter
 import glob
 import json
 from pathlib import Path
-from campaign_trace_report import compare, load
+from campaign_trace_report import compare, load, birth_correspondence
 
 POLICY = ('schema', 'session', 'tick_basis', 'shared_rng_domains',
           'simulation_phases', 'batch_layout', 'execution_layout')
@@ -81,12 +81,21 @@ def write_interval(capture, output, epoch, start, end):
     if any(s not in records for s in range(first, last + 1)):
         raise ValueError('Missing observation serial inside declared interval')
     rows = [records[s] for s in range(first, last + 1)]
+    # Preserve observed birth evidence needed to interpret local IDs after
+    # trimming away loading/prefix events. This is metadata, not filled ticks.
+    required={(r['attempt'],r['chapter'],r['mission'],r['slot']) for r in rows if r['kind'] in (14,15,16,17,18)}
+    required.update((r['attempt'],r['chapter'],r['mission'],r['words'][19]) for r in rows if r['kind']==16 and len(r['words'])>19)
+    construction=max([s for s,r in records.items() if r['kind']==12 and s<=first],default=min(records))
+    births=birth_correspondence([records[s] for s in sorted(records) if construction<=s<=last],header['session'],header.get('object_identities',()))
+    identities=[[*identity,key[3],*key[4],key[5]] for key,identity in births.items() if identity in required]
+    if len(identities)>65536:raise ValueError('Object identity context budget exceeded')
     # Old result animation can share the new attempt before scene construction
     # resets its local tick. It cannot become a second playing interval here.
     for row in rows:
         if row['kind'] == 2 and row['words'][1] == 1 and not start <= row['tick'] <= end:
             raise ValueError('Unexpected gameplay tick inside interval serial range')
     h = dict(header, complete=True, overwritten=0, dropped=0,
+             object_identity_layout=1,object_identities=identities,
              scope='declared_gameplay_interval',
              interval=dict(epoch=list(epoch), first_tick=start, last_tick=end),
              provenance=dict(provenance, serial_range=[first, last]))

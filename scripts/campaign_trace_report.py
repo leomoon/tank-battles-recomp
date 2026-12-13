@@ -51,10 +51,49 @@ def load(path):
     if not rows or rows[0].get('schema')!=1:
         raise ValueError('Missing Campaign trace header')
     header=rows[0];events=rows[1:]
+    if header.get('object_identity_layout',1)!=1:
+        raise ValueError('Unsupported object identity context')
     serials=[e['serial'] for e in events]
     if serials and serials!=list(range(serials[0],serials[-1]+1)):
         raise ValueError('Missing or duplicate trace serial')
     return header,events
+
+
+def birth_correspondence(events, session, context=()):
+    """Map observed lifetimes by birth evidence, never allocation addresses.
+
+    Loading may finish at different local ticks. Initial objects therefore use
+    class, initial position and same-position occurrence; playing births also
+    require the same simulation tick. Missing births remain unmapped.
+    """
+    if not isinstance(context,(list,tuple)) or len(context)>65536:
+        raise ValueError('Invalid object identity context budget')
+    counts={};result={};known=set();observed=set();ambiguous=set()
+    for row in context:
+        if (not isinstance(row,list) or len(row)!=10 or
+            any(type(row[i]) is not int or not 0<=row[i]<=0xffffffff for i in (*range(4),*range(5,10))) or
+            row[4] is not None and (type(row[4]) is not int or not 0<=row[4]<2**64) or
+            not row[3] or not 0x10000<=row[5]<0xe0000000):
+            raise ValueError('Invalid object identity context record')
+        key=tuple(row[:3])+(row[4],tuple(row[5:9]),row[9]);identity=tuple(row[:4])
+        if key in result or identity in known:raise ValueError('Duplicate object identity context')
+        result[key]=identity;known.add(identity)
+        counts[key[:-1]]=max(counts.get(key[:-1],0),row[9]+1)
+    for e in events:
+        if e['kind']!=17 or e.get('session',session)!=session or len(e['words'])<19:continue
+        w=e['words']
+        if w[1] not in (0,1) or not 0x10000<=w[14]<0xe0000000:continue
+        identity=tuple(e[k] for k in ('attempt','chapter','mission','slot'))
+        if identity in known:continue
+        if identity in observed:ambiguous.add(identity)
+        observed.add(identity)
+        key=tuple(e[k] for k in ('attempt','chapter','mission'))
+        key+=(e['tick'] if w[1]==1 else None,tuple(w[14:18]))
+        occurrence=counts.get(key,0);counts[key]=occurrence+1
+        result[key+(occurrence,)]=identity
+    # Native reconstruction can precede the next attempt's reliable commit.
+    # Reused observation IDs across that reset are not proof of correspondence.
+    return {key:value for key,value in result.items() if value not in ambiguous}
 
 
 def compare(left,right):
@@ -86,7 +125,15 @@ def compare(left,right):
         return {'status':'incomplete','reason':'Incompatible admitted batch trace layout'}
     if ah.get('execution_layout',1)!=bh.get('execution_layout',1):
         return {'status':'incomplete','reason':'Incompatible execution observation layout'}
-    def words(event):
+    births=[birth_correspondence(events,ah['session'],header.get('object_identities',()))
+            for events,header in ((a,ah),(b,bh))]
+    right_ids={births[1][key]:value[-1] for key,value in births[0].items() if key in births[1]}
+    def object_id(event, value):
+        key=tuple(event[k] for k in ('attempt','chapter','mission'))+(value,)
+        return right_ids.get(key,value)
+    def known_object(event, value):
+        return tuple(event[k] for k in ('attempt','chapter','mission'))+(value,) in right_ids
+    def words(event, side=0):
         values=list(event['words'])
         if event['kind']==4:
             # Admission observes local state before the next completed pass.
@@ -97,6 +144,7 @@ def compare(left,right):
             return values
         if event['kind']==16 and len(values)>20:
             # Target ID is monotonically unique; its address-reuse count is local.
+            if side:values[19]=object_id(event,values[19])
             values[20]=0
         if domains==[1]:
             for i in (10,11,32,33,36):
@@ -161,12 +209,24 @@ def compare(left,right):
             coverage.append(dict(key=key,reason='Unequal gameplay event coverage',left_events=len(ae),right_events=len(be)))
             continue
         for order,(le,re) in enumerate(zip(ae,be)):
+            unknown_identity=(le['kind']==re['kind'] and le['kind'] in (14,15,16,17,18) and
+                              len(le['words'])>=19 and len(re['words'])>=19 and
+                              le['slot']!=re['slot'] and not known_object(re,re['slot']))
+            if unknown_identity:
+                coverage.append(dict(key=key,reason='Missing comparable object birth identity'))
+                if le['kind']!=17:continue
+            if (le['kind']==re['kind']==16 and len(le['words'])>20 and len(re['words'])>20 and
+                le['words'][19]!=re['words'][19] and not known_object(re,re['words'][19])):
+                coverage.append(dict(key=key,reason='Missing comparable projectile target birth'))
+                continue
             for field in ('kind','slot','generation','frame','words'):
+                if field=='slot' and unknown_identity:continue
                 if field=='generation' and le['kind'] in (14,15,16,17,18):
                     # Lifetime IDs increase per birth. Generation here counts
                     # reuse of a process-local address, not shared actor identity.
                     continue
-                lv,rv=(words(le),words(re)) if field=='words' else (le[field],re[field])
+                lv,rv=(words(le),words(re,1)) if field=='words' else (le[field],re[field])
+                if field=='slot' and le['kind'] in (14,15,16,17,18):rv=object_id(re,rv)
                 if lv!=rv:
                     result=dict(status='mismatch',key=key,event=order,kind=le['kind'],field=field,
                                 subsystem=KINDS[le['kind']])
