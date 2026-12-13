@@ -142,6 +142,7 @@ int main() {
         assert(vm_read8(command+12)==4 && vm_read8(command+14)==slot && vm_read8(command+0x48)==slot);
     }
     assert(tb_campaign_native_expand(&ctx) && admitted.size()==16);
+    assert(!tb::campaign_native::players_ready());
     // Native binding installs generators for the owning human and host AI.
     for(unsigned i=0;i<3;++i) {
         const unsigned offset=i==0?0x14:i==1?0x10:4;
@@ -162,8 +163,14 @@ int main() {
     assert(generator_types.size()==13 && generator_types[0]==0);
     for(unsigned i=1;i<13;++i)assert(generator_types[i]==1);
     assert(bind(0)==local && generator_types.size()==13);
+    assert(tb::campaign_native::players_ready());
+    vm_write32(0x80000+0x30,1);assert(!tb::campaign_native::players_ready());
+    vm_write32(0x80000+0x30,0);vm_write32(0x80000,0);assert(!tb::campaign_native::players_ready());
+    vm_write32(0x80000,0xa76ac8);
     tb_campaign_native_retire_controller(0x80000);
+    assert(!tb::campaign_native::players_ready());
     assert(bind(0)!=local && disposed_generators==1);
+    assert(tb::campaign_native::players_ready());
     constexpr uint32_t raw=0x90000;
     vm_write32(raw,0xa78ac8);vm_write8(raw+12,3);vm_write8(raw+13,1);vm_write8(raw+14,1);
     ctx.lr=0x0016273c;ctx.gpr[4]=raw;

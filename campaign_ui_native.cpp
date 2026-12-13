@@ -538,7 +538,7 @@ extern "C" int tb_campaign_briefing_gate(void*,int confirmed) {
     if(!session.descriptor().session)return confirmed!=0;
     if(flow_view.session!=session.descriptor().session || flow_view.attempt!=session.attempt())return 0;
     flow_view.briefing=true;flow_view.briefing_confirm|=confirmed!=0;
-    if(session.phase()==campaign::Phase::loading || session.phase()==campaign::Phase::briefing)
+    if((session.phase()==campaign::Phase::loading || session.phase()==campaign::Phase::briefing) && tb::campaign_native::players_ready())
         tb::campaign_native::flow_ready(flow_view.briefing_confirm);
     if(session.phase()!=campaign::Phase::intro || flow_view.briefing_released)return 0;
     flow_view.briefing_released=true;return 1;
@@ -574,7 +574,7 @@ extern "C" void tb_campaign_flow_poll(void* context) {
     if(!d.session || session.phase()==campaign::Phase::exited || !app())return;
     if(flow_view.session==d.session && flow_view.attempt==session.attempt()) {
         if(flow_view.retrying)tb::campaign_native::flow_retry();
-        if(flow_view.briefing && (session.phase()==campaign::Phase::loading || session.phase()==campaign::Phase::briefing))
+        if(flow_view.briefing && tb::campaign_native::players_ready() && (session.phase()==campaign::Phase::loading || session.phase()==campaign::Phase::briefing))
             tb::campaign_native::flow_ready(flow_view.briefing_confirm);
         if(flow_view.debrief && (session.phase()==campaign::Phase::playing || session.phase()==campaign::Phase::debrief))
             tb::campaign_native::flow_ready(flow_view.debrief_confirm);

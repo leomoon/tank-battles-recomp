@@ -44,6 +44,7 @@ void tb_show_network_toast(const char*,const char*){}
 
 static std::optional<std::array<uint8_t,32>> identity;
 static bool allow_join=false;
+static bool ready_players=true;
 static unsigned join_requests=0;
 std::optional<std::array<uint8_t,32>> tank_battles_campaign_identity(){return identity;}
 namespace tb::campaign_native {
@@ -51,6 +52,7 @@ rpcn::campaign::Session& session(){return runtime_session;}
 void close(){runtime_session.close();shared_paused=false;}
 void capture_progress(uint32_t){}
 bool paused(){return shared_paused;}
+bool players_ready(){return ready_players;}
 rpcn::campaign::input::PauseState pause_state(){return {unsigned(shared_paused),shared_paused};}
 bool pause_request(bool,uint16_t,uint64_t,uint32_t,uint32_t){++requests;return true;}
 void flow_ready(bool){++ready_calls;}
@@ -180,7 +182,10 @@ int main(){
   assert(runtime_session.ready(33,d.session,c->transition));assert(runtime_session.apply(*c,16,0));return *c;
  };
  tb_campaign_flow_round(&ctx);assert(vm_read32(0x1002c)==0);
- assert(!tb_campaign_briefing_gate(&ctx,1));assert(ready_calls);
+ const auto before_players=ready_calls;ready_players=false;
+ assert(!tb_campaign_briefing_gate(&ctx,1));assert(ready_calls==before_players);
+ assert(flow_view.briefing_confirm); // Early confirmation remains latched.
+ ready_players=true;assert(!tb_campaign_briefing_gate(&ctx,0));assert(ready_calls==before_players+1);
  advance(tb::rpcn::campaign::Phase::briefing);assert(!tb_campaign_briefing_gate(&ctx,0));
  advance(tb::rpcn::campaign::Phase::intro);assert(tb_campaign_briefing_gate(&ctx,0));assert(!tb_campaign_briefing_gate(&ctx,1));
  advance(tb::rpcn::campaign::Phase::playing);advance(tb::rpcn::campaign::Phase::debrief);

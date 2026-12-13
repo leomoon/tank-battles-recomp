@@ -6,6 +6,7 @@ namespace tb::campaign_native {
 bool open(const rpcn::campaign::Descriptor&,uint16_t local,const std::array<uint8_t,32>& content,uint8_t host_peer,uint8_t guest_peer,bool native_loading=false);
 void close();
 void capture_progress(uint32_t scene);
+bool players_ready();
 rpcn::campaign::Session& session();
 void generations(const std::array<uint32_t,16>&);
 void simulation(uint64_t tick,float delta);

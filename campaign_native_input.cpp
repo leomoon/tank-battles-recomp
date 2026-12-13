@@ -122,6 +122,14 @@ bool open(const rpcn::campaign::Descriptor& d,uint16_t local,const std::array<ui
     TB_CAMPAIGN_TRACE_BIND(d.session,runtime.session.attempt());return true;
 }
 void close(){restore_progress();TB_CAMPAIGN_TRACE_FLUSH(2);TB_CAMPAIGN_TRACE_BIND(0,0);runtime=Runtime{};}
+bool players_ready() {
+    if(!active())return false;
+    for(unsigned slot=0;slot<2;++slot) {
+        const auto controller=runtime.controllers[slot];
+        if(!range(controller,0x7c) || vm_read32(controller)!=0xa76ac8 || vm_read32(controller+0x30)!=slot)return false;
+    }
+    return true;
+}
 void capture_progress(uint32_t scene) {
     if(!active() || runtime.session.host() || runtime.progress_scene || !range(scene,0x1ff8))return;
     for(unsigned i=0;i<runtime.progress.size();++i)runtime.progress[i]=vm_read8(scene+0x1e48+i);
