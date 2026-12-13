@@ -256,6 +256,45 @@ int main(){
  assert(vm_read32(0x10028)==1 && vm_read32(vm_read32(0x10020)+0xfb8+0x520)==2);
  assert(!tb_campaign_join_selector(&ctx));
  cancel(ctx);assert(stage==Stage::idle && attachment(invitation));
+ // The native teardown hook must retire UI/input latches in every bound
+ // lifecycle phase, for both roles.
+ // Reopening immediately must not inherit a prior confirmation or pause.
+ for(uint16_t local:{16,33})for(auto phase:{campaign::Phase::selection,campaign::Phase::tanks,
+     campaign::Phase::loading,campaign::Phase::briefing,campaign::Phase::intro,
+     campaign::Phase::playing,campaign::Phase::debrief,campaign::Phase::transition}) {
+  runtime_session.close();assert(runtime_session.open(d,local,d.content));
+  campaign::Session leader;assert(leader.open(d,d.host,d.content));
+  for(auto to:{campaign::Phase::tanks,campaign::Phase::loading,campaign::Phase::briefing,
+      campaign::Phase::intro,campaign::Phase::playing,campaign::Phase::debrief,campaign::Phase::transition}) {
+   if(runtime_session.phase()==phase)break;
+   const auto commit=leader.propose(to,campaign::Action::advance,0,0,0,0);assert(commit);
+   assert(runtime_session.stage(*commit,d.host,0));
+   assert(leader.ready(d.guest,d.session,commit->transition));
+   assert(runtime_session.ready(local==d.host?d.guest:d.host,d.session,commit->transition));
+   assert(leader.apply(*commit,d.host,0));assert(runtime_session.apply(*commit,d.host,0));
+  }
+  assert(runtime_session.phase()==phase);
+  room=tb::rpcn::RoomMembership{42,16,local,{16,33},d};
+  stage=Stage::tanks;selected=d;owner_widget=level;roster_room=42;roster_members={16,33};
+  published_selection=std::pair<uint16_t,uint16_t>{0,0};invitation_cancelled=true;
+  flow_view.session=d.session;flow_view.briefing_confirm=true;flow_view.briefing_released=true;
+  flow_view.debrief_confirm=true;flow_view.result_closing=true;flow_view.retrying=true;
+  flow_view.result_release=77;flow_view.result_consumed=76;
+  pause_presenting=true;pause_menu_seen=true;pause_menu=menu_object;
+  pause_session=d.session;pause_request_serial=9;pause_request_value=true;shared_paused=true;
+  tb_campaign_network_reset();
+  assert(!runtime_session.descriptor().session && !runtime_session.pending() && !shared_paused);
+  assert(stage==Stage::idle && !selected && !owner_widget && !roster_room && roster_members.empty() && !published_selection);
+  assert(!invitation_cancelled && !flow_view.session && !flow_view.briefing_confirm && !flow_view.briefing_released);
+  assert(!flow_view.debrief_confirm && !flow_view.result_closing && !flow_view.retrying);
+  assert(!flow_view.result_release && !flow_view.result_consumed);
+  assert(!pause_presenting && !pause_menu_seen && !pause_menu && !pause_session);
+  assert(pause_request_serial==~0u && !pause_request_value && attachment(invitation));
+  tb_campaign_network_reset();assert(stage==Stage::idle && attachment(invitation));
+  auto reopened=d;reopened.session+=1000;
+  assert(runtime_session.open(reopened,local,reopened.content,campaign::Phase::loading));
+  assert(runtime_session.attempt()==1 && !runtime_session.pending() && !runtime_session.paused());
+ }
 }
 ''')
             exe=out/'selection'
