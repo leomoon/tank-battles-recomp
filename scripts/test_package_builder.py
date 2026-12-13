@@ -21,6 +21,27 @@ import package_resources
 
 
 class LauncherSourceTests(unittest.TestCase):
+    def test_campaign_adapters_compile_from_packaged_resources_only(self):
+        compiler = shutil.which('c++') or shutil.which('clang++')
+        if not compiler:
+            self.skipTest('C++ compiler unavailable')
+        with tempfile.TemporaryDirectory(prefix='tb packaged headers ') as temporary:
+            root = Path(temporary)
+            resources = root / 'resources'
+            package_resources.assemble(resources, None, None, 'fixture')
+            sdk = resources / 'external/ps3recomp'
+            generated = root / 'generated'
+            generated.mkdir()
+            subprocess.run([sys.executable, str(sdk/'tools/make_smoke_elf.py'),
+                            '--out', str(generated/'smoke.elf'), '--header', str(generated/'ppu_recomp.h')],
+                           check=True, capture_output=True)
+            for source in ('campaign_ui_native.cpp', 'campaign_native_input.cpp', 'campaign_trace.cpp'):
+                result = subprocess.run([compiler, '-std=c++20', '-fsyntax-only', '-DTB_DEVELOPER_DIAGNOSTICS=0',
+                                         '-I'+str(resources), '-I'+str(generated), '-I'+str(sdk/'include'),
+                                         '-I'+str(sdk/'runtime/ppu'), str(resources/source)],
+                                        cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_installed_launcher_has_shared_settings_and_smoke_sources(self):
         resources = set(package_resources.resource_files())
         self.assertTrue({"player_settings.cpp", "player_settings.h", "launcher/display_smoke.h",
