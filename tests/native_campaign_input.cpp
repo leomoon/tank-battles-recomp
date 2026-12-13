@@ -461,6 +461,22 @@ int main() {
         tb::campaign_native::close();assert(!tb_campaign_native_animations_local());
     }
     assert(countdowns[0]==countdowns[1] && countdowns[0][3]==0);
+    // Playback uses a separate absolute integer clock. Equal registry deltas
+    // alone cannot align completion when peer clock phases differ by <1 ms.
+    constexpr uint32_t playback=0xc4000;
+    std::array<unsigned,2> completed_at{};
+    for(unsigned role=0;role<2;++role) {
+        std::fill(memory.begin()+playback,memory.begin()+playback+0x40,0);
+        vm_write32(playback+0x14,35);vm_write8(playback+0x18,0);
+        vm_write32(playback+0x2c,std::bit_cast<uint32_t>(1.f));vm_write8(playback+0x39,0);
+        for(unsigned frame=0;frame<10;++frame) {
+            ctx.gpr[3]=playback;ctx.gpr[4]=1000+uint64_t(frame*1000./60+(role?0.:.9));
+            ctx.gpr[2]=0xae26e0;func_002F44A8(&ctx);
+            if(vm_read32(playback+4)>=34) {completed_at[role]=frame;break;}
+        }
+        assert(completed_at[role]);
+    }
+    assert(completed_at[0]!=completed_at[1]); // Reproduces the impaired-link playback split.
     assert(tb::campaign_native::open(d,1,d.content,0,1,true));setup_animation();
     vm_write32(state+0x6d8,0);assert(!tb_campaign_native_animations_local());
     ctx.fpr[1]=.25;tb_campaign_native_animations_step(&ctx);assert(std::bit_cast<float>(vm_read32(animation+0x18))==1.f);

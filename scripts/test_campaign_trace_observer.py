@@ -40,7 +40,8 @@ int main(){
  put(0x5002c,88);memory[0x5000e]=0x21;put(0x500ac,0x12345678);
  put(0x50088,0x11112222);put(0x5008c,0x33334444);
  put(0x60920,4);put(0x601ac,0x3f800000);
- put(0x60000,0xa763d0);put(0x60338,3);put(0x6032c,0x90000);put(0x90018,0x3f000000);
+ put(0x60000,0xa763d0);put(0x60338,3);put(0x6032c,0x90000);put(0x90018,0x3f000000);put(0x9000c,0x91000);put(0x91000,0xa80904);
+ put(0x91024,0x3f800000);put(0x91028,0x3f000000);put(0x9102c,0x3f800000);
  put(0x80004,0x80100);put(0x80114,0x7a9e4);
  const auto original=memory;
  ppu_context ctx;ctx.fpr[1]=0.125;
@@ -67,6 +68,8 @@ int main(){
  ctx.gpr[4]=2;ctx.gpr[5]=7;ctx.gpr[6]=8;ctx.gpr[7]=9;ctx.lr=0x3fce4;
  tb_campaign_trace(&ctx,28,0x60000);tb_campaign_trace(&ctx,23,0);
  tb_campaign_trace(&ctx,28,0); // Invalid object must neither read nor rebind.
+ ctx.gpr[4]=123456;ctx.lr=0x123450;tb_campaign_trace(&ctx,29,0x91000);
+ tb_campaign_trace(&ctx,29,0);tb_campaign_trace(&ctx,29,0x90000);
  tb_campaign_trace_flush(1);tb_campaign_trace(&ctx,99,0);
  return original==memory?0:1;
 }
@@ -98,6 +101,12 @@ int main(){
             self.assertEqual(batch['tick'],1)
             self.assertEqual(batch['words'][45],0x12345678)
             self.assertFalse(any(row['kind']==99 for row in rows[1:]))
+            playback=[row for row in rows[1:] if row['kind']==29]
+            self.assertEqual(len(playback),1)
+            self.assertGreater(playback[0]['slot'],0)
+            self.assertEqual(playback[0]['words'][14:18],[0xa80904,123456,0x3f800000,0x3f000000])
+            self.assertEqual(playback[0]['caller'],0x123450)
+            self.assertNotIn(0x91000,playback[0]['words'])
             admitted=next(row for row in reversed(rows[1:]) if row['kind']==6)
             self.assertEqual(admitted['words'][23],7)
             self.assertEqual(admitted['words'][14],0xbf800000)

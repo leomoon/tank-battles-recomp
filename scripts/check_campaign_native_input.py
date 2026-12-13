@@ -6,7 +6,7 @@ import struct
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
-FUNCTIONS=('00172DC0','00172F60','00173914','00159D68','00173138','001731AC','00159934','0015AABC','00845368','0084535C','0015A4F0','0015B924','0008B070','00013B38','00177F5C')
+FUNCTIONS=('00172DC0','00172F60','00173914','00159D68','00173138','001731AC','00159934','0015AABC','00845368','0084535C','0015A4F0','0015B924','0008B070','00013B38','00177F5C','002F44A8')
 
 
 def main():
@@ -32,7 +32,7 @@ def main():
     provided=set(FUNCTIONS)|{'00012E44','00154508','001AF47C','007A1C54','00795984','00013004','00012FE0','0093D7E4','0001F2E4','00033AB0','00795F48','0017A798'}
     calls=set(re.findall(r'func_([0-9A-F]+)\(ctx\)',body))-provided
     traps=''.join(f'void func_{n}(ppu_context*) {{ std::abort(); }}\n' for n in sorted(calls))
-    source.write_text(preamble+'\n#include <cstdlib>\n'+body+traps)
+    source.write_text(preamble+'\n#include <cstdlib>\n#include "campaign_native_input.h"\n#include "campaign_trace.h"\n'+body+traps)
     elf=args.elf.read_bytes();phoff=struct.unpack_from('>Q',elf,32)[0];stride,count=struct.unpack_from('>HH',elf,54)
     segments=[]
     for n in range(count):
@@ -48,6 +48,7 @@ def main():
             raise ValueError('Unexpected native compact-message virtual method')
     offsets={int(v,16) for v in re.findall(r'ctx->gpr\[2\] \+ -0x([0-9A-F]+)',body)}
     values={toc-o:word(toc-o) for o in offsets}
+    values.update({toc+offset:word(toc+offset) for offset in (0x64c,0x658,0x65c)})
     table=word(toc-0x2680)
     values.update({table+n*4:word(table+n*4) for n in range(26)})
     (args.output/'native_constants.h').write_text('static const unsigned constants[][2]={'+','.join('{'+str(at)+','+str(value)+'}' for at,value in sorted(values.items()))+'};\n')

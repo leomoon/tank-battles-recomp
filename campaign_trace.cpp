@@ -36,6 +36,8 @@ struct Observer {
     std::array<ObjectState,4096> object_states{};
     struct AnimationState {uint32_t id=0;std::array<uint32_t,12> values{};};
     std::array<AnimationState,4096> animation_states{};
+    struct PlaybackOwner {uint32_t address=0,id=0;};
+    std::array<PlaybackOwner,4096> playback_owners{};
     std::array<std::array<uint32_t,9>,16> result_states{};
     std::array<bool,16> result_seen{};
     bool active=false;
@@ -99,7 +101,7 @@ extern "C" void tb_campaign_trace_bind(uint64_t session,uint32_t attempt) {
     if(o.session==session && o.attempt==attempt)return;
     o.requested.store(true);o.session=session;o.attempt=attempt;o.tick=0;
     o.frozen=false;
-    o.frame=o.network_frame=0xffffffffu;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.animation_states={};o.result_seen={};
+    o.frame=o.network_frame=0xffffffffu;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.animation_states={};o.playback_owners={};o.result_seen={};
 }
 extern "C" void tb_campaign_trace_flush(unsigned reason) {
     auto& o=observer();if(!o.active)return;
@@ -116,7 +118,7 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
     std::lock_guard guard(o.mutex);
     if(o.frozen && kind!=12)return;
     if(kind==12)o.frozen=false;
-    if(kind==12){o.requested.store(true);if(!o.session)++o.attempt;o.tick=0;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.animation_states={};o.result_seen={};o.frame=o.network_frame=0xffffffffu;}
+    if(kind==12){o.requested.store(true);if(!o.session)++o.attempt;o.tick=0;o.actors={};o.generations={};o.draws={};o.objects={};o.object_states={};o.animation_states={};o.playback_owners={};o.result_seen={};o.frame=o.network_frame=0xffffffffu;}
     if(kind==1 || kind==2 || kind==12)current_object={};
     if(kind==26) {
         // The base update can be reached through a native trampoline after
@@ -232,6 +234,25 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
         e.words[23]=word(playback);e.words[24]=word(word(e.words[23]+0x1c));
         e.words[25]=word(playback+4);e.words[26]=word(playback+0x14);
         std::memcpy(&e.words[27],&ctx->fpr[1],sizeof(double));
+    } else if(kind==29) {
+        // Native playback receives an integer clock, independently of the
+        // registry's floating fade delta. Associate only previously observed
+        // Block playback handles; local allocation addresses never leave here.
+        if(!valid(object,0x40) || word(object)!=0xa80904)return;
+        const auto owner=o.playback_owners[(object>>4)%o.playback_owners.size()];
+        if(owner.address!=object || !owner.id)return;
+        e.slot=owner.id;e.words[14]=word(object);
+        e.words[15]=uint32_t(ctx->gpr[4]);e.words[26]=uint32_t(ctx->gpr[4]>>32);
+        e.words[16]=word(object+0x24);e.words[17]=word(object+0x28);
+        e.words[18]=word(object+4);e.words[19]=word(object+0x14);
+        e.words[20]=word(object+0x2c);
+        e.words[21]=vm_read8(object+0x38);e.words[22]=vm_read8(object+0x39);
+        auto stack=uint32_t(ctx->gpr[1]);
+        for(unsigned i=0;i<3 && valid(stack,8);++i) {
+            const auto previous=word(stack+4);
+            if(previous<=stack || !valid(previous,24))break;
+            e.words[23+i]=word(previous+20);stack=previous;
+        }
     } else if(kind==13) {
         // The concrete native draw updates the 64-bit LCG at +0x28. Domain
         // identity is established from the two native registry entries.
@@ -267,6 +288,8 @@ extern "C" void tb_campaign_trace(void* context,unsigned kind,unsigned object) {
                 const auto playback=word(active+0x0c),table=word(playback);
                 animation.words[22]=table;
                 animation.words[23]=word(word(table+0x1c));
+                if(valid(playback,0x40))
+                    o.playback_owners[(playback>>4)%o.playback_owners.size()]={playback,handle.id};
                 animation.words[24]=word(playback+4);
                 animation.words[25]=word(playback+0x14);
                 auto& previous=o.animation_states[handle.id%o.animation_states.size()];
