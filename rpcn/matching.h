@@ -17,6 +17,7 @@ struct RoomMembership {
     uint16_t owner=0,local=0;
     std::vector<uint16_t> members;
     std::optional<campaign::Descriptor> campaign;
+    std::vector<std::pair<uint16_t,uint64_t>> pause_capabilities;
 };
 // A copy of the authenticated Matching2 roster. Ambiguous contexts return none.
 std::optional<RoomMembership> active_room_membership();

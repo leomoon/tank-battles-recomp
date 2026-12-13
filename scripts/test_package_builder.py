@@ -35,7 +35,7 @@ class LauncherSourceTests(unittest.TestCase):
             subprocess.run([sys.executable, str(sdk/'tools/make_smoke_elf.py'),
                             '--out', str(generated/'smoke.elf'), '--header', str(generated/'ppu_recomp.h')],
                            check=True, capture_output=True)
-            for source in ('campaign_ui_native.cpp', 'campaign_native_input.cpp', 'campaign_trace.cpp'):
+            for source in ('battle_pause_native.cpp', 'campaign_ui_native.cpp', 'campaign_native_input.cpp', 'campaign_trace.cpp'):
                 result = subprocess.run([compiler, '-std=c++20', '-fsyntax-only', '-DTB_DEVELOPER_DIAGNOSTICS=0',
                                          '-I'+str(resources), '-I'+str(generated), '-I'+str(sdk/'include'),
                                          '-I'+str(sdk/'runtime/ppu'), str(resources/source)],
@@ -49,7 +49,9 @@ class LauncherSourceTests(unittest.TestCase):
 
     def test_campaign_consumer_has_adapters_and_transitive_patchers(self):
         resources = set(package_resources.resource_files())
-        self.assertTrue({"campaign_ui_native.cpp", "campaign_ui_native.h",
+        self.assertTrue({"battle_pause_native.cpp", "battle_pause_native.h", "rpcn/online_pause_driver.h",
+                         "rpcn/online_pause.h", "rpcn/online_pause_transport.h",
+                         "scripts/patch_battle_pause.py", "campaign_ui_native.cpp", "campaign_ui_native.h",
                          "campaign_native_input.cpp", "campaign_native_input.h",
                          "campaign_trace.cpp", "campaign_trace.h", "campaign_trace_ring.h",
                          "rpcn/campaign_input.h", "rpcn/campaign_session.h", "rpcn/content_identity.h",

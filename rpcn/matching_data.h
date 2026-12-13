@@ -60,6 +60,7 @@ struct RoomResult {
     std::vector<std::pair<uint16_t,std::string>> member_names;
     std::string owner_npid;
     bool campaign_attribute_available=true;
+    std::vector<std::pair<uint16_t,uint64_t>> pause_capabilities;
 };
 
 Bytes room_request(Request command, uint32_t guest_request,bool campaign_room=false);

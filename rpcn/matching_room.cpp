@@ -3,6 +3,7 @@
 
 #include <array>
 #include <limits>
+#include <random>
 #include <string_view>
 
 namespace tb::rpcn {
@@ -161,6 +162,28 @@ void user_list(Bytes& out,unsigned field,uint32_t pointer_count) {
     }
 }
 
+// The title leaves its single member-attribute slot empty. Do not replace a
+// native payload. This passive marker lets upgraded peers identify each other
+// before sending private control messages to a room containing older builds.
+void pause_capability(Bytes& out,unsigned field,uint32_t pointer_count,bool campaign_room) {
+    if(campaign_room || vm_read32(pointer_count+4)) {attr_array(out,field,pointer_count);return;}
+    std::random_device random;
+    const uint64_t nonce=(uint64_t(random())<<32)|random();
+    Bytes marker{'T','B','P','C',0,1,0,0};
+    for(unsigned i=0;i<8;++i)marker.push_back(uint8_t((nonce?nonce:1)>>(56-i*8)));
+    Bytes attribute;wrapper(attribute,1,0x59);data(attribute,2,marker);data(out,field,attribute);
+}
+void read_pause_capability(RoomResult& result,const Fields& row) {
+    for(const auto raw:row.each(8)) {
+        const Fields attribute(Fields(raw).bytes(2));const auto bytes=attribute.bytes(2);
+        if(attribute.wrapped(1)!=0x59 || bytes.size()!=16 ||
+           bytes[0]!='T' || bytes[1]!='B' || bytes[2]!='P' || bytes[3]!='C' ||
+           bytes[4] || bytes[5]!=1 || bytes[6] || bytes[7])continue;
+        uint64_t nonce=0;for(unsigned i=8;i<16;++i)nonce=(nonce<<8)|bytes[i];
+        if(nonce)result.pause_capabilities.emplace_back(uint16_t(row.value(3)),nonce);
+    }
+}
+
 Bytes create_request(uint32_t req,bool campaign_room) {
     Bytes out;
     number(out,1,vm_read32(req));
@@ -190,7 +213,7 @@ Bytes create_request(uint32_t req,bool campaign_room) {
     user_list(out,12,req+72);
     user_list(out,13,req+80);
     if (auto ptr=vm_read32(req+88)) guest_data(out,14,ptr,8,8);
-    attr_array(out,15,req+92);
+    pause_capability(out,15,req+92,campaign_room);
     wrapper(out,16,vm_read8(req+100));
     if (const auto sig=vm_read32(req+104)) {
         if (!guest_range(sig,8)) throw std::runtime_error("Invalid Matching2 signaling option");
@@ -328,6 +351,7 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
     uint32_t previous=at+36;
     for (const auto data:fields.each(7)) {
         const Fields row(data);
+        read_pause_capability(result,row);
         const auto entry=member(image,row);
         image.pointer(previous,entry);
         previous=entry;
@@ -437,7 +461,7 @@ Bytes room_request(Request command,uint32_t req,bool campaign_room) {
     if (command==Request::join_room) {
         if (auto ptr=vm_read32(req+8)) guest_data(out,2,ptr,8,8);
         if (auto ptr=vm_read32(req+12)) guest_data(out,3,ptr,8,8);
-        attr_array(out,4,req+16);
+        pause_capability(out,4,req+16,campaign_room);
         presence(out,5,req+24);
         wrapper(out,6,vm_read8(req+44));
     } else if (command==Request::leave_room) {
@@ -535,6 +559,7 @@ RoomNotice room_notice(const Notification& notification,std::string_view npid) {
         const Fields update(joined.bytes(2)), row(update.bytes(1));
         output.event=0x1101;
         result.member=row.value(3);
+        read_pause_capability(result,row);
         const auto name=Fields(row.bytes(1)).bytes(1);
         result.member_names.emplace_back(result.member,std::string(name.begin(),name.end()));
         image.allocate(28);

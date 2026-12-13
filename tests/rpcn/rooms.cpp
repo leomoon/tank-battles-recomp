@@ -227,12 +227,26 @@ void wire_checks() {
     using namespace tb::rpcn;
     vm_write32(request,1); vm_write32(request+16,2);
     const Bytes expected{8,1,24,2,0x82,1,0};
-    assert(room_request(Request::create_room,request)==expected);
+    const auto advertised=room_request(Request::create_room,request);
+    // Native fields remain intact; upgraded Battle adds a passive capability
+    // in the otherwise empty member attribute, before private controls exist.
+    assert(advertised.size()==expected.size()+24);
+    assert(std::equal(expected.begin(),expected.begin()+4,advertised.begin()));
+    assert(advertised[4]==0x7a && advertised[5]==22);
+    assert(std::equal(expected.end()-3,expected.end(),advertised.end()-3));
+    assert(std::equal(advertised.begin()+12,advertised.begin()+20,Bytes{'T','B','P','C',0,1,0,0}.begin()));
     const Bytes private_campaign{8,1,24,2,32,0x80,0x80,0x80,0x80,1,0x82,1,0};
     assert(room_request(Request::create_room,request,true)==private_campaign);
     auto varint=[](Bytes& out,uint64_t value){do{out.push_back((value&127)|(value>=128?128:0));value>>=7;}while(value);};
     auto number=[&](Bytes& out,unsigned field,uint64_t value){varint(out,field*8);varint(out,value);};
     auto data=[&](Bytes& out,unsigned field,const Bytes& value){varint(out,field*8+2);varint(out,value.size());out.insert(out.end(),value.begin(),value.end());};
+    // An occupied native member slot is preserved rather than overwritten.
+    vm_write32(request+92,attribute);vm_write32(request+96,1);
+    vm_write16(attribute,0x59);vm_write32(attribute+4,payload);vm_write32(attribute+8,3);
+    std::memcpy(memory.data()+payload,"old",3);
+    const auto occupied=room_request(Request::create_room,request);
+    const Bytes old{'o','l','d'};assert(std::search(occupied.begin(),occupied.end(),old.begin(),old.end())!=occupied.end());
+    vm_write32(request+92,0);vm_write32(request+96,0);
     campaign::Descriptor descriptor{123,456,1,2,0,0,{}};descriptor.content[0]=7;
     auto reply_with_attribute=[&](Bytes payload,bool duplicate=false,uint16_t slot=campaign::room_attribute){
         Bytes internal,owner,user,member,attr,attrid,record;
@@ -243,6 +257,21 @@ void wire_checks() {
         data(record,3,attr);data(internal,11,record);if(duplicate)data(internal,11,record);
         auto framed=frame_protobuf({},internal);framed.insert(framed.begin(),0);return Reply{framed};
     };
+    // Capability comes from authenticated room-member data, never a claimed
+    // sender in the control envelope. Unsupported marker versions stay absent.
+    for(unsigned v:{1u,2u}) {
+        Bytes internal,owner,user,member,attribute_value,attribute_id,record;
+        number(internal,4,456);number(owner,1,1);data(internal,8,owner);
+        data(user,1,Bytes{'F','i','x','t','u','r','e','P','l','a','y','e','r'});
+        data(member,1,user);number(member,3,1);
+        number(attribute_id,1,0x59);data(attribute_value,1,attribute_id);
+        data(attribute_value,2,Bytes{'T','B','P','C',0,uint8_t(v),0,0,0,0,0,0,0,0,0,123});
+        data(record,2,attribute_value);data(member,8,record);data(internal,7,member);
+        auto framed=frame_protobuf({},internal);framed.insert(framed.begin(),0);
+        const auto decoded=room_reply(Request::get_room_data,Reply{framed},"FixturePlayer");
+        if(v==1)assert((decoded.pause_capabilities==std::vector<std::pair<uint16_t,uint64_t>>{{1,123}}));
+        else assert(decoded.pause_capabilities.empty());
+    }
     const auto campaign_reply=room_reply(Request::get_room_data,reply_with_attribute(campaign::encode(descriptor)),"FixturePlayer");
     assert(campaign_reply.campaign==descriptor);
     assert(campaign_reply.members==std::vector<uint16_t>{1});

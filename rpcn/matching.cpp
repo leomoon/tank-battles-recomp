@@ -56,6 +56,7 @@ struct Context {
     uint16_t local=0;
     std::vector<uint16_t> members;
     std::vector<std::pair<uint16_t,std::string>> member_names;
+    std::vector<std::pair<uint16_t,uint64_t>> pause_capabilities;
     std::chrono::steady_clock::time_point joined;
     std::optional<campaign::Descriptor> campaign;
     std::future<Reply> campaign_advertisement;
@@ -491,7 +492,8 @@ uint32_t perform(Op operation, const ppu_context& c) {
         }
         Bytes data;
         try {
-            data=room_request(command,req,operation==Op::create_room && campaign_creation.has_value());
+            data=room_request(command,req,(operation==Op::create_room && campaign_creation.has_value()) ||
+                              (operation==Op::join_room && campaign_join.has_value()));
         } catch (const std::runtime_error& error) {
             if (trace_enabled()) fprintf(stderr,"[rpcn-matching] command=%u %s\n",static_cast<unsigned>(command),error.what());
             return invalid_argument;
@@ -564,7 +566,7 @@ bool pump_matching() {
         const auto key=store_image(id,std::move(closure));
         if(cb.opd)calls.push_back({id,cb.opd,{id,room_id,0x1104,key,0,28,cb.arg}});
         room_exited=true;room.room=0;room.owner=room.local=0;room.room_flags=0;
-        room.members.clear();room.member_names.clear();room.campaign.reset();
+        room.members.clear();room.member_names.clear();room.pause_capabilities.clear();room.campaign.reset();
         room.campaign_advertisement={};room.campaign_advertised=false;
         room.pause_requests.clear();room.campaign_ready.clear();room.campaign_control.clear();
         room.campaign_ready_reply={};room.campaign_control_reply={};room.campaign_control_sending.reset();
@@ -635,6 +637,7 @@ bool pump_matching() {
                         ctx->second.local=result.member;
                         ctx->second.members=result.members;
                         ctx->second.member_names=result.member_names;
+                        ctx->second.pause_capabilities=result.pause_capabilities;
                         ctx->second.joined=std::chrono::steady_clock::now();
                         ctx->second.campaign=result.campaign;
                         ctx->second.campaign_advertised=result.campaign.has_value();
@@ -672,6 +675,7 @@ bool pump_matching() {
                         ctx->second.local=result.member;
                         ctx->second.members=result.members;
                         ctx->second.member_names=result.member_names;
+                        ctx->second.pause_capabilities=result.pause_capabilities;
                         ctx->second.campaign=result.campaign;
                         const auto cb=ctx->second.room_event;
                         if (cb.opd && item.previous_owner && result.owner!=item.previous_owner) {
@@ -770,7 +774,10 @@ bool pump_matching() {
                 room.members.push_back(notice.result.member);
             if(notice.event==0x1101)for(const auto& member:notice.result.member_names)
                 if(std::none_of(room.member_names.begin(),room.member_names.end(),[&](const auto& old){return old.first==member.first;}))room.member_names.push_back(member);
+            if(notice.event==0x1101)for(const auto& capability:notice.result.pause_capabilities)
+                room.pause_capabilities.push_back(capability);
             if(notice.event==0x1102) {
+                std::erase_if(room.pause_capabilities,[&](const auto& member){return member.first==notice.result.member;});
                 std::erase(room.members,notice.result.member);
                 std::erase_if(room.member_names,[&](const auto& member){return member.first==notice.result.member;});
             }
@@ -851,7 +858,7 @@ std::optional<RoomMembership> active_room_membership() {
     std::optional<RoomMembership> result;
     for(const auto& [id,context]:contexts)if(context.started && context.room) {
         if(result)return {};
-        result=RoomMembership{context.room,context.owner,context.local,context.members,context.campaign};
+        result=RoomMembership{context.room,context.owner,context.local,context.members,context.campaign,context.pause_capabilities};
     }
     return result;
 }
