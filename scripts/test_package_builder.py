@@ -26,6 +26,17 @@ class LauncherSourceTests(unittest.TestCase):
         self.assertTrue({"player_settings.cpp", "player_settings.h", "launcher/display_smoke.h",
                          "launcher/ui.cpp", "cmake/PlayerLauncher.cmake", "scripts/verify_builder.py"} <= resources)
 
+    def test_campaign_consumer_has_adapters_and_transitive_patchers(self):
+        resources = set(package_resources.resource_files())
+        self.assertTrue({"campaign_ui_native.cpp", "campaign_ui_native.h",
+                         "campaign_native_input.cpp", "campaign_native_input.h",
+                         "campaign_trace.cpp", "campaign_trace.h", "campaign_trace_ring.h",
+                         "rpcn/campaign_input.h", "rpcn/campaign_session.h", "rpcn/content_identity.h",
+                         "scripts/patch_network_events.py", "scripts/patch_campaign_input.py",
+                         "scripts/patch_campaign_ui.py", "scripts/patch_campaign_trace.py"} <= resources)
+        self.assertFalse(any(Path(name).parts[0] in {"analysis", "game", "server"}
+                             or Path(name).name.startswith("STEPS") for name in resources))
+
 
 class PayloadTimestampTests(unittest.TestCase):
     def test_future_dated_build_inputs_are_packed_with_past_timestamps(self):
