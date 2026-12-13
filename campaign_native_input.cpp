@@ -258,14 +258,15 @@ extern "C" int tb_campaign_native_model_local(void* context) {
     if(ctx->lr!=0x000e0e54)return 0;
     const auto application=range(0xaf1b38,4)?vm_read32(0xaf1b38):0;
     if(!range(application,0x2c) || vm_read32(application+0x28)!=1)return 0;
-    // This is the world root invoked by the application, not individual UI
-    // sprite or playback objects. Keep its native argument and caller intact.
+    // Keep the original outer traversal for render transforms and visibility.
+    // Additional admitted-pass playback uses the same native root; repeated
+    // outer calls receive the same shared clock and cannot advance playback.
     const auto root=uint32_t(static_cast<ppu_context*>(context)->gpr[3]);
     if(!range(root,0x348))return 0;
-    runtime.model_root=root;return tb_campaign_native_animations_local();
+    runtime.model_root=root;return 0;
 }
 extern "C" void tb_campaign_native_model_clock(void* context) {
-    if(runtime.model_advancing)
+    if(runtime.model_advancing || tb_campaign_native_animations_local())
         static_cast<ppu_context*>(context)->gpr[4]=uint64_t(runtime.model_milliseconds);
 }
 extern "C" void tb_campaign_native_animations_step(void* context) {

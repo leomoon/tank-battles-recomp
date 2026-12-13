@@ -502,7 +502,8 @@ int main() {
         for(unsigned frame=0;frame<8;++frame) {
             for(unsigned outer=0;outer<(role?9u:2u);++outer) {
                 ctx.gpr[3]=model;ctx.lr=0x000e0e54;ctx.fpr[1]=16.7;
-                const auto saved=ctx;assert(tb_campaign_native_model_local(&ctx));assert(!std::memcmp(&saved,&ctx,sizeof(ctx)));
+                const auto saved=ctx;assert(!tb_campaign_native_model_local(&ctx));assert(!std::memcmp(&saved,&ctx,sizeof(ctx)));
+                func_003E30A4(&ctx); // Original outer traversal remains active.
             }
             ctx.fpr[1]=float(1.f/60);const auto saved=ctx;tb_campaign_native_animations_step(&ctx);
             assert(!std::memcmp(&saved,&ctx,sizeof(ctx)));
