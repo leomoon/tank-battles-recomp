@@ -71,7 +71,8 @@ int main(){
             exe=out/'departure'
             compiled=subprocess.run(['c++','-std=c++20','-O1','-DPPU_NO_INLINE_LOADS','-DNOMINMAX',
                 '-I'+str(out/'abi'),'-I'+str(ROOT),'-I'+str(ROOT/'external/ps3recomp/include'),
-                str(source),str(ROOT/'rpcn/matching_room.cpp'),str(ROOT/'rpcn/campaign_session.cpp'),'-pthread','-o',str(exe)],capture_output=True,text=True)
+                str(source),str(ROOT/'rpcn/matching_room.cpp'),str(ROOT/'rpcn/campaign_session.cpp'),
+                str(ROOT/'rpcn/online_pause.cpp'),str(ROOT/'rpcn/online_pause_transport.cpp'),'-pthread','-o',str(exe)],capture_output=True,text=True)
             self.assertEqual(compiled.returncode,0,compiled.stderr)
             result=subprocess.run([str(exe)],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)

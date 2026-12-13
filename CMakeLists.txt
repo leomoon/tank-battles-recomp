@@ -372,6 +372,9 @@ set(TB_HOST_SOURCES
     rpcn/basic_wire.cpp
     rpcn/campaign_session.cpp
     rpcn/campaign_input.cpp
+    rpcn/online_pause.cpp
+    rpcn/online_pause_transport.cpp
+    rpcn/online_pause_driver.cpp
     rpcn/content_identity.cpp
     rpcn/score.cpp
     rpcn/score_wire.cpp

@@ -68,7 +68,13 @@ struct Context {
     std::future<Reply> campaign_ready_reply;
     std::future<Reply> campaign_control_reply;
     std::optional<campaign::Commit> campaign_control_sending;
+    online_pause::Mailbox battle_pause;
+    std::future<Reply> battle_pause_reply;
 };
+
+void clear_battle_pause(Context& room) {
+    room.battle_pause.close();room.battle_pause_reply={};
+}
 
 struct Event { uint16_t context; Image image; };
 
@@ -384,6 +390,7 @@ uint32_t perform(Op operation, const ppu_context& c) {
         ctx.started=false;
         if (ctx.room) room_exited=true;
         leave(ctx.communication_id,ctx.room);
+        clear_battle_pause(ctx);
         ctx.room=0;
         ctx.servers.clear();
         drop_context_work(ctx_id);
@@ -561,6 +568,7 @@ bool pump_matching() {
         room.campaign_advertisement={};room.campaign_advertised=false;
         room.pause_requests.clear();room.campaign_ready.clear();room.campaign_control.clear();
         room.campaign_ready_reply={};room.campaign_control_reply={};room.campaign_control_sending.reset();
+        clear_battle_pause(room);
     }
     for (auto& [id,ctx]:contexts)
         if (ctx.discovery.valid() && ctx.discovery.wait_for(0ms)==std::future_status::ready)
@@ -620,6 +628,7 @@ bool pump_matching() {
                     leave(item.communication_id,result.room);
                 else if (ctx!=contexts.end() && !item.cancelled) {
                     if (joined) {
+                        clear_battle_pause(ctx->second);
                         ctx->second.room=result.room;
                         ctx->second.owner=result.owner;
                         ctx->second.room_flags=result.flags;
@@ -646,6 +655,7 @@ bool pump_matching() {
                         }
                     }
                     if (item.command==Request::leave_room && ctx->second.room==result.room) {
+                        clear_battle_pause(ctx->second);
                         ctx->second.room=0;
                         ctx->second.owner=0;
                         ctx->second.room_flags=0;
@@ -654,6 +664,10 @@ bool pump_matching() {
                         ctx->second.campaign.reset();ctx->second.campaign_advertisement={};ctx->second.campaign_advertised=false;
                     }
                     if (item.command==Request::get_room_data && ctx->second.room==result.room) {
+                        if(ctx->second.owner!=result.owner || ctx->second.local!=result.member ||
+                           ctx->second.campaign.has_value()!=result.campaign.has_value() ||
+                           !std::is_permutation(ctx->second.members.begin(),ctx->second.members.end(),result.members.begin(),result.members.end()))
+                            clear_battle_pause(ctx->second);
                         ctx->second.owner=result.owner;
                         ctx->second.local=result.member;
                         ctx->second.members=result.members;
@@ -696,6 +710,18 @@ bool pump_matching() {
             const bool message=notice.event==0x2102;
             const auto cb=message?ctx->second.room_message:ctx->second.room_event;
             auto& room=ctx->second;
+            if(message) {
+                const auto& image=notice.result.image;
+                const auto at=image.read(12,4),size=image.read(16,4);
+                if(size>=4 && at<=image.bytes.size() && size<=image.bytes.size()-at && image.read(at,4)==online_pause::magic) {
+                    // Never pass private pause bytes into the native room-message
+                    // parser, including malformed or unsupported wire versions.
+                    if(!room.campaign && room.battle_pause.opened() &&
+                       std::find(room.members.begin(),room.members.end(),notice.result.member)!=room.members.end())
+                        room.battle_pause.receive(notice.result.member,std::span(image.bytes).subspan(at,size));
+                    continue;
+                }
+            }
             if(message && room.campaign) {
                 const auto& image=notice.result.image;
                 const auto at=image.read(12,4),size=image.read(16,4);
@@ -735,6 +761,10 @@ bool pump_matching() {
                     continue;
                 }
             }
+            const bool known_member=std::find(room.members.begin(),room.members.end(),notice.result.member)!=room.members.end();
+            if((notice.event==0x1101 && notice.result.member && !known_member) ||
+               (notice.event==0x1102 && known_member) || notice.event==0x1104)
+                clear_battle_pause(room);
             if(notice.event==0x1101 && notice.result.member &&
                std::find(room.members.begin(),room.members.end(),notice.result.member)==room.members.end())
                 room.members.push_back(notice.result.member);
@@ -795,6 +825,21 @@ bool pump_matching() {
             if (trace_enabled()) fprintf(stderr,"[rpcn-matching] %s\n",problem.what());
         }
     }
+    for(auto& [id,room]:contexts)if(room.started && room.room && !room.campaign && room.battle_pause.opened()) {
+        if(room.battle_pause_reply.valid() && room.battle_pause_reply.wait_for(0ms)==std::future_status::ready) {
+            bool success=false;
+            try {const auto reply=room.battle_pause_reply.get();success=!reply.body.empty() && reply.body.front()==0;}
+            catch(const std::exception&) {} // Report failure to the title thread; never release a barrier here.
+            room.battle_pause.complete(success);
+        }
+        if(!room.battle_pause_reply.valid())if(const auto record=room.battle_pause.next_send()) {
+            const auto bytes=online_pause::encode(*record);
+            room.battle_pause_reply=submit(Request::send_room_message,
+                frame_protobuf(room.communication_id,campaign_room_message(room.room,*bytes)),0,
+                std::chrono::steady_clock::now()+2s);
+            if(!room.battle_pause_reply.valid())room.battle_pause.complete(false);
+        }
+    }
     std::erase_if(calls,[](const auto& call) {
         return !cellSysutilQueueGuestCallbackArgs(call.opd,call.args.data());
     });
@@ -809,6 +854,43 @@ std::optional<RoomMembership> active_room_membership() {
         result=RoomMembership{context.room,context.owner,context.local,context.members,context.campaign};
     }
     return result;
+}
+namespace {
+Context* online_pause_context(uint64_t room_id) {
+    Context* found=nullptr;
+    if(!room_id)return nullptr;
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && !room.campaign) {
+        if(found)return nullptr;
+        found=&room;
+    }
+    return found;
+}
+}
+bool open_online_pause_channel(const online_pause::Binding& binding) {
+    std::lock_guard guard(lock);
+    auto* room=online_pause_context(binding.room);
+    if(!room || room->owner!=binding.owner)return false;
+    if(room->battle_pause.opened())return room->battle_pause.binding()==binding;
+    return room->battle_pause.open(binding,room->local,room->members);
+}
+void close_online_pause_channel(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    if(auto* room=online_pause_context(room_id))clear_battle_pause(*room);
+}
+online_pause::Queued queue_online_pause_record(uint64_t room_id,const online_pause::Record& record,bool retry) {
+    std::lock_guard guard(lock);
+    if(auto* room=online_pause_context(room_id))return room->battle_pause.queue(record,retry);
+    return online_pause::Queued::rejected;
+}
+std::vector<online_pause::Received> take_online_pause_records(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    if(auto* room=online_pause_context(room_id))return room->battle_pause.take_received();
+    return {};
+}
+std::vector<online_pause::SendResult> take_online_pause_results(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    if(auto* room=online_pause_context(room_id))return room->battle_pause.take_results();
+    return {};
 }
 bool send_campaign_pause_request(uint64_t room_id,const CampaignPauseRequest& request) {
     std::lock_guard guard(lock);

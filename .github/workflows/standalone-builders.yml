@@ -63,6 +63,11 @@ jobs:
           /tmp/campaign-input
           c++ -std=c++20 -I. tests/rpcn/online_pause.cpp rpcn/online_pause.cpp -o /tmp/online-pause
           /tmp/online-pause
+          c++ -std=c++20 -I. tests/rpcn/online_pause_transport.cpp rpcn/online_pause.cpp rpcn/online_pause_transport.cpp -o /tmp/online-pause-transport
+          /tmp/online-pause-transport
+          c++ -std=c++20 -I. tests/rpcn/online_pause_driver.cpp rpcn/online_pause.cpp rpcn/online_pause_transport.cpp rpcn/online_pause_driver.cpp -o /tmp/online-pause-driver
+          /tmp/online-pause-driver
+          python3 -m unittest discover -s scripts -p 'test_online_pause_matching.py'
       - name: Launcher and overlay test dependencies
         timeout-minutes: 15
         run: |
