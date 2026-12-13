@@ -87,8 +87,41 @@ void func_0001F2E4(ppu_context* c){c->gpr[3]=vm_read32(0xaf1b38);}
 void func_00033AB0(ppu_context* c){c->gpr[3]=animation_pause_fixture?animation_pause_fixture:vm_read32(vm_read32(c->gpr[3]+0x20)+4);}
 void func_00795F48(ppu_context* c){std::memmove(memory.data()+c->gpr[3],memory.data()+c->gpr[4],c->gpr[5]);}
 void func_0017A798(ppu_context*){} // Rendering opacity does not affect the countdown.
+// Accessors expose an isolated mission fixture to the original outcome update.
+// No replacement outcome predicate or live game memory writes are involved.
+void func_0001EFE0(ppu_context* c){c->gpr[3]=0xd0000;}
+void func_0001918C(ppu_context* c){c->gpr[3]=0;}
+void func_0001F3A0(ppu_context* c){c->gpr[3]=0xd4000;}
+static void native_outcomes() {
+    constexpr uint32_t app=0xd0000,data=0xd8000,scene=0xe0000,logic=0xe1000;
+    // Run the original mission update against every survivor combination,
+    // including simultaneous removal of the last enemy and both humans.
+    // Stage 1 is still counting down; stage 2 expires during this update.
+    for(unsigned stage=0;stage<3;++stage)
+    for(unsigned alive=0;alive<4;++alive)for(bool enemies_dead:{false,true}) {
+        std::memset(memory.data()+app,0,0x12000);
+        vm_write32(app+0x20,data);vm_write32(app+0x28,1); // Native Campaign mode.
+        vm_write32(0xaf1b38,scene);vm_write32(scene+0x7a4,0xe0800);vm_write32(scene+0x7a8,0xe0804);
+        vm_write32(0xe0800,logic);vm_write32(logic,scene);
+        vm_write32(scene+0xc,std::bit_cast<uint32_t>(120.f));
+        vm_write32(logic+4,std::bit_cast<uint32_t>(stage==2?.001f:120.f));
+        vm_write32(logic+0x14,std::bit_cast<uint32_t>(stage==1?1.f:0.f));
+        for(unsigned slot=0;slot<16;++slot) {
+            vm_write32(scene+0x20+32*slot,slot<2?0:slot==4?1:unsigned(-1));
+            vm_write8(logic+0x3c+40*slot,slot<2?bool(alive&(1u<<slot)):slot==4&&!enemies_dead);
+            vm_write8(logic+0x50+40*slot,0); // Native per-slot winner flags.
+        }
+        ppu_context c{};c.gpr[1]=0x100000;c.gpr[2]=0xae26e0;c.gpr[3]=logic;c.fpr[1]=1./60.;
+        func_00036340(&c);assert(!g_trampoline_fn);
+        assert(vm_read8(logic+0x21)==(stage!=1&&(!alive||enemies_dead||stage==2)));
+        assert(!vm_read8(logic+0x22));
+        for(unsigned slot=0;slot<2;++slot)
+            assert(vm_read8(logic+0x50+40*slot)==bool(stage!=1&&alive&&enemies_dead));
+    }
+}
 int main() {
     for(const auto& value:constants)vm_write32(value[0],value[1]);
+    native_outcomes();
     vm_write32(wire::compact_vtable,0x60000);vm_write32(0x60000,0x0084535c);vm_write32(0x60004,0xae26e0);
     vm_write32(wire::compact_vtable+12,0x60010);vm_write32(0x60010,0x00845368);vm_write32(0x60014,0xae26e0);
     vm_write32(wire::compact_vtable+20,0x60020);vm_write32(0x60020,0x00159934);vm_write32(0x60024,0xae26e0);
@@ -532,5 +565,5 @@ int main() {
     const auto battle_clone=uint32_t(ctx.gpr[3]);
     assert(tb_campaign_native_payload(battle_clone)==36 && vm_read8(battle_clone+14)==wire::battle_tag);
     assert(!std::memcmp(memory.data()+packet+44,memory.data()+battle_clone+44,36));
-    std::puts("PASS: native codec/factory/clone, 16 execution constructors, rollback, ownership, generations, pause admission and host/guest lifecycle replay with exactly-one mission advance");
+    std::puts("PASS: native codec/factory/clone, 16 execution constructors, rollback, ownership, generations, pause admission, 24 native Campaign outcome/countdown/timeout cases and host/guest lifecycle replay with exactly-one mission advance");
 }

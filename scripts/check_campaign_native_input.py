@@ -6,7 +6,7 @@ import struct
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
-FUNCTIONS=('00172DC0','00172F60','00173914','00159D68','00173138','001731AC','00159934','0015AABC','00845368','0084535C','0015A4F0','0015B924','0008B070','00013B38','00177F5C','002F44A8','003E30A4')
+FUNCTIONS=('00172DC0','00172F60','00173914','00159D68','00173138','001731AC','00159934','0015AABC','00845368','0084535C','0015A4F0','0015B924','0008B070','00013B38','00177F5C','002F44A8','003E30A4','00036340')
 
 
 def main():
@@ -30,6 +30,7 @@ def main():
     # Unsupported factory cases trap if reached; the compact-message case runs
     # the real factory, allocator boundary and native initialization sequence.
     provided=set(FUNCTIONS)|{'00012E44','00154508','001AF47C','007A1C54','00795984','00013004','00012FE0','0093D7E4','0001F2E4','00033AB0','00795F48','0017A798'}
+    provided.update({'0001EFE0','0001918C','0001F3A0'})
     calls=set(re.findall(r'func_([0-9A-F]+)\(ctx\)',body))-provided
     traps=''.join(f'void func_{n}(ppu_context*) {{ std::abort(); }}\n' for n in sorted(calls))
     source.write_text(preamble+'\n#include <cstdlib>\n#include "campaign_native_input.h"\n#include "campaign_trace.h"\n'+body+traps)
