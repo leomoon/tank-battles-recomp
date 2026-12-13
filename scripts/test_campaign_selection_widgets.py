@@ -46,6 +46,8 @@ static std::optional<std::array<uint8_t,32>> identity;
 static bool allow_join=false;
 static bool ready_players=true;
 static unsigned join_requests=0;
+static std::optional<tb::rpcn::campaign::Descriptor> offered;
+static unsigned pickers=0;
 std::optional<std::array<uint8_t,32>> tank_battles_campaign_identity(){return identity;}
 namespace tb::campaign_native {
 rpcn::campaign::Session& session(){return runtime_session;}
@@ -72,7 +74,7 @@ bool send_campaign_pause_request(uint64_t,const CampaignPauseRequest&){++request
 std::vector<CampaignPauseRequest> take_campaign_pause_requests(uint64_t){return {};}
 void cancel_campaign_offer(){}
 bool prepare_campaign_offer(const campaign::Descriptor&){return false;}
-std::optional<campaign::Descriptor> current_campaign_offer(){return {};}
+std::optional<campaign::Descriptor> current_campaign_offer(){return offered;}
 bool expect_campaign_invitation(const campaign::Descriptor&,std::string_view){++join_requests;return allow_join;}
 }
 extern "C" {thread_local void (*g_trampoline_fn)(void*)=nullptr;}
@@ -96,6 +98,7 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx,uint32_t function) {
  else if(function==0x154150){assert(ctx->gpr[4]==2);}
  else if(function==0x156924){++roster_bindings;ctx->gpr[3]=1;}
  else if(function==0x1536a0)++network_resets;
+ else if(function==0xdce84)++pickers;
  else if(function==0xc6b1c)ctx->gpr[3]=0x182000;
  else if(function==0x1f2e4)ctx->gpr[3]=0x14000;
  else if(function==0x33ab0)ctx->gpr[3]=0x15000;
@@ -109,8 +112,10 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx,uint32_t function) {
 static uint32_t next=0x20000;
 static uint32_t allocate(unsigned size){auto at=next;next+=size;return at;}
 static uint32_t widget(const char* name,bool visible=true) {
- auto at=allocate(0x500);vm_write32(at,0x18000);vm_write32(at+0x18,std::strlen(name));vm_write32(at+0x1c,15);
- for(unsigned i=0;i<std::strlen(name);++i)vm_write8(at+8+i,name[i]);vm_write8(at+0x78,visible);vm_write8(at+0x79,visible);return at;
+ auto at=allocate(0x500);vm_write32(at,0x18000);vm_write32(at+0x18,std::strlen(name));
+ const bool heap=std::strlen(name)>15;const auto text=heap?allocate(std::strlen(name)+1):at+8;
+ vm_write32(at+0x1c,heap?std::strlen(name):15);if(heap)vm_write32(at+8,text);
+ for(unsigned i=0;i<std::strlen(name);++i)vm_write8(text+i,name[i]);vm_write8(at+0x78,visible);vm_write8(at+0x79,visible);return at;
 }
 static void children(uint32_t parent,std::initializer_list<uint32_t> items) {
  auto head=allocate(12),last=head;vm_write32(parent+0x28,head);
@@ -306,6 +311,28 @@ int main(){
   auto reopened=d;reopened.session+=1000;
   assert(runtime_session.open(reopened,local,reopened.content,campaign::Phase::loading));
   assert(runtime_session.attempt()==1 && !runtime_session.pending() && !runtime_session.paused());
+ }
+ // Room creation reconstructs the host's selector with its native default
+ // selection. Preserve the offered mission in both image and label radios
+ // before opening the picker or allowing a default preview to be published.
+ for(unsigned chapter:{0,1}) {
+ runtime_session.close();stage=Stage::creating;selected=d;selected->chapter=chapter;selected->mission=1;offered=selected;
+ deadline=Clock::now()+std::chrono::seconds(15);
+ room=tb::rpcn::RoomMembership{42,16,16,{16},selected};
+ const auto restored_level=widget("localmultiplayermap"),restored_chapters=widget("Chapters");
+ const auto restored_page=widget("levelinfo"),restored_images=radio("levellist"),restored_labels=radio("levellist",false);
+ const auto other_page=widget("levelinfo",false),other_images=radio("levellist"),other_labels=radio("levellist",false);
+ children(restored_page,{restored_images,restored_labels});children(other_page,{other_images,other_labels});
+ children(restored_chapters,{restored_page,other_page});children(restored_level,{restored_chapters});
+ vm_write32(restored_level+0x64,0xaae228);vm_write32(0x10020,0x130000);vm_write32(0x1300a4,restored_level);vm_write32(0x10028,1);
+ requested_construction=constructions;tb_campaign_selector_construct();
+ assert(selected_child(restored_images,true)==0 && selected_child(restored_labels,true)==0);
+ ctx.gpr[3]=restored_level;ctx.gpr[5]=1;
+ assert(tb_campaign_selector_event(&ctx));
+ assert(stage==Stage::hosting && pickers==chapter+1 && selected->chapter==chapter && selected->mission==1);
+ assert(selected_child(restored_images,true)==(chapter?0:1) && selected_child(restored_labels,true)==(chapter?0:1));
+ assert(selected_child(other_images,true)==(chapter?1:0) && selected_child(other_labels,true)==(chapter?1:0));
+ assert(vm_read32(0x1002c)==chapter && vm_read32(0x10030)==1);
  }
 }
 ''')

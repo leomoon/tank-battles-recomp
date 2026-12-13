@@ -371,7 +371,11 @@ extern "C" int tb_campaign_selector_event(void* context) {
     } else if(stage==Stage::creating) {
         if(constructions==requested_construction)return 0;
         const auto offer=current_campaign_offer();if(!offer)return 0;
-        selected=offer;stage=Stage::hosting;call(guest,0x000dce84);
+        selected=offer;
+        // Native online setup constructs a fresh selector at Mission 1.
+        // Restore the retained choice before its first preview can replace it.
+        if(!apply_selection(guest,uint32_t(ctx->gpr[3]),selected->chapter,selected->mission))return 0;
+        stage=Stage::hosting;call(guest,0x000dce84);
         trace("invite-picker");
         ctx->gpr[3]=0;return 1;
     }
