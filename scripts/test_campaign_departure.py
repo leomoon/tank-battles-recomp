@@ -33,7 +33,7 @@ int main(){
   auto body=frame_protobuf({},update);body.insert(body.begin(),{9,0,0,0,0,0,0,0});
   tb::rpcn::notices.push_back({1,body});const bool exited=tb::rpcn::pump_matching();
   const bool closes=campaign_room||(owner_departure&&!auto_grant);
-  std::fprintf(stderr,"campaign=%d owner=%d callbacks=%zu event=%llu\n",campaign_room,owner_departure,callbacks.size(),callbacks.empty()?0:callbacks[0][2]);
+  std::fprintf(stderr,"campaign=%d owner=%d callbacks=%zu event=%llu\n",campaign_room,owner_departure,callbacks.size(),static_cast<unsigned long long>(callbacks.empty()?0:callbacks[0][2]));
   assert(callbacks.size()==1 && callbacks[0][2]==(closes?0x1104:0x1102));
   assert(bool(tb::rpcn::active_room_membership())==!closes);
   assert(exited==closes);
