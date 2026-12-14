@@ -549,8 +549,8 @@ bool pump_matching() {
     pump_signaling();
     const auto failures=take_signaling_failures();
     std::lock_guard guard(lock);
-    // Signaling can fail while the native briefing suspends its gameplay
-    // connection handler. Use the same native room closure as partner Quit.
+    // Native UI can suspend the gameplay connection handler. Campaign and
+    // negotiated Battle failures use the same native closure as partner Quit.
     // Match only an authenticated current room member and a connection that
     // began after this membership, never a stale failure from an earlier room.
     for(auto& [id,room]:contexts)if(room.room && (room.campaign || room.battle_pause.opened() || room.battle_pause_exit)) {
@@ -791,7 +791,8 @@ bool pump_matching() {
                 // Stock RPCN elects a successor even when automatic transfer is disabled.
                 // Leave its migrated room and deliver the original departure cause to the game.
                 // Campaign also requires its partner: use the same native closure
-                // when the guest leaves, including while the title is paused.
+                // when the guest leaves, including while the title is paused. A negotiated
+                // Battle round also requires its fixed acknowledged roster.
                 leave(room.communication_id,notice.room);
                 const auto& member_update=notice.result.image;
                 Image closure{Bytes(28),{}};
@@ -808,7 +809,7 @@ bool pump_matching() {
                 room.room_flags=0;
                 room.local=0;
                 room.members.clear();
-                room.member_names.clear();
+                room.member_names.clear();room.pause_capabilities.clear();
                 room.campaign.reset();room.campaign_advertisement={};room.campaign_advertised=false;
                 room.pause_requests.clear();room.campaign_ready.clear();room.campaign_control.clear();
             }

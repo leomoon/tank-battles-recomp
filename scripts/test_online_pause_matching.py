@@ -30,7 +30,7 @@ static void setup(uint16_t local,unsigned count=2) {
  reset_matching();pump_matching();callbacks.clear();sends=0;
  auto& c=tb::rpcn::contexts[1];c.started=true;c.room=9;c.owner=16;c.local=local;
  c.members={16,33};if(count>=3)c.members.push_back(71);if(count>=4)c.members.push_back(405);
- c.room_message={ids,77};c.room_event={ids,77};
+ c.room_message={ids,77};c.room_event={ids,77};c.pause_capabilities={{16,101},{33,102}};
 }
 static Notification notice(uint16_t sender,const Bytes& payload,uint64_t room_id=9) {
  Bytes message;data(message,5,payload);auto framed=frame_protobuf({},message);
@@ -88,14 +88,14 @@ int main(){
   auto departed=frame_protobuf({},update);departed.insert(departed.begin(),{9,0,0,0,0,0,0,0});
   tb::rpcn::notices.push_back({1,departed});pump_matching();
   assert(!tb::rpcn::contexts[1].battle_pause.opened());
-  assert(!active_room_membership());assert(callbacks.size()==1 && callbacks[0][2]==0x1104);
+  assert(!active_room_membership());assert(tb::rpcn::contexts[1].pause_capabilities.empty());assert(callbacks.size()==1 && callbacks[0][2]==0x1104);
  }
  // Joining a negotiated round cannot silently add a non-acknowledging peer.
  setup(16);assert(open_online_pause_channel(binding));
  {Bytes row,update;number(row,3,71);data(update,1,row);
   Bytes envelope;number(envelope,1,9);data(envelope,2,update);auto joined=frame_protobuf({},envelope);
   tb::rpcn::notices.push_back({0,joined});pump_matching();}
- assert(!active_room_membership());assert(callbacks.size()==1 && callbacks[0][2]==0x1104);
+ assert(!active_room_membership());assert(tb::rpcn::contexts[1].pause_capabilities.empty());assert(callbacks.size()==1 && callbacks[0][2]==0x1104);
  // Failed controls use a one-shot native closure and cannot target another room.
  setup(16);assert(open_online_pause_channel(binding));
  assert(!fail_online_pause_channel(99));assert(fail_online_pause_channel(9));
