@@ -600,19 +600,24 @@ jobs:
         with:
           name: standalone-builder-macos-${{ github.sha }}
           path: release/macos
-      - name: Combine and verify both release artifacts
+      - name: Combine, name and verify release artifacts
         run: |
           (cd release/linux && sha256sum -c --ignore-missing SHA256SUMS)
           (cd release/windows && sha256sum -c --ignore-missing SHA256SUMS)
           (cd release/macos && sha256sum -c --ignore-missing SHA256SUMS)
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, shutil
+          import hashlib, json, os, pathlib, re, shutil
           root = pathlib.Path('release')
           output = root / 'final'
           output.mkdir()
           records = []
           sums = []
           manifest = None
+          ref = os.environ['GITHUB_REF']
+          version = ref.removeprefix('refs/tags/').removeprefix('v') if ref.startswith('refs/tags/') else 'dev-' + os.environ['GITHUB_SHA'][:12]
+          assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', version), 'Unsafe artifact version'
+          diagnostic = '-diagnostic' if os.environ['TB_DEVELOPER_DIAGNOSTICS'] == 'ON' else ''
+          suffixes = {'linux': 'linux-x86_64.AppImage', 'windows': 'windows-x86_64.exe', 'macos': 'macos-arm64.zip'}
           for target, artifact in [('linux', 'Builder.AppImage'), ('windows', 'Builder.exe'), ('macos', 'Builder-macOS-arm64.zip')]:
               source = root / target
               record = json.loads((source / 'provenance.json').read_text())
@@ -628,13 +633,15 @@ jobs:
               assert len(record['artifacts']) == 1 and record['artifacts'][0]['name'] == artifact
               digest = hashlib.sha256((source / artifact).read_bytes()).hexdigest()
               assert digest == record['artifacts'][0]['sha256']
-              shutil.copy2(source / artifact, output / artifact)
+              published = f'tank-battles-builder-{version}{diagnostic}-{suffixes[target]}'
+              shutil.copy2(source / artifact, output / published)
+              record['artifacts'][0]['name'] = published
               shutil.copy2(source / f'NOTICES-{target}.txt', output / f'NOTICES-{target}.txt')
               shutil.copy2(source / f'audit-{target}.json', output / f'audit-{target}.json')
               if target == 'macos':
                   # Release claims follow the real signing result: ad-hoc builds are labelled as such.
                   shutil.copy2(source / 'signing-macos.json', output / 'signing-macos.json')
-              sums.append(f'{digest}  {artifact}')
+              sums.append(f'{digest}  {published}')
               records.extend(record['artifacts'])
           (output / 'SHA256SUMS').write_text('\n'.join(sums) + '\n')
           (output / 'provenance.json').write_text(json.dumps({
@@ -676,5 +683,5 @@ jobs:
           cd release/final && sha256sum -c SHA256SUMS
           gh release create "$RELEASE_TAG" --verify-tag \
             --title "$RELEASE_TAG" --notes-file ../../release-notes.md \
-            Builder.AppImage Builder.exe Builder-macOS-arm64.zip SHA256SUMS provenance.json signing-macos.json \
+            tank-battles-builder-*.AppImage tank-battles-builder-*.exe tank-battles-builder-*.zip SHA256SUMS provenance.json signing-macos.json \
             NOTICES-linux.txt NOTICES-windows.txt NOTICES-macos.txt
