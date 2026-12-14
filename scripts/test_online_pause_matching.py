@@ -55,7 +55,7 @@ int main(){
   incoming(33,spoof);assert(take_online_pause_records(9).empty());
   auto stale=request;++stale.binding.round;incoming(33,stale);assert(take_online_pause_records(9).empty());
   stale=request;++stale.binding.roster_revision;incoming(33,stale);assert(take_online_pause_records(9).empty());
-  auto bad=*pause::encode(request);bad[5]=2;
+  auto bad=*pause::encode(request);bad[5]=pause::version-1;
   tb::rpcn::notices.push_back(notice(33,Bytes(bad.begin(),bad.end())));pump_matching();
   assert(take_online_pause_records(9).empty() && callbacks.empty());
   const auto bytes=*pause::encode(request);
@@ -88,7 +88,20 @@ int main(){
   auto departed=frame_protobuf({},update);departed.insert(departed.begin(),{9,0,0,0,0,0,0,0});
   tb::rpcn::notices.push_back({1,departed});pump_matching();
   assert(!tb::rpcn::contexts[1].battle_pause.opened());
+  assert(!active_room_membership());assert(callbacks.size()==1 && callbacks[0][2]==0x1104);
  }
+ // Joining a negotiated round cannot silently add a non-acknowledging peer.
+ setup(16);assert(open_online_pause_channel(binding));
+ {Bytes row,update;number(row,3,71);data(update,1,row);
+  Bytes envelope;number(envelope,1,9);data(envelope,2,update);auto joined=frame_protobuf({},envelope);
+  tb::rpcn::notices.push_back({0,joined});pump_matching();}
+ assert(!active_room_membership());assert(callbacks.size()==1 && callbacks[0][2]==0x1104);
+ // Failed controls use a one-shot native closure and cannot target another room.
+ setup(16);assert(open_online_pause_channel(binding));
+ assert(!fail_online_pause_channel(99));assert(fail_online_pause_channel(9));
+ assert(pump_matching());assert(!active_room_membership());
+ assert(callbacks.size()==1 && callbacks[0][2]==0x1104);
+ callbacks.clear();assert(!pump_matching() && callbacks.empty());
  setup(33);assert(open_online_pause_channel(binding));
  pause::Record prepare{pause::Kind::prepare,binding,1,120,0,0,true};
  incoming(16,prepare);assert(take_online_pause_records(9).size()==1 && callbacks.empty());

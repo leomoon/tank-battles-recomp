@@ -40,6 +40,7 @@ bool guest_range(uint64_t at,uint64_t size){return at>=0x10000 && at<memory.size
 std::optional<RoomMembership> active_room_membership(){return room;}
 bool open_online_pause_channel(const op::Binding&){return true;}
 void close_online_pause_channel(uint64_t){++closed;}
+bool fail_online_pause_channel(uint64_t){return true;}
 op::Queued queue_online_pause_record(uint64_t,const op::Record&r,bool){++sends;results.push_back({r,true});return op::Queued::queued;}
 std::vector<op::Received> take_online_pause_records(uint64_t){return std::exchange(incoming,{});}
 std::vector<op::SendResult> take_online_pause_results(uint64_t){return std::exchange(results,{});}
@@ -59,7 +60,7 @@ extern "C" void ps3_indirect_call_to(ppu_context* c,uint32_t fn){
  else assert(false);
 }
 static void deliver(op::Kind kind,uint64_t serial=0,uint64_t frame=0,bool value=false){
- auto b=driver.coordinator().binding();incoming.push_back({33,{kind,b,serial,frame,kind==op::Kind::arrived?frame:0,uint16_t(kind==op::Kind::capability?1:0),value}});
+ auto b=driver.coordinator().binding();incoming.push_back({33,{kind,b,serial,frame,kind==op::Kind::arrived?frame:0,uint16_t(kind==op::Kind::capability?op::version:0),value}});
 }
 int main(){
  ppu_context c;c.gpr[31]=0x24000;vm_write32(0xaf1b38,0x10000);vm_write32(0x10020,0x11000);
@@ -70,6 +71,8 @@ int main(){
  assert(driver.ready_to_start());
  // A Start edge works without any living Tank::Update, retaining the native
  // input provider and ignoring held Start on the paused/menu path.
+ vm_write8(0x33604,1);tb_battle_pause_input(&c);assert(!want_pause);
+ vm_write8(0x33604,0);tb_battle_pause_input(&c);
  vm_write8(0x33604,1);tb_battle_pause_input(&c);assert(want_pause);
  assert(tb_battle_pause_open(&c));tb_battle_pause_poll(&c);
  auto prep=*driver.coordinator().pending();assert(prep.frame==6 && prep.paused);
@@ -107,7 +110,7 @@ int main(){
  assert(tb_battle_pause_admit(&c));assert(!tb_battle_pause_open(&c));assert(tb_battle_pause_menu_delta(0x22000,.02)==.02);
  // Transport failure holds both world pause and the native frame counter.
  tb_battle_pause_round(&c);auto binding=driver.coordinator().binding();
- results.push_back({{op::Kind::capability,binding,0,0,0,1,false},false});
+ results.push_back({{op::Kind::capability,binding,0,0,0,op::version,false},false});
  tb_battle_pause_poll(&c);assert(driver.failed());assert(!tb_battle_pause_admit(&c));
  assert(vm_read8(0x21020)==1 && tb_battle_pause_frame_advance());tb_battle_pause_reset();
  // A room disappearing during control polling restores the unmodified path.

@@ -20,6 +20,7 @@ void codec() {
         auto oversized=std::vector<uint8_t>(bytes->begin(),bytes->end());oversized.push_back(0);assert(!decode(oversized));
         auto bad=*bytes;bad[0]^=1;assert(!decode(bad));
         bad=*bytes;bad[5]=version+1;assert(!decode(bad));
+        bad=*bytes;bad[5]=version-1;assert(!decode(bad));
         bad=*bytes;bad[6]=0;assert(!decode(bad));
         bad=*bytes;bad[6]=255;assert(!decode(bad));
         bad=*bytes;bad[7]=2;assert(!decode(bad));

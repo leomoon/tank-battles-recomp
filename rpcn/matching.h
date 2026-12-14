@@ -23,6 +23,8 @@ struct RoomMembership {
 std::optional<RoomMembership> active_room_membership();
 bool open_online_pause_channel(const online_pause::Binding&);
 void close_online_pause_channel(uint64_t room);
+// Fail a negotiated Battle round through the native room-closure callback.
+bool fail_online_pause_channel(uint64_t room);
 online_pause::Queued queue_online_pause_record(uint64_t room,const online_pause::Record&,bool retry=false);
 std::vector<online_pause::Received> take_online_pause_records(uint64_t room);
 std::vector<online_pause::SendResult> take_online_pause_results(uint64_t room);

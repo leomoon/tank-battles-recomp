@@ -1,4 +1,5 @@
 #include "matching_data.h"
+#include "online_pause.h"
 #include "ppu_recomp.h"
 
 #include <array>
@@ -169,7 +170,7 @@ void pause_capability(Bytes& out,unsigned field,uint32_t pointer_count,bool camp
     if(campaign_room || vm_read32(pointer_count+4)) {attr_array(out,field,pointer_count);return;}
     std::random_device random;
     const uint64_t nonce=(uint64_t(random())<<32)|random();
-    Bytes marker{'T','B','P','C',0,1,0,0};
+    Bytes marker{'T','B','P','C',uint8_t(online_pause::version>>8),uint8_t(online_pause::version),0,0};
     for(unsigned i=0;i<8;++i)marker.push_back(uint8_t((nonce?nonce:1)>>(56-i*8)));
     Bytes attribute;wrapper(attribute,1,0x59);data(attribute,2,marker);data(out,field,attribute);
 }
@@ -178,7 +179,7 @@ void read_pause_capability(RoomResult& result,const Fields& row) {
         const Fields attribute(Fields(raw).bytes(2));const auto bytes=attribute.bytes(2);
         if(attribute.wrapped(1)!=0x59 || bytes.size()!=16 ||
            bytes[0]!='T' || bytes[1]!='B' || bytes[2]!='P' || bytes[3]!='C' ||
-           bytes[4] || bytes[5]!=1 || bytes[6] || bytes[7])continue;
+           ((unsigned(bytes[4])<<8)|bytes[5])!=online_pause::version || bytes[6] || bytes[7])continue;
         uint64_t nonce=0;for(unsigned i=8;i<16;++i)nonce=(nonce<<8)|bytes[i];
         if(nonce)result.pause_capabilities.emplace_back(uint16_t(row.value(3)),nonce);
     }

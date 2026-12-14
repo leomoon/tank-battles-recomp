@@ -70,11 +70,12 @@ struct Context {
     std::future<Reply> campaign_control_reply;
     std::optional<campaign::Commit> campaign_control_sending;
     online_pause::Mailbox battle_pause;
+    bool battle_pause_exit=false;
     std::future<Reply> battle_pause_reply;
 };
 
 void clear_battle_pause(Context& room) {
-    room.battle_pause.close();room.battle_pause_reply={};
+    room.battle_pause.close();room.battle_pause_reply={};room.battle_pause_exit=false;
 }
 
 struct Event { uint16_t context; Image image; };
@@ -552,14 +553,14 @@ bool pump_matching() {
     // connection handler. Use the same native room closure as partner Quit.
     // Match only an authenticated current room member and a connection that
     // began after this membership, never a stale failure from an earlier room.
-    for(auto& [id,room]:contexts)if(room.room && room.campaign) {
+    for(auto& [id,room]:contexts)if(room.room && (room.campaign || room.battle_pause.opened() || room.battle_pause_exit)) {
         const bool lost=std::any_of(failures.begin(),failures.end(),[&](const auto& failure){
             return failure.began>=room.joined && std::any_of(room.member_names.begin(),room.member_names.end(),[&](const auto& member){
                 return member.first!=room.local && member.second==failure.peer &&
                     std::find(room.members.begin(),room.members.end(),member.first)!=room.members.end();
             });
         });
-        if(!lost)continue;
+        if(!lost && !room.battle_pause_exit)continue;
         const auto room_id=room.room;const auto cb=room.room_event;
         leave(room.communication_id,room_id);
         Image closure{Bytes(28),{}};closure.write(0,7,1); // SCE_NP_MATCHING2_EVENT_CAUSE_CONNECTION_ERROR.
@@ -766,6 +767,9 @@ bool pump_matching() {
                 }
             }
             const bool known_member=std::find(room.members.begin(),room.members.end(),notice.result.member)!=room.members.end();
+            const bool shared_roster_change=room.battle_pause.opened() &&
+                ((notice.event==0x1101 && notice.result.member && !known_member) ||
+                 (notice.event==0x1102 && known_member));
             if((notice.event==0x1101 && notice.result.member && !known_member) ||
                (notice.event==0x1102 && known_member) || notice.event==0x1104)
                 clear_battle_pause(room);
@@ -783,7 +787,7 @@ bool pump_matching() {
             }
             const bool owner_left=notice.event==0x1102 && notice.result.member==room.owner;
             const bool campaign_partner_left=notice.event==0x1102 && room.campaign && notice.result.member!=room.local;
-            if ((owner_left && !(room.room_flags & room_owner_auto_grant)) || campaign_partner_left) {
+            if ((owner_left && !(room.room_flags & room_owner_auto_grant)) || campaign_partner_left || shared_roster_change) {
                 // Stock RPCN elects a successor even when automatic transfer is disabled.
                 // Leave its migrated room and deliver the original departure cause to the game.
                 // Campaign also requires its partner: use the same native closure
@@ -791,8 +795,9 @@ bool pump_matching() {
                 leave(room.communication_id,notice.room);
                 const auto& member_update=notice.result.image;
                 Image closure{Bytes(28),{}};
-                closure.write(0,member_update.read(4,1),1);
-                closure.copy(8,std::span(member_update.bytes).subspan(8,20));
+                if(shared_roster_change)closure.write(0,7,1);
+                else {closure.write(0,member_update.read(4,1),1);
+                    closure.copy(8,std::span(member_update.bytes).subspan(8,20));}
                 notice.event=0x1104;
                 notice.result.image=std::move(closure);
             }
@@ -872,6 +877,12 @@ Context* online_pause_context(uint64_t room_id) {
     }
     return found;
 }
+}
+bool fail_online_pause_channel(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    auto* room=online_pause_context(room_id);
+    if(!room || !room->battle_pause.opened())return false;
+    room->battle_pause_exit=true;return true;
 }
 bool open_online_pause_channel(const online_pause::Binding& binding) {
     std::lock_guard guard(lock);

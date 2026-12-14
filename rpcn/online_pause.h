@@ -7,7 +7,8 @@
 namespace tb::rpcn::online_pause {
 using Member=uint16_t;
 using Frame=uint64_t;
-inline constexpr uint16_t version=1;
+// Version 2 permits request.observed; version 1 rejects that field.
+inline constexpr uint16_t version=2;
 inline constexpr unsigned max_participants=4;
 inline constexpr Frame max_lead_frames=600;
 

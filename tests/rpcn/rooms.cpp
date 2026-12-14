@@ -5,6 +5,7 @@
 #include "rpcn/basic.h"
 #include "rpcn/matching.h"
 #include "rpcn/matching_data.h"
+#include "rpcn/online_pause.h"
 #include "fps_overlay.h"
 #include "external/ps3recomp/libs/network/np_peer_transport.h"
 
@@ -234,7 +235,7 @@ void wire_checks() {
     assert(std::equal(expected.begin(),expected.begin()+4,advertised.begin()));
     assert(advertised[4]==0x7a && advertised[5]==22);
     assert(std::equal(expected.end()-3,expected.end(),advertised.end()-3));
-    assert(std::equal(advertised.begin()+12,advertised.begin()+20,Bytes{'T','B','P','C',0,1,0,0}.begin()));
+    assert(std::equal(advertised.begin()+12,advertised.begin()+20,Bytes{'T','B','P','C',0,uint8_t(online_pause::version),0,0}.begin()));
     const Bytes private_campaign{8,1,24,2,32,0x80,0x80,0x80,0x80,1,0x82,1,0};
     assert(room_request(Request::create_room,request,true)==private_campaign);
     auto varint=[](Bytes& out,uint64_t value){do{out.push_back((value&127)|(value>=128?128:0));value>>=7;}while(value);};
@@ -259,7 +260,7 @@ void wire_checks() {
     };
     // Capability comes from authenticated room-member data, never a claimed
     // sender in the control envelope. Unsupported marker versions stay absent.
-    for(unsigned v:{1u,2u}) {
+    for(unsigned v:{1u,unsigned(online_pause::version),unsigned(online_pause::version+1)}) {
         Bytes internal,owner,user,member,attribute_value,attribute_id,record;
         number(internal,4,456);number(owner,1,1);data(internal,8,owner);
         data(user,1,Bytes{'F','i','x','t','u','r','e','P','l','a','y','e','r'});
@@ -269,7 +270,7 @@ void wire_checks() {
         data(record,2,attribute_value);data(member,8,record);data(internal,7,member);
         auto framed=frame_protobuf({},internal);framed.insert(framed.begin(),0);
         const auto decoded=room_reply(Request::get_room_data,Reply{framed},"FixturePlayer");
-        if(v==1)assert((decoded.pause_capabilities==std::vector<std::pair<uint16_t,uint64_t>>{{1,123}}));
+        if(v==online_pause::version)assert((decoded.pause_capabilities==std::vector<std::pair<uint16_t,uint64_t>>{{1,123}}));
         else assert(decoded.pause_capabilities.empty());
     }
     const auto campaign_reply=room_reply(Request::get_room_data,reply_with_attribute(campaign::encode(descriptor)),"FixturePlayer");

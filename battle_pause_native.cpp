@@ -100,7 +100,10 @@ extern "C" void tb_battle_pause_round(void*) {
     if(room_id!=room->room || nonce!=owner_nonce){tb_battle_pause_reset();room_id=room->room;nonce=owner_nonce;}
     if(round_epoch==std::numeric_limits<uint32_t>::max()){broken=true;return;}
     tb::rpcn::close_online_pause_channel(room_id);driver.retire();++round_epoch;
-    menu=closing_menu=last_frame=0;frame_high=0;menu_seen=view_paused=want_pause=seen_frame=broken=barrier_parked=start_down=false;retried={};
+    menu=closing_menu=last_frame=0;frame_high=0;menu_seen=view_paused=want_pause=seen_frame=broken=barrier_parked=false;retried={};
+    // A round can replace the world while Start is still asserted. Require a
+    // released sample before accepting a new edge in the replacement round.
+    start_down=true;
     pause::Binding binding{nonce,room_id,round_epoch,revision(room->members),room->owner};
     if(!tb::rpcn::open_online_pause_channel(binding) || !driver.open(binding,room->local,room->members,6)){broken=true;return;}
     trace("round");
@@ -109,12 +112,13 @@ extern "C" void tb_battle_pause_poll(void* context) {
     if(!active())return;
     const auto roster=tb::rpcn::active_room_membership();
     if(!roster || roster->room!=room_id || roster->campaign){tb_battle_pause_reset();return;}
-    if(roster->owner!=driver.coordinator().binding().owner || revision(roster->members)!=driver.coordinator().binding().roster_revision){broken=true;return;}
+    if(roster->owner!=driver.coordinator().binding().owner || revision(roster->members)!=driver.coordinator().binding().roster_revision){broken=true;tb::rpcn::fail_online_pause_channel(room_id);return;}
     auto& ctx=*static_cast<ppu_context*>(context);
     if(closing_menu && scene() && vm_read32(scene()+0xa4)!=closing_menu && vm_read32(scene()+0xa8)!=closing_menu)closing_menu=0;
     const auto incoming=tb::rpcn::take_online_pause_records(room_id);
     const auto results=tb::rpcn::take_online_pause_results(room_id);
     driver.poll(incoming,results,sender());
+    if(driver.failed() || broken){tb::rpcn::fail_online_pause_channel(room_id);return;}
     const auto now=Clock::now();
     if(now-retried>std::chrono::milliseconds(750)){driver.retry(sender());retried=now;}
     synchronize_view(ctx);

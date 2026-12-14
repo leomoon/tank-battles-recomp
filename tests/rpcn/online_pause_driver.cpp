@@ -119,7 +119,7 @@ int main(){
     }
     // Incompatible clients never activate; retired epochs cannot resume a game.
     {
-        Lab l(2);Record r{Kind::capability,l.binding,0,0,0,2,false};l.receive(0,{1,r});
+        Lab l(2);Record r{Kind::capability,l.binding,0,0,0,uint16_t(version-1),false};l.receive(0,{1,r});
         assert(!l.peers[0].ready_to_start());assert(l.admit(0,1)==Admission::parked);
         l.peers[0].retire();assert(l.admit(0,1)==Admission::parked);
     }
