@@ -1,5 +1,4 @@
 #include "basic.h"
-#include "battle_pause_native.h"
 #include "friend_name.h"
 #include "friends.h"
 #include "matching_data.h"
@@ -23,6 +22,9 @@ extern "C" int np_is_initialized();
 extern "C" int32_t cellSysutilQueueGuestCallbackArgs(uint32_t,const uint64_t*);
 extern "C" void tb_sdk_ps3_hle_call(uint32_t,ppu_context*);
 namespace tb::rpcn {
+namespace { std::atomic<bool> local_start{false}; }
+bool local_start_held() { return local_start.load(std::memory_order_relaxed); }
+
 namespace {
 std::atomic<CampaignShortcut> campaign_shortcut_handler{nullptr};
 std::atomic<CampaignAttachment> campaign_attachment_handler{nullptr};
@@ -599,7 +601,7 @@ void register_basic() {
             }
             // Observe the same fresh, GUI-filtered report delivered to the title.
             // Do not poll again or bypass invitation/friends input capture.
-            tb_battle_pause_pad_sample(uint32_t(port),uint32_t(c->gpr[3]),uint32_t(out));
+            local_start.store((vm_read16(out+8)&8)!=0,std::memory_order_relaxed);
         }
     });
 }

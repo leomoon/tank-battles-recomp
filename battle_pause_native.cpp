@@ -1,12 +1,12 @@
 #include "battle_pause_native.h"
 #include "rpcn/matching.h"
+#include "rpcn/basic.h"
 #include "rpcn/matching_data.h"
 #include "rpcn/online_pause_driver.h"
 #include "ppu_recomp.h"
 #include "diagnostics_policy.h"
 #include "fps_overlay.h"
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <limits>
@@ -23,7 +23,6 @@ uint64_t frame_high=0;
 bool presenting=false,menu_seen=false,view_paused=false,want_pause=false,seen_frame=false,broken=false,barrier_parked=false;
 Clock::time_point retried{};
 bool start_down=false;
-std::atomic<bool> pad_start{false};
 void call(ppu_context& ctx,uint32_t function) {
     ps3_indirect_call_to(&ctx,function);
     while(g_trampoline_fn){auto next=g_trampoline_fn;g_trampoline_fn=nullptr;next(&ctx);}
@@ -206,15 +205,9 @@ extern "C" int tb_battle_pause_start(void*) {
     return 1;
 }
 
-extern "C" void tb_battle_pause_pad_sample(uint32_t port,uint32_t result,uint32_t data) {
-    // Observe the existing HLE read without polling again or consuming reports.
-    // Native gameplay can stop translating Start after its local tank dies.
-    if(port==0 && result==0 && range(data,0x84) && vm_read32(data)>0)
-        pad_start.store((vm_read8(data+9)&8)!=0,std::memory_order_relaxed);
-}
 extern "C" void tb_battle_pause_input(void*) {
     if(!active() || !scene())return;
-    const bool pressed=pad_start.load(std::memory_order_relaxed);
+    const bool pressed=tb::rpcn::local_start_held();
     if(pressed && !start_down && !view_paused && !driver.coordinator().pending() && !vm_read32(scene()+0xa4)){want_pause=true;trace("pad-start");}
     start_down=pressed;
 }

@@ -15,6 +15,9 @@ struct BasicMessage {
 };
 std::vector<unsigned char> encode_basic_message(const BasicMessage&, const std::vector<std::string>& recipients);
 BasicMessage decode_basic_notification(std::span<const unsigned char>);
+// Last fresh port-zero Start state after invitation/friends input capture.
+// Reading it neither polls the device nor consumes its report.
+bool local_start_held();
 void register_basic();
 void pump_basic(bool system_dialog=false,bool room_exited=false);
 void reset_basic();

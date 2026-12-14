@@ -36,6 +36,8 @@ static std::vector<op::SendResult> results;
 static unsigned sends=0,closed=0,menus=0,clears=0;
 void tb_show_network_toast(const char*,const char*){}
 namespace tb::rpcn {
+static bool start_sample=false;
+bool local_start_held(){return start_sample;}
 bool guest_range(uint64_t at,uint64_t size){return at>=0x10000 && at<memory.size() && size<=memory.size()-at;}
 std::optional<RoomMembership> active_room_membership(){return room;}
 bool open_online_pause_channel(const op::Binding&){return true;}
@@ -69,13 +71,11 @@ int main(){
  tb_battle_pause_round(&c);assert(active() && round_epoch==1);
  deliver(op::Kind::capability);tb_battle_pause_poll(&c);deliver(op::Kind::activation_ack);tb_battle_pause_poll(&c);
  assert(driver.ready_to_start());
- // A real HLE sample works without a living Tank or a refreshed native pad
- // object. Error/other-port samples cannot initiate pause; held Start is ignored.
- vm_write32(0x34000,8);vm_write8(0x34009,8);tb_battle_pause_pad_sample(0,0,0x34000);tb_battle_pause_input(&c);assert(!want_pause);
- vm_write8(0x34009,0);tb_battle_pause_pad_sample(0,0,0x34000);tb_battle_pause_input(&c);
- vm_write8(0x34009,8);tb_battle_pause_pad_sample(1,0,0x34000);tb_battle_pause_input(&c);assert(!want_pause);
- tb_battle_pause_pad_sample(0,1,0x34000);tb_battle_pause_input(&c);assert(!want_pause);
- tb_battle_pause_pad_sample(0,0,0x34000);tb_battle_pause_input(&c);assert(want_pause);
+ // Start is observed independently of a living Tank or refreshed native pad
+ // object. Basic's integration fixture covers report filtering and ports.
+ tb::rpcn::start_sample=true;tb_battle_pause_input(&c);assert(!want_pause);
+ tb::rpcn::start_sample=false;tb_battle_pause_input(&c);
+ tb::rpcn::start_sample=true;tb_battle_pause_input(&c);assert(want_pause);
  assert(tb_battle_pause_open(&c));tb_battle_pause_poll(&c);
  auto prep=*driver.coordinator().pending();assert(prep.frame==6 && prep.paused);
  vm_write32(0x24004,5);assert(tb_battle_pause_admit(&c));

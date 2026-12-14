@@ -108,16 +108,12 @@ PanelPadInput tb_panel_input(uint32_t value) {
     return panel || friend_panel?PanelPadInput::captured:PanelPadInput::passthrough;
 }
 uint32_t tb_panel_take_input() {auto value=buttons;buttons=0;return value;}
-static uint32_t pause_samples=0,pause_buttons=0;
-extern "C" void tb_battle_pause_pad_sample(uint32_t port,uint32_t result,uint32_t data){
-    assert(port==0 && result==0);++pause_samples;pause_buttons=vm_read16(data+8);
-}
 static uint32_t physical_buttons=0;
-static bool physical_connected=true;
+static bool physical_connected=true,physical_fresh=true;
 extern "C" void tb_sdk_ps3_hle_call(uint32_t,ppu_context* c) {
     if (!physical_connected) {c->gpr[3]=0x80121107;return;}
     const auto out=c->gpr[4];
-    vm_write32(out,20);vm_write16(out+8,physical_buttons&0xff);vm_write16(out+10,physical_buttons>>8);
+    vm_write32(out,physical_fresh?20:0);vm_write16(out+8,physical_buttons&0xff);vm_write16(out+10,physical_buttons>>8);
     for (unsigned i=4;i<8;++i) vm_write16(out+4+i*2,255);
     for (unsigned i=8;i<20;++i) vm_write16(out+4+i*2,17);
     c->gpr[3]=0;
@@ -294,13 +290,13 @@ int main() {
  const auto previous_renders=friend_renders;
  for (int i=0;i<100;++i) pump_basic();
  assert(friend_renders==previous_renders); // Idle callback pumps do not rebuild the panel.
- physical_buttons=0x4008;const auto samples_before=pause_samples;
+ physical_buttons=0x4008;assert(!local_start_held());
  call("cellPadGetData",{1,0x11900});
- assert(pause_samples==samples_before);
+ assert(!local_start_held());
  assert(vm_read16(0x11900+10)==0x40 && vm_read16(0x11900+12)==255);
  call("cellPadGetData",{0,0x11900});
  assert(vm_read16(0x11900+10)==0);
- assert(pause_samples==samples_before+1 && pause_buttons==0);
+ assert(!local_start_held());
  for (unsigned i=4;i<8;++i) assert(vm_read16(0x11900+4+i*2)==128);
  for (unsigned i=8;i<20;++i) assert(vm_read16(0x11900+4+i*2)==0);
  buttons=0;physical_buttons=0;
@@ -311,8 +307,13 @@ int main() {
  tb_panel_close();
  constexpr uint32_t pad=0x11900;
  physical_buttons=8;assert(!call("cellPadGetData",{0,pad}));
- assert(pause_buttons==8 && vm_read16(pad+8)==8); // Observer preserves normal input.
- physical_buttons=0;call("cellPadGetData",{0,pad});
+ assert(local_start_held() && vm_read16(pad+8)==8); // Observer preserves normal input.
+ physical_buttons=0;call("cellPadGetData",{1,pad});assert(local_start_held());
+ physical_fresh=false;call("cellPadGetData",{0,pad});assert(local_start_held());
+ physical_fresh=true;call("cellPadGetData",{0,pad});assert(!local_start_held());
+ physical_buttons=8;physical_connected=false;
+ assert(call("cellPadGetData",{0,pad})==0x80121107);assert(!local_start_held());
+ physical_connected=true;physical_buttons=0;
  campaign_shortcut(+[](){return true;});
  buttons=0;toggle_requested=true;pump_basic();assert(!friend_panel && !panel);
  campaign_shortcut(+[](){return false;});
