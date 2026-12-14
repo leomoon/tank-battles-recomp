@@ -108,6 +108,10 @@ PanelPadInput tb_panel_input(uint32_t value) {
     return panel || friend_panel?PanelPadInput::captured:PanelPadInput::passthrough;
 }
 uint32_t tb_panel_take_input() {auto value=buttons;buttons=0;return value;}
+static uint32_t pause_samples=0,pause_buttons=0;
+extern "C" void tb_battle_pause_pad_sample(uint32_t port,uint32_t result,uint32_t data){
+    assert(port==0 && result==0);++pause_samples;pause_buttons=vm_read16(data+8);
+}
 static uint32_t physical_buttons=0;
 static bool physical_connected=true;
 extern "C" void tb_sdk_ps3_hle_call(uint32_t,ppu_context* c) {
@@ -290,11 +294,13 @@ int main() {
  const auto previous_renders=friend_renders;
  for (int i=0;i<100;++i) pump_basic();
  assert(friend_renders==previous_renders); // Idle callback pumps do not rebuild the panel.
- physical_buttons=0x4000;
+ physical_buttons=0x4008;const auto samples_before=pause_samples;
  call("cellPadGetData",{1,0x11900});
+ assert(pause_samples==samples_before);
  assert(vm_read16(0x11900+10)==0x40 && vm_read16(0x11900+12)==255);
  call("cellPadGetData",{0,0x11900});
  assert(vm_read16(0x11900+10)==0);
+ assert(pause_samples==samples_before+1 && pause_buttons==0);
  for (unsigned i=4;i<8;++i) assert(vm_read16(0x11900+4+i*2)==128);
  for (unsigned i=8;i<20;++i) assert(vm_read16(0x11900+4+i*2)==0);
  buttons=0;physical_buttons=0;
@@ -304,6 +310,9 @@ int main() {
  toggle_requested=true;pump_basic();assert(!friend_panel && panel);
  tb_panel_close();
  constexpr uint32_t pad=0x11900;
+ physical_buttons=8;assert(!call("cellPadGetData",{0,pad}));
+ assert(pause_buttons==8 && vm_read16(pad+8)==8); // Observer preserves normal input.
+ physical_buttons=0;call("cellPadGetData",{0,pad});
  campaign_shortcut(+[](){return true;});
  buttons=0;toggle_requested=true;pump_basic();assert(!friend_panel && !panel);
  campaign_shortcut(+[](){return false;});

@@ -1,4 +1,5 @@
 #include "basic.h"
+#include "battle_pause_native.h"
 #include "friend_name.h"
 #include "friends.h"
 #include "matching_data.h"
@@ -596,6 +597,9 @@ void register_basic() {
                         if (!forward_back || i!=13)
                             vm_write16(out+4+i*2,i<8?128:0); // PS3 sticks center at 128.
             }
+            // Observe the same fresh, GUI-filtered report delivered to the title.
+            // Do not poll again or bypass invitation/friends input capture.
+            tb_battle_pause_pad_sample(uint32_t(port),uint32_t(c->gpr[3]),uint32_t(out));
         }
     });
 }

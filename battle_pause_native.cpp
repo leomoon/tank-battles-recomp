@@ -6,6 +6,7 @@
 #include "diagnostics_policy.h"
 #include "fps_overlay.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <limits>
@@ -22,6 +23,7 @@ uint64_t frame_high=0;
 bool presenting=false,menu_seen=false,view_paused=false,want_pause=false,seen_frame=false,broken=false,barrier_parked=false;
 Clock::time_point retried{};
 bool start_down=false;
+std::atomic<bool> pad_start{false};
 void call(ppu_context& ctx,uint32_t function) {
     ps3_indirect_call_to(&ctx,function);
     while(g_trampoline_fn){auto next=g_trampoline_fn;g_trampoline_fn=nullptr;next(&ctx);}
@@ -204,19 +206,16 @@ extern "C" int tb_battle_pause_start(void*) {
     return 1;
 }
 
-extern "C" void tb_battle_pause_input(void* context) {
+extern "C" void tb_battle_pause_pad_sample(uint32_t port,uint32_t result,uint32_t data) {
+    // Observe the existing HLE read without polling again or consuming reports.
+    // Native gameplay can stop translating Start after its local tank dies.
+    if(port==0 && result==0 && range(data,0x84) && vm_read32(data)>0)
+        pad_start.store((vm_read8(data+9)&8)!=0,std::memory_order_relaxed);
+}
+extern "C" void tb_battle_pause_input(void*) {
     if(!active() || !scene())return;
-    auto guest=*static_cast<ppu_context*>(context);
-    // Read the same native local input object used by Tank::Update, after the
-    // application's input update. No actor must survive to request a menu.
-    call(guest,0x0019f87c);
-    if(!range(guest.gpr[3],4))return;
-    const auto table=vm_read32(guest.gpr[3]);if(!range(table,12))return;
-    const auto opd=vm_read32(table+8);if(!range(opd,8))return;
-    guest.gpr[4]=0;guest.gpr[2]=vm_read32(opd+4);call(guest,vm_read32(opd));
-    if(!range(guest.gpr[3],0x605))return;
-    const bool pressed=vm_read8(guest.gpr[3]+0x604)!=0;
-    if(pressed && !start_down && !view_paused && !driver.coordinator().pending() && !vm_read32(scene()+0xa4))want_pause=true;
+    const bool pressed=pad_start.load(std::memory_order_relaxed);
+    if(pressed && !start_down && !view_paused && !driver.coordinator().pending() && !vm_read32(scene()+0xa4)){want_pause=true;trace("pad-start");}
     start_down=pressed;
 }
 

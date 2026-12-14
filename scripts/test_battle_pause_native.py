@@ -69,11 +69,13 @@ int main(){
  tb_battle_pause_round(&c);assert(active() && round_epoch==1);
  deliver(op::Kind::capability);tb_battle_pause_poll(&c);deliver(op::Kind::activation_ack);tb_battle_pause_poll(&c);
  assert(driver.ready_to_start());
- // A Start edge works without any living Tank::Update, retaining the native
- // input provider and ignoring held Start on the paused/menu path.
- vm_write8(0x33604,1);tb_battle_pause_input(&c);assert(!want_pause);
- vm_write8(0x33604,0);tb_battle_pause_input(&c);
- vm_write8(0x33604,1);tb_battle_pause_input(&c);assert(want_pause);
+ // A real HLE sample works without a living Tank or a refreshed native pad
+ // object. Error/other-port samples cannot initiate pause; held Start is ignored.
+ vm_write32(0x34000,8);vm_write8(0x34009,8);tb_battle_pause_pad_sample(0,0,0x34000);tb_battle_pause_input(&c);assert(!want_pause);
+ vm_write8(0x34009,0);tb_battle_pause_pad_sample(0,0,0x34000);tb_battle_pause_input(&c);
+ vm_write8(0x34009,8);tb_battle_pause_pad_sample(1,0,0x34000);tb_battle_pause_input(&c);assert(!want_pause);
+ tb_battle_pause_pad_sample(0,1,0x34000);tb_battle_pause_input(&c);assert(!want_pause);
+ tb_battle_pause_pad_sample(0,0,0x34000);tb_battle_pause_input(&c);assert(want_pause);
  assert(tb_battle_pause_open(&c));tb_battle_pause_poll(&c);
  auto prep=*driver.coordinator().pending();assert(prep.frame==6 && prep.paused);
  vm_write32(0x24004,5);assert(tb_battle_pause_admit(&c));
