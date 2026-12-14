@@ -681,7 +681,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd release/final && sha256sum -c SHA256SUMS
-          gh release create "$RELEASE_TAG" --verify-tag \
-            --title "$RELEASE_TAG" --notes-file ../../release-notes.md \
-            tank-battles-builder-*.AppImage tank-battles-builder-*.exe tank-battles-builder-*.zip SHA256SUMS provenance.json signing-macos.json \
-            NOTICES-linux.txt NOTICES-windows.txt NOTICES-macos.txt
+          ASSETS=(tank-battles-builder-*.AppImage tank-battles-builder-*.exe tank-battles-builder-*.zip
+                  SHA256SUMS provenance.json signing-macos.json NOTICES-linux.txt NOTICES-windows.txt NOTICES-macos.txt)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file ../../release-notes.md
+            # Remove superseded generic names only after all new assets upload.
+            LEGACY=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            for asset in Builder.AppImage Builder.exe Builder-macOS-arm64.zip; do
+              if [[ "$LEGACY" == *"$asset"* ]]; then
+                gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+              fi
+            done
+          else
+            gh release create "$RELEASE_TAG" --verify-tag \
+              --title "$RELEASE_TAG" --notes-file ../../release-notes.md "${ASSETS[@]}"
+          fi
