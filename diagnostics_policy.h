@@ -1,7 +1,7 @@
 #pragma once
-/* Source builds retain diagnostics unless their build configuration says otherwise. */
+/* Profiling and captures require an explicit developer build configuration. */
 #ifndef TB_DEVELOPER_DIAGNOSTICS
-#define TB_DEVELOPER_DIAGNOSTICS 1
+#define TB_DEVELOPER_DIAGNOSTICS 0
 #endif
 #if TB_DEVELOPER_DIAGNOSTICS != 0 && TB_DEVELOPER_DIAGNOSTICS != 1
 #error TB_DEVELOPER_DIAGNOSTICS must be 0 or 1
@@ -15,7 +15,7 @@
 static inline int tb_diagnostic_environment(const char* name)
 {
     static const char* const prefixes[] = {
-        "TB_FRAME_BUDGET", "TB_FRAME_HISTORY", "TB_FRAME_ORDER_TRACE",
+        "TB_CAMPAIGN_TRACE", "TB_FRAME_BUDGET", "TB_FRAME_HISTORY", "TB_FRAME_ORDER_TRACE",
         "TB_GAMEPLAY_TIMING", "TB_HLE_INVENTORY", "TB_IMPORT_PROBE",
         "TB_OFFLINE_TRACE", "TB_TRACE_NID", "TB_DIAGNOSTIC_TRIGGER", "TB_RENDER_PROFILE", "TB_GPU_TIMING", "TB_PACING_", "TB_RESOURCE_TRACE",
         "TB_INPUT_TRACE", "TB_RSX_TRACE", "TB_RSX_TEXTURE_CAPTURE",

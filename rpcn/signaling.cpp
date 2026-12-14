@@ -40,10 +40,13 @@ std::mutex lock;
 std::map<uint32_t,Context> contexts;
 std::map<uint32_t,Connection> connections;
 std::vector<Callback> callbacks;
+std::vector<SignalingFailure> failures;
 std::unique_ptr<PeerUdp> udp;
 uint32_t next_context=1,next_connection=1;
 
 void event(uint32_t id,Connection& connection,uint32_t code,uint32_t error=0) {
+    if(!code && error==unreachable && failures.size()<128)
+        failures.push_back({connection.peer,connection.begin});
     const auto ctx=contexts.find(connection.context);
     if (ctx==contexts.end()) return;
     const std::array handlers{ctx->second.handler,ctx->second.extended};
@@ -192,7 +195,7 @@ template<Op op> void handler(ppu_context* c) {
 }
 }
 void reset_signaling() {
-    std::lock_guard guard(lock);contexts.clear();connections.clear();callbacks.clear();udp.reset();
+    std::lock_guard guard(lock);contexts.clear();connections.clear();callbacks.clear();failures.clear();udp.reset();
 }
 void pump_signaling() {
     using namespace std::chrono_literals;
@@ -257,6 +260,10 @@ void pump_signaling() {
     std::erase_if(callbacks,[](const auto& item) {
         return !contexts.contains(item.context) || !cellSysutilQueueGuestCallbackArgs(item.opd,item.args.data());
     });
+}
+std::vector<SignalingFailure> take_signaling_failures() {
+    std::lock_guard guard(lock);
+    auto result=std::move(failures);failures.clear();return result;
 }
 void register_signaling() {
     static const np_peer_transport transport{

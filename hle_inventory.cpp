@@ -1,4 +1,5 @@
 #include "hle_inventory.h"
+#include "diagnostics_policy.h"
 #include <cstdio>
 #include <cstdlib>
 #include <atomic>
@@ -10,7 +11,7 @@ using FastFn = int (*)(ppu_context*);
 struct Registration { const char* kind; uint32_t nid; std::string name; };
 static std::atomic<bool> frozen{false};
 static bool capture_enabled() {
-    static const bool requested = getenv("TB_HLE_INVENTORY") != nullptr;
+    static const bool requested = tb_runtime_getenv("TB_HLE_INVENTORY") != nullptr;
     return requested && !frozen.load();
 }
 static std::vector<Registration>& registrations() {
@@ -39,7 +40,7 @@ void tank_battles_record_override(uint32_t nid, uint32_t alias) {
     registrations().push_back({"override", nid, name});
 }
 bool tank_battles_write_hle_inventory() {
-    const char* output = getenv("TB_HLE_INVENTORY");
+    const char* output = tb_runtime_getenv("TB_HLE_INVENTORY");
     if (!output) return true;
     frozen.store(true); // Snapshot startup registrations before guest threads are dispatched.
     FILE* stream = fopen(output, "w");
@@ -49,7 +50,7 @@ bool tank_battles_write_hle_inventory() {
         for (char& c : name) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
         fprintf(stream, "%s\t0x%08X\t%s\n", record.kind, record.nid, name.c_str());
     }
-    if (const char* input = getenv("TB_IMPORT_PROBE")) {
+    if (const char* input = tb_runtime_getenv("TB_IMPORT_PROBE")) {
         FILE* probes = fopen(input, "r");
         if (!probes) { perror("[audit] probe input"); fclose(stream); return false; }
         unsigned nid;

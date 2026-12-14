@@ -3,6 +3,7 @@
 #include "stubs.h"
 #include "fps_overlay.h"
 #include "rpcn/matching.h"
+#include "rpcn/signaling.h"
 #include "rpcn/matching_data.h"
 #include <array>
 #include <cassert>
@@ -48,9 +49,11 @@ void tb_show_network_toast(const char* heading,const char*){toast=heading;}
 namespace tb::rpcn {
 bool enabled(){return true;}
 Status status(){return {online?State::online:State::offline,"BrowserPlayer",1,"fixture"};}
+Relationships relationships(){Relationships value;value.endpoint="fixture";value.npid=online?"BrowserPlayer":"";value.generation=online?1:0;return value;}
 void register_signaling(){}
 void reset_signaling(){}
 void pump_signaling(){}
+std::vector<SignalingFailure> take_signaling_failures(){return {};}
 std::vector<Notification> take_notifications(){return {};}
 std::future<Reply> submit(Request command,Bytes packet){
     response=std::promise<Reply>();
@@ -58,6 +61,9 @@ std::future<Reply> submit(Request command,Bytes packet){
     if(command==Request::server_list) response.set_value({{0,1,0,1,0}});
     else {if(command==Request::search_room) ++searches;last_packet=std::move(packet);}
     return future;
+}
+std::future<Reply> submit(Request command,Bytes packet,uint64_t,std::chrono::steady_clock::time_point){
+    return submit(command,std::move(packet));
 }
 }
 

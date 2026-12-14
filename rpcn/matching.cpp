@@ -53,8 +53,30 @@ struct Context {
     uint64_t room=0;
     uint32_t room_flags=0;
     uint16_t owner=0;
+    uint16_t local=0;
+    std::vector<uint16_t> members;
+    std::vector<std::pair<uint16_t,std::string>> member_names;
+    std::vector<std::pair<uint16_t,uint64_t>> pause_capabilities;
+    std::chrono::steady_clock::time_point joined;
+    std::optional<campaign::Descriptor> campaign;
+    std::future<Reply> campaign_advertisement;
+    std::chrono::steady_clock::time_point campaign_deadline;
+    bool campaign_advertised=false;
     bool started=false;
+    std::vector<CampaignPauseRequest> pause_requests;
+    std::vector<CampaignReadyMessage> campaign_ready;
+    std::vector<CampaignControlMessage> campaign_control;
+    std::future<Reply> campaign_ready_reply;
+    std::future<Reply> campaign_control_reply;
+    std::optional<campaign::Commit> campaign_control_sending;
+    online_pause::Mailbox battle_pause;
+    bool battle_pause_exit=false;
+    std::future<Reply> battle_pause_reply;
 };
+
+void clear_battle_pause(Context& room) {
+    room.battle_pause.close();room.battle_pause_reply={};room.battle_pause_exit=false;
+}
 
 struct Event { uint16_t context; Image image; };
 
@@ -67,6 +89,9 @@ struct Completion {
     Bytes communication_id;
     bool cancelled=false;
     uint16_t previous_owner=0;
+    std::optional<campaign::Descriptor> campaign_intent{};
+    std::string campaign_sender{};
+    uint64_t campaign_generation=0;
 };
 
 struct GuestCall {
@@ -97,6 +122,12 @@ struct RoomBrowser {
 std::mutex lock;
 bool initialized;
 bool room_exited=false;
+struct CampaignIntent {
+    campaign::Descriptor descriptor;
+    std::string sender,endpoint,npid;
+    uint64_t generation=0;
+};
+std::optional<CampaignIntent> campaign_creation,campaign_join;
 uint32_t next_context=1, next_request=1, next_event=1;
 std::map<uint16_t,Context> contexts;
 std::map<uint32_t,Event> events;
@@ -135,6 +166,7 @@ void leave(const Bytes& communication_id,uint64_t room) {
 }
 
 void clear_matching() {
+    campaign_creation.reset();campaign_join.reset();
     reset_signaling();
     initialized=false;
     discovery_event_pending=false;
@@ -360,6 +392,7 @@ uint32_t perform(Op operation, const ppu_context& c) {
         ctx.started=false;
         if (ctx.room) room_exited=true;
         leave(ctx.communication_id,ctx.room);
+        clear_battle_pause(ctx);
         ctx.room=0;
         ctx.servers.clear();
         drop_context_work(ctx_id);
@@ -448,9 +481,20 @@ uint32_t perform(Op operation, const ppu_context& c) {
         const auto command=commands[index];
         const bool browse=operation==Op::search_room && c.lr==0x001cc8f0 && cb.opd;
         if (browse && browser) return 0x8002231f;
+        auto intent=operation==Op::create_room?&campaign_creation:operation==Op::join_room?&campaign_join:nullptr;
+        if(intent && *intent) {
+            const auto who=relationships();
+            if((*intent)->generation!=who.generation || (*intent)->endpoint!=who.endpoint || (*intent)->npid!=who.npid) {
+                intent->reset();return closed;
+            }
+            if(operation==Op::join_room && vm_read64(req)!=(*intent)->descriptor.room) {
+                intent->reset();return invalid_argument;
+            }
+        }
         Bytes data;
         try {
-            data=room_request(command,req);
+            data=room_request(command,req,(operation==Op::create_room && campaign_creation.has_value()) ||
+                              (operation==Op::join_room && campaign_join.has_value()));
         } catch (const std::runtime_error& error) {
             if (trace_enabled()) fprintf(stderr,"[rpcn-matching] command=%u %s\n",static_cast<unsigned>(command),error.what());
             return invalid_argument;
@@ -470,6 +514,12 @@ uint32_t perform(Op operation, const ppu_context& c) {
             return 0;
         }
         completions.push_back({ctx_id,codes[index],request,cb,command,std::move(reply),ctx.communication_id});
+        auto& completion=completions.back();
+        if(intent && *intent) {
+            completion.campaign_intent=(*intent)->descriptor;completion.campaign_sender=(*intent)->sender;
+            completion.campaign_generation=(*intent)->generation;
+            intent->reset();
+        }
         if (out) vm_write32(out,request);
         return 0;
     }
@@ -497,11 +547,45 @@ void reset_matching() {
 
 bool pump_matching() {
     pump_signaling();
+    const auto failures=take_signaling_failures();
     std::lock_guard guard(lock);
+    // Native UI can suspend the gameplay connection handler. Campaign and
+    // negotiated Battle failures use the same native closure as partner Quit.
+    // Match only an authenticated current room member and a connection that
+    // began after this membership, never a stale failure from an earlier room.
+    for(auto& [id,room]:contexts)if(room.room && (room.campaign || room.battle_pause.opened() || room.battle_pause_exit)) {
+        const bool lost=std::any_of(failures.begin(),failures.end(),[&](const auto& failure){
+            return failure.began>=room.joined && std::any_of(room.member_names.begin(),room.member_names.end(),[&](const auto& member){
+                return member.first!=room.local && member.second==failure.peer &&
+                    std::find(room.members.begin(),room.members.end(),member.first)!=room.members.end();
+            });
+        });
+        if(!lost && !room.battle_pause_exit)continue;
+        const auto room_id=room.room;const auto cb=room.room_event;
+        leave(room.communication_id,room_id);
+        Image closure{Bytes(28),{}};closure.write(0,7,1); // SCE_NP_MATCHING2_EVENT_CAUSE_CONNECTION_ERROR.
+        const auto key=store_image(id,std::move(closure));
+        if(cb.opd)calls.push_back({id,cb.opd,{id,room_id,0x1104,key,0,28,cb.arg}});
+        room_exited=true;room.room=0;room.owner=room.local=0;room.room_flags=0;
+        room.members.clear();room.member_names.clear();room.pause_capabilities.clear();room.campaign.reset();
+        room.campaign_advertisement={};room.campaign_advertised=false;
+        room.pause_requests.clear();room.campaign_ready.clear();room.campaign_control.clear();
+        room.campaign_ready_reply={};room.campaign_control_reply={};room.campaign_control_sending.reset();
+        clear_battle_pause(room);
+    }
     for (auto& [id,ctx]:contexts)
         if (ctx.discovery.valid() && ctx.discovery.wait_for(0ms)==std::future_status::ready)
             finish_discovery(id,ctx);
     const auto identity=status();
+    for(auto& [id,context]:contexts)if(context.campaign_advertisement.valid()) {
+        if(context.campaign_advertisement.wait_for(0ms)==std::future_status::ready) {
+            const auto reply=context.campaign_advertisement.get();
+            context.campaign_advertised=!reply.body.empty() && !reply.body[0];
+            if(!context.campaign_advertised){leave(context.communication_id,context.room);context.campaign.reset();}
+        } else if(std::chrono::steady_clock::now()>=context.campaign_deadline) {
+            context.campaign_advertisement={};leave(context.communication_id,context.room);context.campaign.reset();
+        }
+    }
     std::erase_if(completions,[&](auto& item) {
         if (item.reply.wait_for(0ms)!=std::future_status::ready) return false;
         const auto reply=item.reply.get();
@@ -525,23 +609,75 @@ bool pump_matching() {
         } else {
             try {
                 auto result=room_reply(item.command,reply,identity.npid);
+                if(item.campaign_intent && item.campaign_generation!=relationships().generation) {
+                    leave(item.communication_id,result.room);
+                    throw std::runtime_error("Campaign operation belongs to a previous login");
+                }
+                if(item.command==Request::join_room && result.campaign && !item.campaign_intent) {
+                    leave(item.communication_id,result.room);
+                    throw std::runtime_error("Campaign room requires a validated invitation");
+                }
+                if(item.command==Request::join_room && item.campaign_intent) {
+                    const auto& expected=*item.campaign_intent;
+                    if(!result.campaign || *result.campaign!=expected || result.room!=expected.room ||
+                       result.owner!=expected.host || result.owner_npid!=item.campaign_sender || result.count!=2) {
+                        leave(item.communication_id,result.room);
+                        throw std::runtime_error("Campaign invitation does not match the authenticated room");
+                    }
+                }
                 auto ctx=contexts.find(item.context);
                 const bool joined=item.command==Request::join_room || item.command==Request::create_room;
                 if (joined && (item.cancelled || ctx==contexts.end()))
                     leave(item.communication_id,result.room);
                 else if (ctx!=contexts.end() && !item.cancelled) {
                     if (joined) {
+                        clear_battle_pause(ctx->second);
                         ctx->second.room=result.room;
                         ctx->second.owner=result.owner;
                         ctx->second.room_flags=result.flags;
+                        ctx->second.local=result.member;
+                        ctx->second.members=result.members;
+                        ctx->second.member_names=result.member_names;
+                        ctx->second.pause_capabilities=result.pause_capabilities;
+                        ctx->second.joined=std::chrono::steady_clock::now();
+                        ctx->second.campaign=result.campaign;
+                        ctx->second.campaign_advertised=result.campaign.has_value();
+                        if(item.command==Request::create_room && item.campaign_intent) {
+                            if(!result.campaign_attribute_available || result.count!=1 || result.owner!=result.member) {
+                                leave(item.communication_id,result.room);
+                                throw std::runtime_error("Campaign room metadata slot is occupied or ownership is invalid");
+                            }
+                            auto descriptor=*item.campaign_intent;descriptor.room=result.room;descriptor.host=result.owner;
+                            ctx->second.campaign=descriptor;ctx->second.campaign_advertised=false;
+                            ctx->second.campaign_deadline=std::chrono::steady_clock::now()+8s;
+                            ctx->second.campaign_advertisement=submit(Request::set_room_data,
+                                frame_protobuf(ctx->second.communication_id,campaign_room_update(descriptor)));
+                            if(!ctx->second.campaign_advertisement.valid()) {
+                                leave(item.communication_id,result.room);ctx->second.campaign.reset();
+                                throw std::runtime_error("Campaign room metadata could not be published");
+                            }
+                        }
                     }
                     if (item.command==Request::leave_room && ctx->second.room==result.room) {
+                        clear_battle_pause(ctx->second);
                         ctx->second.room=0;
                         ctx->second.owner=0;
                         ctx->second.room_flags=0;
+                        ctx->second.local=0;
+                        ctx->second.members.clear();
+                        ctx->second.campaign.reset();ctx->second.campaign_advertisement={};ctx->second.campaign_advertised=false;
                     }
                     if (item.command==Request::get_room_data && ctx->second.room==result.room) {
+                        if(ctx->second.owner!=result.owner || ctx->second.local!=result.member ||
+                           ctx->second.campaign.has_value()!=result.campaign.has_value() ||
+                           !std::is_permutation(ctx->second.members.begin(),ctx->second.members.end(),result.members.begin(),result.members.end()))
+                            clear_battle_pause(ctx->second);
                         ctx->second.owner=result.owner;
+                        ctx->second.local=result.member;
+                        ctx->second.members=result.members;
+                        ctx->second.member_names=result.member_names;
+                        ctx->second.pause_capabilities=result.pause_capabilities;
+                        ctx->second.campaign=result.campaign;
                         const auto cb=ctx->second.room_event;
                         if (cb.opd && item.previous_owner && result.owner!=item.previous_owner) {
                             Image owner{Bytes(32),{}};
@@ -579,15 +715,90 @@ bool pump_matching() {
             const bool message=notice.event==0x2102;
             const auto cb=message?ctx->second.room_message:ctx->second.room_event;
             auto& room=ctx->second;
+            if(message) {
+                const auto& image=notice.result.image;
+                const auto at=image.read(12,4),size=image.read(16,4);
+                if(size>=4 && at<=image.bytes.size() && size<=image.bytes.size()-at && image.read(at,4)==online_pause::magic) {
+                    // Never pass private pause bytes into the native room-message
+                    // parser, including malformed or unsupported wire versions.
+                    if(!room.campaign && room.battle_pause.opened() &&
+                       std::find(room.members.begin(),room.members.end(),notice.result.member)!=room.members.end())
+                        room.battle_pause.receive(notice.result.member,std::span(image.bytes).subspan(at,size));
+                    continue;
+                }
+            }
+            if(message && room.campaign) {
+                const auto& image=notice.result.image;
+                const auto at=image.read(12,4),size=image.read(16,4);
+                if(size==52 && at<=image.bytes.size() && size<=image.bytes.size()-at && image.read(at,4)==0x54424345) {
+                    const auto control=campaign::decode_commit(std::span(image.bytes).subspan(at,size));
+                    const auto sender=notice.result.member;
+                    if(control && control->session==room.campaign->session && control->room==room.room &&
+                       sender==room.owner && sender!=room.local && room.campaign_control.size()<8)
+                        room.campaign_control.push_back({sender,*control});
+                    continue;
+                }
+                if(size==32 && at<=image.bytes.size() && size<=image.bytes.size()-at && image.read(at,4)==0x54424352) {
+                    const auto report=campaign::decode_ready(std::span(image.bytes).subspan(at,size));
+                    const auto sender=notice.result.member;
+                    if(report && report->session==room.campaign->session && sender!=room.local &&
+                       std::find(room.members.begin(),room.members.end(),sender)!=room.members.end()) {
+                        const auto old=std::find_if(room.campaign_ready.begin(),room.campaign_ready.end(),[&](const auto& m){
+                            return m.sender==sender && m.report.attempt==report->attempt && m.report.transition==report->transition && m.report.phase==report->phase;});
+                        if(old!=room.campaign_ready.end()){old->report.ready|=report->ready;old->report.confirmed|=report->confirmed;old->report.retry|=report->retry;}
+                        else if(room.campaign_ready.size()<8)room.campaign_ready.push_back({sender,*report});
+                    }
+                    continue;
+                }
+                if(size==24 && at<=image.bytes.size() && size<=image.bytes.size()-at &&
+                   image.read(at,4)==0x54425031) { // TBP1, private client request over stock room messages.
+                    const auto sender=notice.result.member;
+                    if(image.read(at+4,8)==room.campaign->session &&
+                       image.read(at+20,1)<=1 && !image.read(at+21,3) &&
+                       sender!=room.local && std::find(room.members.begin(),room.members.end(),sender)!=room.members.end()) {
+                        CampaignPauseRequest request{image.read(at+4,8),uint32_t(image.read(at+12,4)),
+                            uint32_t(image.read(at+16,4)),sender,bool(image.read(at+20,1))};
+                        // At most one outstanding request per member and base serial.
+                        const auto existing=std::find_if(room.pause_requests.begin(),room.pause_requests.end(),
+                            [&](const auto& r){return r.sender==sender && r.serial==request.serial;});
+                        if(existing==room.pause_requests.end() && room.pause_requests.size()<8)room.pause_requests.push_back(request);
+                    }
+                    continue;
+                }
+            }
+            const bool known_member=std::find(room.members.begin(),room.members.end(),notice.result.member)!=room.members.end();
+            const bool shared_roster_change=room.battle_pause.opened() &&
+                ((notice.event==0x1101 && notice.result.member && !known_member) ||
+                 (notice.event==0x1102 && known_member));
+            if((notice.event==0x1101 && notice.result.member && !known_member) ||
+               (notice.event==0x1102 && known_member) || notice.event==0x1104)
+                clear_battle_pause(room);
+            if(notice.event==0x1101 && notice.result.member &&
+               std::find(room.members.begin(),room.members.end(),notice.result.member)==room.members.end())
+                room.members.push_back(notice.result.member);
+            if(notice.event==0x1101)for(const auto& member:notice.result.member_names)
+                if(std::none_of(room.member_names.begin(),room.member_names.end(),[&](const auto& old){return old.first==member.first;}))room.member_names.push_back(member);
+            if(notice.event==0x1101)for(const auto& capability:notice.result.pause_capabilities)
+                room.pause_capabilities.push_back(capability);
+            if(notice.event==0x1102) {
+                std::erase_if(room.pause_capabilities,[&](const auto& member){return member.first==notice.result.member;});
+                std::erase(room.members,notice.result.member);
+                std::erase_if(room.member_names,[&](const auto& member){return member.first==notice.result.member;});
+            }
             const bool owner_left=notice.event==0x1102 && notice.result.member==room.owner;
-            if (owner_left && !(room.room_flags & room_owner_auto_grant)) {
+            const bool campaign_partner_left=notice.event==0x1102 && room.campaign && notice.result.member!=room.local;
+            if ((owner_left && !(room.room_flags & room_owner_auto_grant)) || campaign_partner_left || shared_roster_change) {
                 // Stock RPCN elects a successor even when automatic transfer is disabled.
                 // Leave its migrated room and deliver the original departure cause to the game.
+                // Campaign also requires its partner: use the same native closure
+                // when the guest leaves, including while the title is paused. A negotiated
+                // Battle round also requires its fixed acknowledged roster.
                 leave(room.communication_id,notice.room);
                 const auto& member_update=notice.result.image;
                 Image closure{Bytes(28),{}};
-                closure.write(0,member_update.read(4,1),1);
-                closure.copy(8,std::span(member_update.bytes).subspan(8,20));
+                if(shared_roster_change)closure.write(0,7,1);
+                else {closure.write(0,member_update.read(4,1),1);
+                    closure.copy(8,std::span(member_update.bytes).subspan(8,20));}
                 notice.event=0x1104;
                 notice.result.image=std::move(closure);
             }
@@ -596,6 +807,11 @@ bool pump_matching() {
                 room.room=0;
                 room.owner=0;
                 room.room_flags=0;
+                room.local=0;
+                room.members.clear();
+                room.member_names.clear();room.pause_capabilities.clear();
+                room.campaign.reset();room.campaign_advertisement={};room.campaign_advertised=false;
+                room.pause_requests.clear();room.campaign_ready.clear();room.campaign_control.clear();
             }
             if (notice.event==0x1106) room.room_flags=notice.result.flags;
             if (owner_left && notice.event==0x1102) {
@@ -622,10 +838,163 @@ bool pump_matching() {
             if (trace_enabled()) fprintf(stderr,"[rpcn-matching] %s\n",problem.what());
         }
     }
+    for(auto& [id,room]:contexts)if(room.started && room.room && !room.campaign && room.battle_pause.opened()) {
+        if(room.battle_pause_reply.valid() && room.battle_pause_reply.wait_for(0ms)==std::future_status::ready) {
+            bool success=false;
+            try {const auto reply=room.battle_pause_reply.get();success=!reply.body.empty() && reply.body.front()==0;}
+            catch(const std::exception&) {} // Report failure to the title thread; never release a barrier here.
+            room.battle_pause.complete(success);
+        }
+        if(!room.battle_pause_reply.valid())if(const auto record=room.battle_pause.next_send()) {
+            const auto bytes=online_pause::encode(*record);
+            room.battle_pause_reply=submit(Request::send_room_message,
+                frame_protobuf(room.communication_id,campaign_room_message(room.room,*bytes)),0,
+                std::chrono::steady_clock::now()+2s);
+            if(!room.battle_pause_reply.valid())room.battle_pause.complete(false);
+        }
+    }
     std::erase_if(calls,[](const auto& call) {
         return !cellSysutilQueueGuestCallbackArgs(call.opd,call.args.data());
     });
     return std::exchange(room_exited,false);
+}
+
+std::optional<RoomMembership> active_room_membership() {
+    std::lock_guard guard(lock);
+    std::optional<RoomMembership> result;
+    for(const auto& [id,context]:contexts)if(context.started && context.room) {
+        if(result)return {};
+        result=RoomMembership{context.room,context.owner,context.local,context.members,context.campaign,context.pause_capabilities};
+    }
+    return result;
+}
+namespace {
+Context* online_pause_context(uint64_t room_id) {
+    Context* found=nullptr;
+    if(!room_id)return nullptr;
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && !room.campaign) {
+        if(found)return nullptr;
+        found=&room;
+    }
+    return found;
+}
+}
+bool fail_online_pause_channel(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    auto* room=online_pause_context(room_id);
+    if(!room || !room->battle_pause.opened())return false;
+    room->battle_pause_exit=true;return true;
+}
+bool open_online_pause_channel(const online_pause::Binding& binding) {
+    std::lock_guard guard(lock);
+    auto* room=online_pause_context(binding.room);
+    if(!room || room->owner!=binding.owner)return false;
+    if(room->battle_pause.opened())return room->battle_pause.binding()==binding;
+    return room->battle_pause.open(binding,room->local,room->members);
+}
+void close_online_pause_channel(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    if(auto* room=online_pause_context(room_id))clear_battle_pause(*room);
+}
+online_pause::Queued queue_online_pause_record(uint64_t room_id,const online_pause::Record& record,bool retry) {
+    std::lock_guard guard(lock);
+    if(auto* room=online_pause_context(room_id))return room->battle_pause.queue(record,retry);
+    return online_pause::Queued::rejected;
+}
+std::vector<online_pause::Received> take_online_pause_records(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    if(auto* room=online_pause_context(room_id))return room->battle_pause.take_received();
+    return {};
+}
+std::vector<online_pause::SendResult> take_online_pause_results(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    if(auto* room=online_pause_context(room_id))return room->battle_pause.take_results();
+    return {};
+}
+bool send_campaign_pause_request(uint64_t room_id,const CampaignPauseRequest& request) {
+    std::lock_guard guard(lock);
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.campaign &&
+        room.campaign->session==request.session && room.local && room.members.size()==2) {
+        Image payload{Bytes(24),{}};payload.write(0,0x54425031,4);payload.write(4,request.session,8);
+        payload.write(12,request.attempt,4);payload.write(16,request.serial,4);payload.write(20,request.paused,1);
+        return submit(Request::send_room_message,frame_protobuf(room.communication_id,
+            campaign_room_message(room_id,payload.bytes))).valid();
+    }
+    return false;
+}
+std::vector<CampaignPauseRequest> take_campaign_pause_requests(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.campaign)
+        return std::exchange(room.pause_requests,{});
+    return {};
+}
+bool send_campaign_ready(uint64_t room_id,const campaign::ReadyReport& report) {
+    const auto payload=campaign::encode_ready(report);std::lock_guard guard(lock);
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.campaign && room.campaign->session==report.session && room.members.size()==2) {
+        // The RPCN connection serializes requests. Never let periodic menu
+        // readiness reports queue behind one another across an entire mission.
+        if(room.campaign_ready_reply.valid()) {
+            if(room.campaign_ready_reply.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            room.campaign_ready_reply.get();
+        }
+        room.campaign_ready_reply=submit(Request::send_room_message,
+            frame_protobuf(room.communication_id,campaign_room_message(room_id,payload)),0,std::chrono::steady_clock::now()+std::chrono::seconds(2));
+        return room.campaign_ready_reply.valid();
+    }
+    return false;
+}
+bool send_campaign_control(uint64_t room_id,const campaign::Commit& control) {
+    const auto payload=campaign::encode_commit(control);std::lock_guard guard(lock);
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.local==room.owner && room.campaign &&
+        room.campaign->session==control.session && control.room==room_id && room.members.size()==2) {
+        if(room.campaign_control_reply.valid()) {
+            if(room.campaign_control_sending!=control || room.campaign_control_reply.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            const auto reply=room.campaign_control_reply.get();room.campaign_control_sending.reset();
+            if(!reply.body.empty() && reply.body.front()==0)return true;
+        }
+        room.campaign_control_reply=submit(Request::send_room_message,
+            frame_protobuf(room.communication_id,campaign_room_message(room_id,payload)),0,std::chrono::steady_clock::now()+std::chrono::seconds(2));
+        if(room.campaign_control_reply.valid())room.campaign_control_sending=control;
+        return false;
+    }
+    return false;
+}
+std::vector<CampaignControlMessage> take_campaign_control(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.campaign)return std::exchange(room.campaign_control,{});
+    return {};
+}
+std::vector<CampaignReadyMessage> take_campaign_ready(uint64_t room_id) {
+    std::lock_guard guard(lock);
+    for(auto& [id,room]:contexts)if(room.started && room.room==room_id && room.campaign)return std::exchange(room.campaign_ready,{});
+    return {};
+}
+bool prepare_campaign_offer(const campaign::Descriptor& intent) {
+    if(intent.room || intent.host || intent.guest)return false;
+    auto checked=intent;checked.room=1;checked.host=1;
+    if(!campaign::valid(checked))return false;
+    const auto who=relationships();
+    if(!who.generation || who.npid.empty())return false;
+    std::lock_guard guard(lock);
+    if(campaign_creation || campaign_join)return false;
+    for(const auto& [id,context]:contexts)if(context.room)return false;
+    campaign_creation=CampaignIntent{intent,{},who.endpoint,who.npid,who.generation};return true;
+}
+std::optional<campaign::Descriptor> current_campaign_offer() {
+    std::lock_guard guard(lock);
+    for(const auto& [id,context]:contexts)
+        if(context.room && context.local==context.owner && context.campaign && context.campaign_advertised)
+            return context.campaign;
+    return {};
+}
+void cancel_campaign_offer() {std::lock_guard guard(lock);campaign_creation.reset();campaign_join.reset();}
+bool expect_campaign_invitation(const campaign::Descriptor& descriptor,std::string_view sender) {
+    if(!campaign::valid(descriptor) || sender.empty() || sender.size()>16)return false;
+    const auto who=relationships();if(!who.generation || who.npid.empty() || who.npid==sender)return false;
+    std::lock_guard guard(lock);
+    if(campaign_creation || campaign_join)return false;
+    for(const auto& [id,context]:contexts)if(context.room)return false;
+    campaign_join=CampaignIntent{descriptor,std::string(sender),who.endpoint,who.npid,who.generation};return true;
 }
 
 void register_matching() {

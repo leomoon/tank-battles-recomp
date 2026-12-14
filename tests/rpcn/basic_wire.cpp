@@ -29,5 +29,29 @@ int main() {
     try {tb::rpcn::encode_basic_message(invalid,{"PlayerB"});}
     catch(const std::runtime_error&) {rejected=true;}
     assert(rejected);
+    tb::rpcn::campaign::Descriptor descriptor{123,456,1,0,0,0,{}};descriptor.content[0]=7;
+    original.campaign=descriptor;
+    auto campaign_request=tb::rpcn::encode_basic_message(original,{"PlayerB"});
+    size_t cursor=5;unsigned message_size=0,shift=0;
+    while(true){const auto byte=campaign_request.at(cursor++);message_size|=unsigned(byte&127)<<shift;if(!(byte&128))break;shift+=7;}
+    Bytes campaign_notice={'P','l','a','y','e','r','A',0};
+    for(unsigned n=0;n<4;++n)campaign_notice.push_back(message_size>>(8*n));
+    campaign_notice.insert(campaign_notice.end(),campaign_request.begin()+cursor,campaign_request.begin()+cursor+message_size);
+    const auto coop=tb::rpcn::decode_basic_notification(campaign_notice);
+    assert(coop.campaign==descriptor && coop.data==original.data);
+    assert(!tb::rpcn::campaign::accept_invitation(descriptor,"PlayerA"));
+    tb::rpcn::campaign::invitation_validator(+[](const tb::rpcn::campaign::Descriptor& d,std::string_view sender){return d.session==123 && sender=="PlayerA";});
+    assert(tb::rpcn::campaign::accept_invitation(descriptor,"PlayerA"));
+    assert(!tb::rpcn::campaign::accept_invitation(descriptor,"WrongPlayer"));
+    tb::rpcn::campaign::invitation_validator(nullptr);
+    original.campaign.reset();original.data={'T','B','C','P',0};
+    const auto malformed=tb::rpcn::encode_basic_message(original,{"PlayerB"});
+    Bytes malformed_notice={'P','l','a','y','e','r','A',0};
+    const auto malformed_size=malformed[5];
+    for(unsigned n=0;n<4;++n)malformed_notice.push_back(malformed_size>>(8*n));
+    malformed_notice.insert(malformed_notice.end(),malformed.begin()+6,malformed.begin()+6+malformed_size);
+    rejected=false;
+    try{tb::rpcn::decode_basic_notification(malformed_notice);}catch(const std::runtime_error&){rejected=true;}
+    assert(rejected);
     puts("PASS: RPCN invitation fields, exact attachment and malformed/truncated payloads");
 }

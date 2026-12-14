@@ -43,10 +43,33 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_online_pacing*.py'
           python3 -m unittest discover -s scripts -p 'test_online_network_lab.py'
+          python3 scripts/test_spu_idle.py
           python3 -m unittest discover -s scripts -p 'test_patch_network_events.py'
           # This is a standalone native fixture, not a unittest module.
           python3 scripts/test_flip_callbacks.py
           python3 -m unittest discover -s scripts -p 'test_message_dialog.py'
+      - name: Campaign native adapters and lossless observations
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_patch_campaign_*.py'
+          python3 -m unittest discover -s scripts -p 'test_campaign_trace_*.py'
+          python3 -m unittest discover -s scripts -p 'test_campaign_selection_widgets.py'
+          python3 -m unittest discover -s scripts -p 'test_campaign_content.py'
+          python3 -m unittest discover -s scripts -p 'test_campaign_departure.py'
+          c++ -std=c++20 -I. tests/campaign_trace_ring.cpp -o /tmp/campaign-trace-ring
+          /tmp/campaign-trace-ring
+          c++ -std=c++20 -I. tests/rpcn/campaign_session.cpp rpcn/campaign_session.cpp -o /tmp/campaign-session
+          /tmp/campaign-session
+          c++ -std=c++20 -I. tests/rpcn/campaign_input.cpp rpcn/campaign_input.cpp rpcn/campaign_session.cpp -o /tmp/campaign-input
+          /tmp/campaign-input
+          c++ -std=c++20 -I. tests/rpcn/online_pause.cpp rpcn/online_pause.cpp -o /tmp/online-pause
+          /tmp/online-pause
+          c++ -std=c++20 -I. tests/rpcn/online_pause_transport.cpp rpcn/online_pause.cpp rpcn/online_pause_transport.cpp -o /tmp/online-pause-transport
+          /tmp/online-pause-transport
+          c++ -std=c++20 -I. tests/rpcn/online_pause_driver.cpp rpcn/online_pause.cpp rpcn/online_pause_transport.cpp rpcn/online_pause_driver.cpp -o /tmp/online-pause-driver
+          /tmp/online-pause-driver
+          python3 -m unittest discover -s scripts -p 'test_online_pause_matching.py'
+          python3 -m unittest discover -s scripts -p 'test_battle_pause_native.py'
+          python3 -m unittest discover -s scripts -p 'test_patch_battle_pause.py'
       - name: Launcher and overlay test dependencies
         timeout-minutes: 15
         run: |

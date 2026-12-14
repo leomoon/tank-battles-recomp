@@ -22,6 +22,17 @@ extern "C" int np_is_initialized();
 extern "C" int32_t cellSysutilQueueGuestCallbackArgs(uint32_t,const uint64_t*);
 extern "C" void tb_sdk_ps3_hle_call(uint32_t,ppu_context*);
 namespace tb::rpcn {
+namespace { std::atomic<bool> local_start{false}; }
+bool local_start_held() { return local_start.load(std::memory_order_relaxed); }
+
+namespace {
+std::atomic<CampaignShortcut> campaign_shortcut_handler{nullptr};
+std::atomic<CampaignAttachment> campaign_attachment_handler{nullptr};
+std::atomic<CampaignInviteResult> campaign_invite_result_handler{nullptr};
+}
+void campaign_shortcut(CampaignShortcut handler) {campaign_shortcut_handler.store(handler,std::memory_order_release);}
+void campaign_attachment(CampaignAttachment handler) {campaign_attachment_handler.store(handler,std::memory_order_release);}
+void campaign_invite_result(CampaignInviteResult handler) {campaign_invite_result_handler.store(handler,std::memory_order_release);}
 namespace {
 using namespace std::chrono_literals;
 constexpr uint32_t invalid=0x8002a665,not_registered=0x8002a66d;
@@ -88,6 +99,7 @@ void close_panel() {
     allowed_recipients.clear();outgoing={};
 }
 void result(uint32_t event,int32_t status=0) {
+    if(event==13)if(const auto handler=campaign_invite_result_handler.load(std::memory_order_acquire))handler(status);
     if (callback && callbacks.size()<64) callbacks.push_back({event,uint64_t(int64_t(status)),0,callback_arg});
     fprintf(stderr,"[rpcn-basic] callback event=%u result=0x%08x\n",event,uint32_t(status));
 }
@@ -348,6 +360,8 @@ uint32_t send(ppu_context* c) {
         message.id || message.type!=3 || message.subtype>1 || (message.features&0x7ff8)) return invalid;
     message.subject=*subject;message.body=*body;
     for (uint32_t i=0;i<size;++i) message.data.push_back(vm_read8(data+i));
+    const auto decorate=campaign_attachment_handler.load(std::memory_order_acquire);
+    if(decorate && !decorate(message))return invalid;
     allowed_recipients.clear();
     if (count && !guest_range(npids,uint64_t(count)*36)) return invalid;
     for (uint32_t i=0;i<count;++i) {
@@ -464,6 +478,9 @@ void pump_basic(bool system_dialog,bool room_exited) {
     }
     if (friends_ui && (!tb_friends_panel_visible() || system_dialog)) close_friends();
     if (tb_friends_take_toggle() && !room_exited && !system_dialog && !sending.valid()) {
+        const auto campaign_handler=campaign_shortcut_handler.load(std::memory_order_acquire);
+        const bool campaign_claimed=panel==Panel::none && !friends_ui && campaign_handler && campaign_handler();
+        if(!campaign_claimed) {
         const bool received=tb_friend_request_toast_visible();
         if (friends_ui && received) {
             auto& ui=*friends_ui;ui.name.cancel();ui.section=FriendsSection::received;
@@ -473,6 +490,7 @@ void pump_basic(bool system_dialog,bool room_exited) {
         } else if (friends_ui) close_friends();
         else if (panel==Panel::none || panel==Panel::send) open_friends(panel==Panel::send,received);
         if (received && friends_ui) tb_clear_friend_request_toasts();
+        }
     }
     if (!system_dialog && !hint_shown && connection_state==State::online)
         hint_shown=tb_show_friends_hint();
@@ -518,6 +536,11 @@ void pump_basic(bool system_dialog,bool room_exited) {
                 }
             } else if (!choices.empty()) {
                 selected=inbox[choice];
+                if(selected->campaign && !campaign::accept_invitation(*selected->campaign,selected->sender)) {
+                    selected.reset();result(14,-1);close_panel();
+                    tb_show_network_toast("CAMPAIGN INVITATION UNAVAILABLE","VERIFY BOTH GAME VERSIONS AND CONTENT");
+                    return;
+                }
                 if (!(receive_options&1)) inbox.erase(inbox.begin()+choice);
                 if (events.size()<64) events.push_back({14,*selected});
                 result(14);close_panel();
@@ -576,6 +599,9 @@ void register_basic() {
                         if (!forward_back || i!=13)
                             vm_write16(out+4+i*2,i<8?128:0); // PS3 sticks center at 128.
             }
+            // Observe the same fresh, GUI-filtered report delivered to the title.
+            // Do not poll again or bypass invitation/friends input capture.
+            local_start.store((vm_read16(out+8)&8)!=0,std::memory_order_relaxed);
         }
     });
 }

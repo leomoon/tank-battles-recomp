@@ -1,8 +1,10 @@
 #include "matching_data.h"
+#include "online_pause.h"
 #include "ppu_recomp.h"
 
 #include <array>
 #include <limits>
+#include <random>
 #include <string_view>
 
 namespace tb::rpcn {
@@ -161,18 +163,41 @@ void user_list(Bytes& out,unsigned field,uint32_t pointer_count) {
     }
 }
 
-Bytes create_request(uint32_t req) {
+// The title leaves its single member-attribute slot empty. Do not replace a
+// native payload. This passive marker lets upgraded peers identify each other
+// before sending private control messages to a room containing older builds.
+void pause_capability(Bytes& out,unsigned field,uint32_t pointer_count,bool campaign_room) {
+    if(campaign_room || vm_read32(pointer_count+4)) {attr_array(out,field,pointer_count);return;}
+    std::random_device random;
+    const uint64_t nonce=(uint64_t(random())<<32)|random();
+    Bytes marker{'T','B','P','C',uint8_t(online_pause::version>>8),uint8_t(online_pause::version),0,0};
+    for(unsigned i=0;i<8;++i)marker.push_back(uint8_t((nonce?nonce:1)>>(56-i*8)));
+    Bytes attribute;wrapper(attribute,1,0x59);data(attribute,2,marker);data(out,field,attribute);
+}
+void read_pause_capability(RoomResult& result,const Fields& row) {
+    for(const auto raw:row.each(8)) {
+        const Fields attribute(Fields(raw).bytes(2));const auto bytes=attribute.bytes(2);
+        if(attribute.wrapped(1)!=0x59 || bytes.size()!=16 ||
+           bytes[0]!='T' || bytes[1]!='B' || bytes[2]!='P' || bytes[3]!='C' ||
+           ((unsigned(bytes[4])<<8)|bytes[5])!=online_pause::version || bytes[6] || bytes[7])continue;
+        uint64_t nonce=0;for(unsigned i=8;i<16;++i)nonce=(nonce<<8)|bytes[i];
+        if(nonce)result.pause_capabilities.emplace_back(uint16_t(row.value(3)),nonce);
+    }
+}
+
+Bytes create_request(uint32_t req,bool campaign_room) {
     Bytes out;
     number(out,1,vm_read32(req));
     number(out,2,vm_read64(req+8));
-    number(out,3,vm_read32(req+16));
-    number(out,4,vm_read32(req+20));
+    number(out,3,campaign_room?2:vm_read32(req+16));
+    number(out,4,vm_read32(req+20)|(campaign_room?0x10000000u:0u));
     attr_array(out,5,req+24);
     attr_array(out,6,req+32,true);
     attr_array(out,7,req+40);
     attr_array(out,8,req+48);
     if (auto ptr=vm_read32(req+56)) guest_data(out,9,ptr,8,8);
     const auto groups=vm_read32(req+60), count=vm_read32(req+64);
+    if(campaign_room && count)throw std::runtime_error("Campaign grouped room setup is unsupported");
     check_array(groups,count,16);
     for (uint32_t i=0;i<count;++i) {
         const auto group=groups+i*16;
@@ -189,7 +214,7 @@ Bytes create_request(uint32_t req) {
     user_list(out,12,req+72);
     user_list(out,13,req+80);
     if (auto ptr=vm_read32(req+88)) guest_data(out,14,ptr,8,8);
-    attr_array(out,15,req+92);
+    pause_capability(out,15,req+92,campaign_room);
     wrapper(out,16,vm_read8(req+100));
     if (const auto sig=vm_read32(req+104)) {
         if (!guest_range(sig,8)) throw std::runtime_error("Invalid Matching2 signaling option");
@@ -327,21 +352,40 @@ uint32_t room_internal(RoomResult& result,const Fields& fields,std::string_view 
     uint32_t previous=at+36;
     for (const auto data:fields.each(7)) {
         const Fields row(data);
+        read_pause_capability(result,row);
         const auto entry=member(image,row);
         image.pointer(previous,entry);
         previous=entry;
         const auto id=static_cast<uint16_t>(row.value(3));
+        if(!id || std::find(result.members.begin(),result.members.end(),id)!=result.members.end())
+            throw std::runtime_error("Invalid duplicate or zero Matching2 room member");
+        result.members.push_back(id);
         const auto name=Fields(row.bytes(1)).bytes(1);
+        result.member_names.emplace_back(id,std::string(name.begin(),name.end()));
         if (std::ranges::equal(name,npid)) {
             image.pointer(at+44,entry);
             result.member=id;
         }
-        if (id==result.owner) image.pointer(at+48,entry);
+        if (id==result.owner) {
+            image.pointer(at+48,entry);
+            result.owner_npid.assign(name.begin(),name.end());
+        }
         ++result.count;
     }
     image.write(at+40,result.count,4);
     groups(image,at+52,fields.each(9));
     image.write(at+60,result.flags,4);
+    for(const auto attribute:fields.each(11)) {
+        const Fields record(attribute),value(record.bytes(3));
+        if(value.wrapped(1)!=campaign::room_attribute)continue;
+        if(value.bytes(2).empty())continue; // RPCN may return unused attribute slots.
+        if(!campaign::campaign_envelope(value.bytes(2))) {result.campaign_attribute_available=false;continue;}
+        if(result.campaign)throw std::runtime_error("Duplicate Campaign room descriptor");
+        const auto descriptor=campaign::decode(value.bytes(2));
+        if(!descriptor || descriptor->room!=result.room || descriptor->host!=result.owner)
+            throw std::runtime_error("Invalid Campaign room descriptor");
+        result.campaign=*descriptor;
+    }
     image_attrs(image,at+64,fields.each(11),Attribute::internal);
     return at;
 }
@@ -380,7 +424,20 @@ Bytes frame_protobuf(Bytes communication_id, const Bytes& body) {
     return communication_id;
 }
 
-Bytes room_request(Request command,uint32_t req) {
+Bytes campaign_room_update(const campaign::Descriptor& descriptor) {
+    Bytes out,attribute;
+    number(out,1,descriptor.room);
+    wrapper(attribute,1,campaign::room_attribute);
+    data(attribute,2,campaign::encode(descriptor));data(out,4,attribute);
+    return out;
+}
+
+Bytes campaign_room_message(uint64_t room,std::span<const unsigned char> payload) {
+    Bytes out;number(out,1,room);wrapper(out,2,1);data(out,4,payload);wrapper(out,5,0);
+    return out;
+}
+
+Bytes room_request(Request command,uint32_t req,bool campaign_room) {
     size_t size=8;
     switch (command) {
     case Request::create_room: size=108; break;
@@ -398,14 +455,14 @@ Bytes room_request(Request command,uint32_t req) {
         for (unsigned i=0;i<8;++i) out.push_back(static_cast<unsigned char>(room>>(i*8)));
         return out;
     }
-    if (command==Request::create_room) return create_request(req);
+    if (command==Request::create_room) return create_request(req,campaign_room);
     if (command==Request::search_room) return search_request(req);
     Bytes out;
     number(out,1,vm_read64(req));
     if (command==Request::join_room) {
         if (auto ptr=vm_read32(req+8)) guest_data(out,2,ptr,8,8);
         if (auto ptr=vm_read32(req+12)) guest_data(out,3,ptr,8,8);
-        attr_array(out,4,req+16);
+        pause_capability(out,4,req+16,campaign_room);
         presence(out,5,req+24);
         wrapper(out,6,vm_read8(req+44));
     } else if (command==Request::leave_room) {
@@ -503,6 +560,9 @@ RoomNotice room_notice(const Notification& notification,std::string_view npid) {
         const Fields update(joined.bytes(2)), row(update.bytes(1));
         output.event=0x1101;
         result.member=row.value(3);
+        read_pause_capability(result,row);
+        const auto name=Fields(row.bytes(1)).bytes(1);
+        result.member_names.emplace_back(result.member,std::string(name.begin(),name.end()));
         image.allocate(28);
         image.pointer(0,member(image,row));
         image.write(4,update.wrapped(2),1);

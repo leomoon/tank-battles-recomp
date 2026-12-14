@@ -93,7 +93,23 @@ s32 tb_trophy_abort_handle(SceNpTrophyHandle handle)
  ('    u16 btns = 0;\n    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)',
   '    u16 btns = (u16)tb_keyboard_peek();\n    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)'),
  ('    if (!s_host_state[0].connected) pad_poll_keyboard();',
-  '    if (!s_host_state[0].connected) pad_poll_keyboard();\n    else (void)tb_keyboard_take(); /* Never replay keys typed while a pad was connected. */'),
+  '''    if (!s_host_state[0].connected) pad_poll_keyboard();
+    else {
+        /* Keyboard and a physical controller share local player one. Poll
+         * into a neutral report so keyboard focus loss cannot erase the pad. */
+        const PadHostState physical = s_host_state[0];
+        memset(&s_host_state[0], 0, sizeof s_host_state[0]);
+        s_host_state[0].analog_lx = s_host_state[0].analog_ly = 128;
+        s_host_state[0].analog_rx = s_host_state[0].analog_ry = 128;
+        pad_poll_keyboard();
+        const PadHostState keyboard = s_host_state[0];
+        s_host_state[0] = physical;
+        s_host_state[0].buttons |= keyboard.buttons;
+        if (keyboard.analog_lx != 128) s_host_state[0].analog_lx = keyboard.analog_lx;
+        if (keyboard.analog_ly != 128) s_host_state[0].analog_ly = keyboard.analog_ly;
+        if (keyboard.trigger_l2 > physical.trigger_l2) s_host_state[0].trigger_l2 = keyboard.trigger_l2;
+        if (keyboard.trigger_r2 > physical.trigger_r2) s_host_state[0].trigger_r2 = keyboard.trigger_r2;
+    }'''),
  ('    if (off) return;\n\n    PadHostState* hs = &s_host_state[0];',
   '    { static int last=-1; if(getenv("TB_INPUT_TRACE") && last!=off) { fprintf(stderr,"[cellPad] keyboard disabled=%d\\n",off); last=off; } }\n    if (off) { (void)tb_keyboard_take(); return; }\n    if (getenv("TB_INPUT_TRACE")) { static int last=-1; static unsigned n; int state=pad_host_window_focused() | (pad_key_down(PADKEY_Z)<<1) | (pad_key_down(PADKEY_X)<<2) | (pad_key_down(PADKEY_DOWN)<<3); if(state!=last && n++<64) { fprintf(stderr,"[cellPad] keyboard focus/Z/X/Down bits=0x%x\\n",state); last=state; } }\n\n    PadHostState* hs = &s_host_state[0];'),
  ('    if (!s_sdl_inited) {',
