@@ -102,6 +102,7 @@ class PackagedRouteTests(unittest.TestCase):
         # alone cannot catch omission of this adapter from the player target.
         ninja = (self.workspace / "build-player/build.ninja").read_text()
         self.assertIn("battle_pause_native.cpp.o", ninja)
+        self.assertIn("flamethrower_diagnostic.cpp.o", ninja)
         written = [p for p in self.package.rglob("*") if p.name == "__pycache__" and not p.is_relative_to(self.package / "toolchain")]
         self.assertFalse(written, "the read-only resources were written to")
         self.assertIn("[setup] prepare: translating into staging", first.stdout)
