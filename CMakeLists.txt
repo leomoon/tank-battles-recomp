@@ -235,6 +235,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_campaign_input.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_campaign_ui.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_battle_pause.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_flamethrower_diagnostic.py")
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_network_events.py")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_network_events.py"
@@ -393,7 +394,7 @@ set(TB_HOST_SOURCES
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RuntimeTargets.cmake")
 find_package(CURL 7.77 REQUIRED)
 target_link_libraries(tank_battles_host PUBLIC CURL::libcurl)
-add_executable(${PROJECT_NAME} battle_pause_native.cpp campaign_ui_native.cpp campaign_native_input.cpp campaign_trace.cpp online_pacing.cpp runtime_entry.cpp ${RECOMP_SOURCES} ${SPU_SOURCES})
+add_executable(${PROJECT_NAME} flamethrower_diagnostic.cpp battle_pause_native.cpp campaign_ui_native.cpp campaign_native_input.cpp campaign_trace.cpp online_pacing.cpp runtime_entry.cpp ${RECOMP_SOURCES} ${SPU_SOURCES})
 target_link_libraries(${PROJECT_NAME} PRIVATE tank_battles_host tank_battles_boot)
 
 set_source_files_properties(texture_decode.cpp texture_decode_fast.cpp PROPERTIES INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/video")

@@ -35,15 +35,22 @@ class LauncherSourceTests(unittest.TestCase):
             subprocess.run([sys.executable, str(sdk/'tools/make_smoke_elf.py'),
                             '--out', str(generated/'smoke.elf'), '--header', str(generated/'ppu_recomp.h')],
                            check=True, capture_output=True)
-            for source in ('battle_pause_native.cpp', 'campaign_ui_native.cpp', 'campaign_native_input.cpp', 'campaign_trace.cpp'):
+            for source in ('flamethrower_diagnostic.cpp', 'battle_pause_native.cpp', 'campaign_ui_native.cpp', 'campaign_native_input.cpp', 'campaign_trace.cpp'):
                 result = subprocess.run([compiler, '-std=c++20', '-fsyntax-only', '-DTB_DEVELOPER_DIAGNOSTICS=0',
                                          '-I'+str(resources), '-I'+str(generated), '-I'+str(sdk/'include'),
                                          '-I'+str(sdk/'runtime/ppu'), str(resources/source)],
                                         cwd=root, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
+            result = subprocess.run([compiler, '-std=c++20', '-fsyntax-only', '-DTB_DEVELOPER_DIAGNOSTICS=1',
+                                     '-I'+str(resources), '-I'+str(generated), '-I'+str(sdk/'include'),
+                                     '-I'+str(sdk/'runtime/ppu'), str(resources/'flamethrower_diagnostic.cpp')],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_installed_launcher_has_shared_settings_and_smoke_sources(self):
         resources = set(package_resources.resource_files())
+        self.assertTrue({'flamethrower_diagnostic.cpp', 'flamethrower_diagnostic.h',
+                         'scripts/patch_flamethrower_diagnostic.py'} <= resources)
         self.assertTrue({"player_settings.cpp", "player_settings.h", "launcher/display_smoke.h",
                          "launcher/ui.cpp", "cmake/PlayerLauncher.cmake", "scripts/verify_builder.py"} <= resources)
 

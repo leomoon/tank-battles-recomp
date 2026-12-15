@@ -16,7 +16,7 @@ class DiagnosticsPolicyTests(unittest.TestCase):
 #error Unexpected diagnostics default or explicit policy
 #endif
 int main(void) {
- const char* traces[]={"TB_CAMPAIGN_TRACE","TB_GPU_TIMING","TB_FRAME_BUDGET","TB_PACING_TRACE",
+ const char* traces[]={"TB_DIAGNOSTIC_FLAMETHROWER","TB_CAMPAIGN_TRACE","TB_GPU_TIMING","TB_FRAME_BUDGET","TB_PACING_TRACE",
  "TB_RSX_TRACE","PS3_HLE_TRACE","SPURS_TRACE","TB_VK_ASYNC","TB_RAW_SPU_IDLE"};
  for(unsigned i=0;i<sizeof(traces)/sizeof(traces[0]);++i) {
   assert(tb_diagnostic_environment(traces[i]));
@@ -31,7 +31,7 @@ int main(void) {
  return 0;
 }'''
         env = dict(os.environ)
-        for name in ('TB_CAMPAIGN_TRACE','TB_GPU_TIMING','TB_FRAME_BUDGET','TB_PACING_TRACE','TB_RSX_TRACE',
+        for name in ('TB_DIAGNOSTIC_FLAMETHROWER','TB_CAMPAIGN_TRACE','TB_GPU_TIMING','TB_FRAME_BUDGET','TB_PACING_TRACE','TB_RSX_TRACE',
                      'PS3_HLE_TRACE','SPURS_TRACE','TB_VK_ASYNC','TB_RAW_SPU_IDLE',
                      'TB_RENDER_SCALE','TB_FXAA','TB_FPS_OVERLAY','TB_EXECUTION_MODE',
                      'TB_PAD_BACKEND','PS3_HDD0_ROOT','TB_LOG_DIR'):

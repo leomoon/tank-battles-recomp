@@ -6,6 +6,7 @@ from patch_campaign_trace import patch_trace
 from patch_campaign_input import patch_input
 from patch_campaign_ui import patch_ui
 from patch_battle_pause import patch_battle_pause
+from patch_flamethrower_diagnostic import patch_flamethrower
 
 
 SIGNATURE = "void func_001530E0(ppu_context* ctx) {\n    PPU_MM_SNAP\n"
@@ -37,6 +38,7 @@ def patch_score_menu(path, source):
 
 
 def patch(directory):
+    patch_flamethrower(directory)
     patch_pacing(directory)
     patch_trace(directory)
     patch_input(directory)
