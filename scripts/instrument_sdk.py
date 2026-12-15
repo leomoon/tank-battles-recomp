@@ -367,6 +367,18 @@ def main():
   if relative=='libs/video/rsx_vulkan_backend.c':
    from submission_overlay import instrument
    text=instrument(text)
+   # Preserve actual engine module bytes and post-fetch geometry in diagnostic builds.
+   flame_include='#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/flame_gpu_capture.inc')+'"\n'
+   flame_edits=[
+    ('static int vk_eng_translate(const char* hlsl, int stage, VkShaderModule* out)',flame_include+'static int vk_eng_translate(const char* hlsl, int stage, VkShaderModule* out)'),
+    ('    if (!result) tb_vulkan_event(1,stage,words,0);',
+     '    if (!result) { tb_vulkan_event(1,stage,words,0); tb_flame_module(s_g.spv,words,*out); }'),
+    ('    if (!P->used || stride != P->stride) return;',
+     '    if (!P->used || stride != P->stride) return;\n    tb_flame_draw(vertices,vertex_count,stride,indices,index_count,s_e2.pipeline,(u32)topology,P->vs,P->fs);')]
+   for before,after in flame_edits:
+    if text.count(before)!=1:raise SystemExit('Flame GPU capture anchor mismatch')
+    text=text.replace(before,after,1)
+
    settings_edits=[
     ('static void vk_window_open(const char* title)', '#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/player_settings_hooks.inc')+'"\nstatic void vk_window_open(const char* title)'),
     ('    s_vk.window = SDL_CreateWindow(title && title[0] ? title : "ps3recomp",', '    int tb_width=(int)s_vk.width, tb_height=(int)s_vk.height;\n    tb_window_initial_size(&tb_width,&tb_height);\n    s_vk.window = SDL_CreateWindow(title && title[0] ? title : "ps3recomp",'),
@@ -978,7 +990,7 @@ notify_scale:
   target=out/relative;target.parent.mkdir(parents=True,exist_ok=True)
   if not target.exists() or target.read_text()!=text:target.write_text(text)
   record=dict(source=relative,sha256=digest,output_sha256=hashlib.sha256(text.encode()).hexdigest())
-  overrides={'libs/video/rsx_vulkan_backend.c':['render_scale.h','vulkan_render_scale.inc','vulkan_scale_owner.inc','vulkan_present_image.inc','fps_vulkan.inc','lifecycle_stats.inc','gpu_timing.inc','vulkan_draw_group.inc','vulkan_depth16.inc','vulkan_depth_bias.inc','vulkan_fxaa.inc','vulkan_fence_poll.inc','vulkan_present_mode.inc','vulkan_async_batches.inc','vulkan_surface_blit.inc','vulkan_frame_counters.inc','vulkan_gpu_frame_timing.inc'],'libs/audio/cellAudio.c':'audio_clock.inc','libs/video/cellGcmSys.c':['rsx_memory_copy.inc','gcm_label_publication.inc','nv3089_gpu.inc'],'libs/filesystem/edat.c':'edat_cache.inc','libs/video/rsx_draw_engine.c':['render_scale.h','render_scale_shader.h','rsx_render_scale.inc','rsx_scale_raster.inc','rsx_scale_guest_write.inc','rsx_scanout.inc','rsx_texture_coherence.inc','rsx_trace.inc','depth_path_trace.inc','depth_guest_read.inc','page_census_arm.inc','gpu_blit_engine.inc']}
+  overrides={'libs/video/rsx_vulkan_backend.c':['flame_gpu_capture.inc','render_scale.h','vulkan_render_scale.inc','vulkan_scale_owner.inc','vulkan_present_image.inc','fps_vulkan.inc','lifecycle_stats.inc','gpu_timing.inc','vulkan_draw_group.inc','vulkan_depth16.inc','vulkan_depth_bias.inc','vulkan_fxaa.inc','vulkan_fence_poll.inc','vulkan_present_mode.inc','vulkan_async_batches.inc','vulkan_surface_blit.inc','vulkan_frame_counters.inc','vulkan_gpu_frame_timing.inc'],'libs/audio/cellAudio.c':'audio_clock.inc','libs/video/cellGcmSys.c':['rsx_memory_copy.inc','gcm_label_publication.inc','nv3089_gpu.inc'],'libs/filesystem/edat.c':'edat_cache.inc','libs/video/rsx_draw_engine.c':['render_scale.h','render_scale_shader.h','rsx_render_scale.inc','rsx_scale_raster.inc','rsx_scale_guest_write.inc','rsx_scanout.inc','rsx_texture_coherence.inc','rsx_trace.inc','depth_path_trace.inc','depth_guest_read.inc','page_census_arm.inc','gpu_blit_engine.inc']}
   if relative in overrides:
    names=overrides[relative] if isinstance(overrides[relative],list) else [overrides[relative]]
    record['port_inputs']={name:hashlib.sha256((Path(__file__).resolve().parent.parent/'sdk_overrides'/name).read_bytes()).hexdigest() for name in names}
