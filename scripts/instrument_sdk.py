@@ -3,6 +3,9 @@ import argparse,hashlib,json,re
 from pathlib import Path
 
 EDITS={
+ 'libs/system/cellRtc.c':[
+  ('s32 cellRtcGetTick(', '#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/rtc_epoch.inc')+'"\n\ns32 cellRtcGetTick('),
+  ('    struct tm t = datetime_to_tm(&dt_g);\n#ifdef _WIN32\n    time_t tt = _mkgmtime(&t);\n#else\n    time_t tt = timegm(&t);\n#endif\n\n    rtc_tick_write(pTick, time_t_to_tick((s64)tt) + dt_g.microsecond);\n    return CELL_OK;', '    return tb_rtc_get_tick(&dt_g, pTick);')],
  'runtime/syscalls/sys_semaphore.c':[
  ('    int64_t r = sys_semaphore_wait_impl(ctx);',
   '''    const uint64_t tb_start = PS3_FT_ON() ? ps3_ft_now() : 0;
@@ -978,7 +981,7 @@ notify_scale:
   target=out/relative;target.parent.mkdir(parents=True,exist_ok=True)
   if not target.exists() or target.read_text()!=text:target.write_text(text)
   record=dict(source=relative,sha256=digest,output_sha256=hashlib.sha256(text.encode()).hexdigest())
-  overrides={'libs/video/rsx_vulkan_backend.c':['render_scale.h','vulkan_render_scale.inc','vulkan_scale_owner.inc','vulkan_present_image.inc','fps_vulkan.inc','lifecycle_stats.inc','gpu_timing.inc','vulkan_draw_group.inc','vulkan_depth16.inc','vulkan_depth_bias.inc','vulkan_fxaa.inc','vulkan_fence_poll.inc','vulkan_present_mode.inc','vulkan_async_batches.inc','vulkan_surface_blit.inc','vulkan_frame_counters.inc','vulkan_gpu_frame_timing.inc'],'libs/audio/cellAudio.c':'audio_clock.inc','libs/video/cellGcmSys.c':['rsx_memory_copy.inc','gcm_label_publication.inc','nv3089_gpu.inc'],'libs/filesystem/edat.c':'edat_cache.inc','libs/video/rsx_draw_engine.c':['render_scale.h','render_scale_shader.h','rsx_render_scale.inc','rsx_scale_raster.inc','rsx_scale_guest_write.inc','rsx_scanout.inc','rsx_texture_coherence.inc','rsx_trace.inc','depth_path_trace.inc','depth_guest_read.inc','page_census_arm.inc','gpu_blit_engine.inc']}
+  overrides={'libs/system/cellRtc.c':'rtc_epoch.inc','libs/video/rsx_vulkan_backend.c':['render_scale.h','vulkan_render_scale.inc','vulkan_scale_owner.inc','vulkan_present_image.inc','fps_vulkan.inc','lifecycle_stats.inc','gpu_timing.inc','vulkan_draw_group.inc','vulkan_depth16.inc','vulkan_depth_bias.inc','vulkan_fxaa.inc','vulkan_fence_poll.inc','vulkan_present_mode.inc','vulkan_async_batches.inc','vulkan_surface_blit.inc','vulkan_frame_counters.inc','vulkan_gpu_frame_timing.inc'],'libs/audio/cellAudio.c':'audio_clock.inc','libs/video/cellGcmSys.c':['rsx_memory_copy.inc','gcm_label_publication.inc','nv3089_gpu.inc'],'libs/filesystem/edat.c':'edat_cache.inc','libs/video/rsx_draw_engine.c':['render_scale.h','render_scale_shader.h','rsx_render_scale.inc','rsx_scale_raster.inc','rsx_scale_guest_write.inc','rsx_scanout.inc','rsx_texture_coherence.inc','rsx_trace.inc','depth_path_trace.inc','depth_guest_read.inc','page_census_arm.inc','gpu_blit_engine.inc']}
   if relative in overrides:
    names=overrides[relative] if isinstance(overrides[relative],list) else [overrides[relative]]
    record['port_inputs']={name:hashlib.sha256((Path(__file__).resolve().parent.parent/'sdk_overrides'/name).read_bytes()).hexdigest() for name in names}

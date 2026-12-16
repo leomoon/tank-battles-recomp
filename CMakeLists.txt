@@ -240,6 +240,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_network_events.py"
     "${RECOMP_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 set(EXECUTION_SDK "${CMAKE_BINARY_DIR}/instrumented_sdk")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/rtc_epoch.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/friends_input.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/rsx_memory_copy.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/rsx_texture_coherence.inc"
@@ -331,7 +332,7 @@ list(FILTER EXECUTION_RUNTIME_SOURCES EXCLUDE REGEX "(^|/)cellAudio.c$")
 list(APPEND EXECUTION_RUNTIME_SOURCES "${EXECUTION_SDK}/libs/audio/cellAudio.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PS3RECOMP_DIR}/libs/audio/cellAudio.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PS3RECOMP_DIR}/libs/input/cellPad.c")
-foreach(relative runtime/syscalls/sys_fs.c runtime/syscalls/sys_ppu_thread.c runtime/syscalls/sys_semaphore.c libs/filesystem/cellFs.c libs/system/cellMsgDialog.c libs/network/sceNpTrophy.c)
+foreach(relative runtime/syscalls/sys_fs.c runtime/syscalls/sys_ppu_thread.c runtime/syscalls/sys_semaphore.c libs/filesystem/cellFs.c libs/system/cellMsgDialog.c libs/system/cellRtc.c libs/network/sceNpTrophy.c)
     get_filename_component(component "${relative}" NAME)
     list(FILTER EXECUTION_RUNTIME_SOURCES EXCLUDE REGEX "(^|/)${component}$")
     list(APPEND EXECUTION_RUNTIME_SOURCES "${EXECUTION_SDK}/${relative}")

@@ -179,3 +179,12 @@ if(NOT WIN32)
     add_test(NAME audio_no_device_clock COMMAND audio_no_device_clock_fixture)
     set_tests_properties(audio_no_device_clock PROPERTIES TIMEOUT 10)
 endif()
+
+# Compile the production SDK overlay, including its guest/host accessors.
+add_executable(rtc_epoch_fixture rtc_epoch.c "${OVERLAY}/libs/system/cellRtc.c")
+target_include_directories(rtc_epoch_fixture PRIVATE "${SDK}" "${SDK}/include" "${SDK}/libs/system")
+target_compile_definitions(rtc_epoch_fixture PRIVATE TB_DEVELOPER_DIAGNOSTICS=0)
+if(WIN32)
+    target_compile_definitions(rtc_epoch_fixture PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+endif()
+add_test(NAME rtc_epoch COMMAND rtc_epoch_fixture)
