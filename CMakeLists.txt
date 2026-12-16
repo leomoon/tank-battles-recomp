@@ -263,6 +263,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
     "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/vulkan_draw_group.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/lifecycle_stats.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/sdl_event_gate.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/sdl_lifecycle.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/vulkan_host.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/player_settings_hooks.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/sdk_overrides/render_scale.h"

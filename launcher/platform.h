@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 // Operating-system services the launcher needs: running the player, private
 // files, and remembered passwords.
 #include <filesystem>
@@ -21,7 +22,7 @@ Output run_captured(const fs::path& program, const std::vector<fs::path>& argume
                     const std::vector<std::pair<std::string, fs::path>>& environment);
 
 // Starts the game and waits for it; returns its exit status (-1 if it did not start).
-int run_game(const fs::path& program, const std::vector<fs::path>& arguments,
+int64_t run_game(const fs::path& program, const std::vector<fs::path>& arguments,
              const std::vector<std::pair<std::string, fs::path>>& environment, const fs::path& directory);
 
 // Writes a file only the current user can read (POSIX 0600 / owner-only DACL),

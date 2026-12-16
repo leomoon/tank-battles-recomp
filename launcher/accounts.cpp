@@ -292,14 +292,14 @@ Result Accounts::verify_saved(const Account& account, const std::string& passwor
     return result;
 }
 
-int Accounts::play(const std::optional<std::pair<Account, std::string>>& online) {
+int64_t Accounts::play(const std::optional<std::pair<Account, std::string>>& online) {
     std::vector<fs::path> arguments{folder_.executable()};
     fs::path profile;
     if (online) {
         profile = write_runtime_profile(online->first, online->second);
         arguments.insert(arguments.end(), {"--rpcn-profile", profile});
     }
-    const int status = run_game(folder_.player(), arguments, folder_.environment(), folder_.root);
+    const int64_t status = run_game(folder_.player(), arguments, folder_.environment(), folder_.root);
     if (!profile.empty()) erase_private(profile);
     return status;
 }

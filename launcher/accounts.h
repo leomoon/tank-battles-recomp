@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 // RPCN accounts for the player folder. Accounts belong to one RPCN server and
 // are separate from PSN. Each saved account is online/<npid>@<host>_<port>.account
 // in the runtime's profile format; online/active names the selected one.
@@ -49,7 +50,7 @@ public:
     Result verify_saved(const Account& account, const std::string& password);
 
     // Starts the game; online with `password` for the active account when given.
-    int play(const std::optional<std::pair<Account, std::string>>& online);
+    int64_t play(const std::optional<std::pair<Account, std::string>>& online);
 
     // Copies a CA file next to the accounts so the folder stays movable.
     fs::path import_ca(const fs::path& source, const std::string& endpoint) const;

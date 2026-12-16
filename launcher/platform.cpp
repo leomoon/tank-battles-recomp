@@ -131,7 +131,7 @@ Output run_captured(const fs::path& program, const std::vector<fs::path>& argume
     return output;
 }
 
-int run_game(const fs::path& program, const std::vector<fs::path>& arguments,
+int64_t run_game(const fs::path& program, const std::vector<fs::path>& arguments,
              const std::vector<std::pair<std::string, fs::path>>& environment, const fs::path& directory) {
     STARTUPINFOW startup{sizeof startup};
     PROCESS_INFORMATION process{};
@@ -146,7 +146,7 @@ int run_game(const fs::path& program, const std::vector<fs::path>& arguments,
     GetExitCodeProcess(process.hProcess, &status);
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    return static_cast<int>(status);
+    return static_cast<int64_t>(status);
 }
 
 void write_private(const fs::path& path, const std::string& content) {
@@ -260,7 +260,7 @@ Output run_captured(const fs::path& program, const std::vector<fs::path>& argume
     return output;
 }
 
-int run_game(const fs::path& program, const std::vector<fs::path>& arguments,
+int64_t run_game(const fs::path& program, const std::vector<fs::path>& arguments,
              const std::vector<std::pair<std::string, fs::path>>& environment, const fs::path& directory) {
     const auto previous = fs::current_path();
     std::error_code ignored;

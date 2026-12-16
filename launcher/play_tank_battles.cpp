@@ -155,14 +155,23 @@ int launch(const std::vector<std::string>& arguments) {
             online = choice->session;
         }
     }
-    int status = -1;
+    int64_t status = -1;
     try { status = accounts.play(online); }
     catch (const std::exception& error) { report(error.what()); return 2; }
     if (status < 0) {
         report("Could not start " + utf8(folder.player()));
         return 2;
     }
-    return status;
+#ifdef _WIN32
+    if (status >= 0x80000000LL) {
+        char message[160];
+        snprintf(message,sizeof message,"The game crashed (Windows exit code 0x%08llX). See the session logs in %s.",
+                 static_cast<unsigned long long>(status),"logs/");
+        report(message);
+        return 1;
+    }
+#endif
+    return static_cast<int>(status);
 }
 
 int launch_safely(const std::vector<std::string>& arguments) {

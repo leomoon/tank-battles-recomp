@@ -438,6 +438,24 @@ def main():
    return '#include "'+str(path.resolve())+'"' if path.is_file() else match[0]
   text=re.sub(r'#include "([^"\n]+)"',include,text)
   text='#include "'+str(Path(__file__).resolve().parent.parent/'execution_policy_api.h')+'"\n'+text
+  if relative in ('libs/video/rsx_vulkan_backend.c','libs/input/cellPad.c','libs/audio/cellAudio.c'):
+   # Insert after SDL declarations and before the first lifecycle call.
+   replacements={'SDL_InitSubSystem':'tb_sdl_init_subsystem','SDL_WasInit':'tb_sdl_was_init','SDL_QuitSubSystem':'tb_sdl_quit_subsystem'}
+   boundaries=list(re.finditer(r'^(?:static )?(?:int|void) (?:vk_window_drop|audio_backend_init|pad_init_backend)\(',text,re.M))
+   first=(boundaries[-1] if relative.endswith('cellPad.c') else boundaries[0]) if boundaries else None
+   if not first:raise SystemExit('SDL lifecycle include boundary missing: '+relative)
+   text=text[:first.start()]+'#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/sdl_lifecycle.h')+'"\n'+text[first.start():]
+   for before,after in replacements.items():
+    text=re.sub(r'\b'+before+r'\(',after+'(',text)
+   function={'libs/input/cellPad.c':'pad_init_backend','libs/audio/cellAudio.c':'audio_backend_init','libs/video/rsx_vulkan_backend.c':'vk_window_open'}[relative]
+   # SDL hint/device setup shares global bookkeeping too. Guard the complete
+   # initialization body, with recursive calls into the lifecycle wrappers.
+   pattern=r'(^static (?:int|void) '+function+r'\([^;{]*\)\n\{)'
+   matches=list(re.finditer(pattern,text,re.M))
+   match=matches[-1] if relative.endswith('cellPad.c') else matches[0]
+   failure='return -1' if relative.endswith('cellAudio.c') else 'return'
+   text=text[:match.end()]+'\n    TB_SDL_LIFECYCLE_GATE('+failure+');'+text[match.end():]
+
   if relative in ('libs/video/rsx_vulkan_backend.c','libs/input/cellPad.c'):
    functions=['rsx_vulkan_backend_pump_messages'] if relative.endswith('rsx_vulkan_backend.c') else ['pad_poll_sdl2','pad_sdl_hotplug','pad_sdl_close']
    include='#include \"'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/sdl_event_gate.h')+'\"\n'
@@ -994,6 +1012,8 @@ notify_scale:
   if relative=='libs/video/rsx_draw_engine.c':
    record['port_inputs']['color_readback_cache.inc']=hashlib.sha256((Path(__file__).resolve().parent.parent/'sdk_overrides/color_readback_cache.inc').read_bytes()).hexdigest()
    record['port_inputs']['index_remap_cache.inc']=hashlib.sha256((Path(__file__).resolve().parent.parent/'sdk_overrides/index_remap_cache.inc').read_bytes()).hexdigest()
+  if relative in ('libs/video/rsx_vulkan_backend.c','libs/input/cellPad.c','libs/audio/cellAudio.c'):
+   record.setdefault('port_inputs',{})['sdl_lifecycle.h']=hashlib.sha256((Path(__file__).resolve().parent.parent/'sdk_overrides/sdl_lifecycle.h').read_bytes()).hexdigest()
   if relative in ('libs/video/rsx_vulkan_backend.c','libs/input/cellPad.c'):
    record.setdefault('port_inputs',{})['sdl_event_gate.h']=hashlib.sha256((Path(__file__).resolve().parent.parent/'sdk_overrides/sdl_event_gate.h').read_bytes()).hexdigest()
   records.append(record)
