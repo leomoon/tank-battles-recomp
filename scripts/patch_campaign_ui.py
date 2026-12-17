@@ -28,11 +28,19 @@ def changes(name):
         first_close='loc_000ACA38:\n'
         close=('        ctx->gpr[31] = ctx->gpr[1] + (int64_t)(0x2F4);\n'
                '        ctx->lr = 0x000AC414; func_00126FF0(ctx); DRAIN_TRAMPOLINE(ctx);\n')
+        close_animation=('loc_000AC454:\n'
+                         '        ctx->gpr[21] = ctx->gpr[1] + (int64_t)(0x24C);\n'
+                         '        ctx->gpr[4] = vm_read32(ctx->gpr[2] + -0x48C4);\n')
         return [(boundary,'        tb_campaign_pause_poll(ctx);\n        tb_campaign_flow_poll(ctx);\n'+boundary),
                 (briefing,briefing+'        if (tb_campaign_briefing_gate(ctx,0)) goto tb_shared_briefing_release;\n'),
                 (dismiss,'        if (!tb_campaign_briefing_gate(ctx,1)) goto loc_000AB150;\ntb_shared_briefing_release:\n'+dismiss),
                 (results,results+'        tb_campaign_results_gate(ctx,0);\n        if (tb_campaign_results_dismiss(ctx,0)) goto tb_shared_result_close;\n'),
                 (close,'        if (!tb_campaign_results_dismiss(ctx,1)) goto loc_000AB150;\ntb_shared_result_close:\n'+close),
+                # The shared barrier bypasses the chapter-summary page. Its
+                # mission-results close must use TransitionOut, not the native
+                # summary branch's TransitionOut2 with unpopulated score labels.
+                (close_animation,close_animation.replace('+ -0x48C4',
+                    '+ (tb_campaign_shared_flow() ? -0x48C0 : -0x48C4)')),
                 (first_close,first_close+'        if (tb_campaign_shared_flow()) { tb_campaign_results_dismiss(ctx,1); goto loc_000AB150; }\n'),
                 (advance,'        if (!tb_campaign_results_gate(ctx,1)) goto loc_000AB150;\ntb_shared_result_release:\n'+advance),
                 (increment,increment+'        if (tb_campaign_shared_flow()) { if (tb_campaign_results_continue(ctx)) goto loc_000AB150; goto loc_000AC278; }\n')]
