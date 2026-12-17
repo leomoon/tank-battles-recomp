@@ -157,6 +157,8 @@ s32 tb_trophy_abort_handle(SceNpTrophyHandle handle)
   '    s->w = want_w; s->h = want_h; s->fmt = want_fmt; s->aa_grid = aa_grid;\n    if(getenv("TB_GAMEPLAY_TIMING")) fprintf(stderr,"[gameplay-surface] %ux%u fmt=%u aa_grid=0x%X\\n",want_w,want_h,(unsigned)want_fmt,aa_grid);'),
  ('static void eng_textures_touch(u32 location, u32 offset, u32 bytes)\n{\n    for (u32 i = 0; i < g.n_textures; i++) {\n        eng_texture* e = &g.textures[i];\n        if (e->location == location && e->offset >= offset && e->offset - offset < bytes) {\n            e->last_hash_frame = g.frames - 1u;\n            e->last_full_frame = g.frames - ENG_TEXHASH_FULL_EVERY;   /* hash it all */\n            e->rewritten = 1;\n        }\n    }\n}',
   '#include "'+str(Path(__file__).resolve().parent.parent/'sdk_overrides/rsx_texture_coherence.inc')+'"'),
+ ('    const eng_surface* s = &g.surfaces[slot];\n    const u32 bpp = eng_transfer_bpp(s->fmt);\n    /* The transfer counts 32-bit pixels',
+  '    const eng_surface* s = &g.surfaces[slot];\n    /* A retained target can overlap an allocation now owned by guest textures.\n     * Only GPU-produced bytes may supersede the authoritative guest copy. */\n    if (!s->guest_dirty) return;\n    const u32 bpp = eng_transfer_bpp(s->fmt);\n    /* The transfer counts 32-bit pixels'),
  ('    if (!g.ready || !g.be->color_target_write || !pitch || !w || !h) return;',
   '    if (!g.ready || !pitch || !w || !h) return;\n    const u64 tb_bytes=(u64)(h-1)*pitch+(u64)w*4;\n    if (tb_bytes<=0xFFFFFFFFu) tb_rsx_memory_written(location,offset,(u32)tb_bytes);\n    if (!g.be->color_target_write) return;'),
  ('    g.be->color_target_write(g.be->user, s->handle, x, y, w, h, rows, w * 4u);',

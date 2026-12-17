@@ -90,3 +90,32 @@ static void test_depth_guest_visibility(void)
  CHECK(stub.n_depth_readback==3 && bytes[0]==0xbf && bytes[1]==0xff,"newer depth producer wins over the older color alias");
  engine_down();g_readback_depth=.5f;
 }
+
+/* A stale render-target record may overlap a subsequently allocated texture.
+ * Guest-authored bytes must not be replaced with that target's empty GPU image. */
+static void test_guest_authoritative_color_alias(void)
+{
+    engine_up();rsx_draw_backend be=g_stub_backend;be.readback=tb_test_color_read;
+    rsx_draw_engine_set_backend(&be);m(M_COLOR_A_PITCH,1024);
+    tb_color_reads=0;tb_color_epoch=91;
+    /* A zero-mask clear establishes the target without producing GPU pixels. */
+    m(0x1d94,0);
+    u8* bytes=vm_base+GUEST_LOCAL_EA+0x40000;
+    for(unsigned i=0;i<64;++i)bytes[i]=(u8)(i*37+19);
+    u8 expected[64];memcpy(expected,bytes,sizeof expected);
+    rsx_draw_engine_guest_read(0,0x40000,1024,16,1);
+    CHECK(tb_color_reads==0 && !memcmp(bytes,expected,64),"unwritten overlapping render target cannot overwrite guest texture bytes");
+    rsx_draw_engine_guest_wrote(0,0x40000,1024,16,1);
+    rsx_draw_engine_guest_read(0,0x40000,1024,16,1);
+    CHECK(tb_color_reads==0 && !memcmp(bytes,expected,64),"guest upload remains authoritative across later transfer reads");
+    u8* texture_tail=bytes+960;
+    memset(texture_tail,0x73,713);
+    tb_rsx_guest_read_bytes(0,0x40000+960,713);
+    unsigned preserved=0;
+    for(unsigned i=0;i<713;++i)preserved+=texture_tail[i]==0x73;
+    CHECK(tb_color_reads==0 && preserved==713,"single-row texture transfer cannot zero the prefix inside a stale surface");
+    draw_triangle();
+    rsx_draw_engine_guest_read(0,0x40000,1024,16,1);
+    CHECK(tb_color_reads==1 && memcmp(bytes,expected,64),"new GPU draw still materializes its pixels for guest readers");
+    engine_down();
+}
